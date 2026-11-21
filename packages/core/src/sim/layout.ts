@@ -17,7 +17,7 @@
  */
 import { z } from 'zod';
 import type { BoardDefinition } from '../types.js';
-import { nodeOfPinField, type Circuit, type LedColour, type Part } from './circuit.js';
+import { logicRail, nodeOfPinField, type Circuit, type LedColour, type Part } from './circuit.js';
 import { MALKON_ONE_PINS } from './malkon-one.js';
 import { MALKON_ESP32_OUTLINE, MALKON_ESP32_PINS } from './malkon-esp32.js';
 import { SMRS_PINS, type BenchPin } from './smrs.js';
@@ -195,7 +195,7 @@ export const motorTerminals = (board: BoardDefinition): Array<'A' | 'B'> => (['A
 
 /** The simulator node of a board connection: '5V', 'GND', a terminal ('MA1') or a pin node ('D13'). */
 function nodeOfBoardPin(board: BoardDefinition, pin: string): string | undefined {
-  return pin === '5V' || pin === 'GND' || isMotorTerminal(pin) ? pin : nodeOfPinField(board, pin);
+  return pin === '5V' || pin === 'GND' || (pin === '3V3' && logicRail(board) === '3V3') || isMotorTerminal(pin) ? pin : nodeOfPinField(board, pin);
 }
 
 /** The pin a connection name is electrically: another GND pin ('GNDx2') is GND. */
@@ -215,10 +215,14 @@ export function boardPins(board: BoardDefinition): { digital: string[]; analog: 
     return {
       digital: board.pins.digital.map(String).filter((p) => on.has(p)),
       analog: board.pins.analog.filter((p) => on.has(p)),
-      power: ['5V', 'GND'],
+      power: powerPins(board),
     };
   }
-  return { digital: board.pins.digital.map(String), analog: [...board.pins.analog], power: ['5V', 'GND'] };
+  return { digital: board.pins.digital.map(String), analog: [...board.pins.analog], power: powerPins(board) };
+}
+/** The supply pins: 5V and GND, and 3V3 on a 3.3 V board. */
+function powerPins(board: BoardDefinition): string[] {
+  return logicRail(board) === '3V3' ? ['5V', '3V3', 'GND'] : ['5V', 'GND'];
 }
 
 /** Every physical pin on the workbench, extra 5V and GND pins included ('GND2'…). */
@@ -469,10 +473,11 @@ export function analyseLayout(layout: CircuitLayout, board: BoardDefinition): La
   for (const [root, pins] of groupPins) {
     const unique = [...new Set(pins)];
     const nodes = unique.map((p) => nodeOfBoardPin(board, p)!);
-    if (nodes.includes('5V') && nodes.includes('GND')) problems.push({ message: 'Short circuit: 5V is wired straight to GND. Remove that wire before running.', severity: 'error' });
+    const supplies = ['5V', '3V3', 'GND'].filter((s) => nodes.includes(s));
+    if (supplies.length > 1) problems.push({ message: `Short circuit: ${supplies[0]} is wired straight to ${supplies[1]}. Remove that wire before running.`, severity: 'error' });
     else if (unique.length > 1)
       problems.push({ message: `Pins ${unique.join(' and ')} are wired together. If the program drives them differently, the pins fight each other.`, severity: 'warning' });
-    groupNode.set(root, nodes.includes('GND') ? 'GND' : nodes.includes('5V') ? '5V' : nodes[0]!);
+    groupNode.set(root, nodes.includes('GND') ? 'GND' : nodes.includes('5V') ? '5V' : nodes.includes('3V3') ? '3V3' : nodes[0]!);
   }
   const nodeOf = new Map<string, string>();
   for (const id of used) {
@@ -632,7 +637,7 @@ export function layoutFromCircuit(circuit: Circuit, board: BoardDefinition): Bui
   let n = 0;
   const id = (k: string) => `${k}-${++n}`;
   const pinOf = (node: string) => {
-    if (node === '5V' || node === 'GND') return node;
+    if (node === '5V' || node === 'GND' || node === '3V3') return node;
     const d = Number(node.slice(1));
     const base = Math.max(...board.pins.digital) + 1;
     return d >= base ? `A${d - base}` : String(d);
@@ -649,7 +654,8 @@ export function layoutFromCircuit(circuit: Circuit, board: BoardDefinition): Bui
   };
   const toVcc = (hole: string) => {
     if (!vccRail) {
-      wire('pin:5V', 'bb:top+29', WIRE_COLOURS[0]);
+      // Buttons and sensors take the board's logic supply: 3V3 on a 3.3 V board.
+      wire(`pin:${logicRail(board)}`, 'bb:top+29', WIRE_COLOURS[0]);
       vccRail = true;
     }
     wire(hole, `bb:top+${parseHole(hole)!.col}`, WIRE_COLOURS[0]);
@@ -677,7 +683,7 @@ export function layoutFromCircuit(circuit: Circuit, board: BoardDefinition): Bui
       toGnd(`bb:d${ledCol + 1}`);
       col = ledCol + 3;
     } else if (p.kind === 'button' || p.kind === 'switch') {
-      const signal = p.a === '5V' || p.a === 'GND' ? p.b : p.a;
+      const signal = p.a === '5V' || p.a === '3V3' || p.a === 'GND' ? p.b : p.a;
       if (!fits(4) || offBoard(signal)) {
         skipped.push(p.label);
         continue;

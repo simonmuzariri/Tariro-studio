@@ -11,7 +11,7 @@
  * learner meant, so it never rewires anything.
  */
 import type { BoardDefinition, PinUse } from '../types.js';
-import { CircuitSimulator, nodeOfPinField, pinLabel, SUPPLY, type Part } from './circuit.js';
+import { CircuitSimulator, logicRail, nodeOfPinField, pinLabel, SUPPLY, SUPPLY_3V3, type Part } from './circuit.js';
 import { analyseLayout, carEncoderPins, type CircuitLayout } from './layout.js';
 import { GROUND } from './solver.js';
 
@@ -55,7 +55,7 @@ function legsOf(p: Part): Record<string, string> {
 
 const isSwitchLike = (p: Part) => p.kind === 'button' || p.kind === 'switch';
 const otherLeg = (p: Part, node: string) => Object.values(legsOf(p)).find((n) => n !== node);
-const railName = (node: string | undefined) => (node === GROUND ? 'GND' : node === SUPPLY ? '5V' : undefined);
+const railName = (node: string | undefined) => (node === GROUND ? 'GND' : node === SUPPLY ? '5V' : node === SUPPLY_3V3 ? '3.3V' : undefined);
 
 /** The same layout with every practice fault taken out. */
 export function withoutFaults(layout: CircuitLayout): CircuitLayout {
@@ -116,9 +116,10 @@ export function checkWiring(pins: PinUse[], layout: CircuitLayout, board: BoardD
           ...blockOf(u),
         });
       for (const s of switches) {
-        if (u.mode === 'INPUT_PULLUP' && railName(otherLeg(s, u.node)) === '5V')
+        const rail = railName(otherLeg(s, u.node));
+        if (u.mode === 'INPUT_PULLUP' && (rail === '5V' || rail === '3.3V'))
           problems.push({
-            message: `${s.label} joins pin ${label} to 5V, but the pull-up already holds the pin HIGH, so pressing it changes nothing. Wire its other leg to GND instead.`,
+            message: `${s.label} joins pin ${label} to ${rail}, but the pull-up already holds the pin HIGH, so pressing it changes nothing. Wire its other leg to GND instead.`,
             severity: 'warning',
             partId: s.id,
             ...blockOf(u),
@@ -135,12 +136,12 @@ export function checkWiring(pins: PinUse[], layout: CircuitLayout, board: BoardD
     void sim.digitalRead(n, u.mode === 'INPUT_PULLUP');
     // A plain input with only a button or switch on it floats while the button is open.
     const switches = on(u.node).filter(isSwitchLike);
-    if (u.mode === 'INPUT' && switches.length && sim.measureResistance(u.node, GROUND) === Infinity && sim.measureResistance(u.node, SUPPLY) === Infinity) {
-      const toSupply = railName(otherLeg(switches[0]!, u.node)) === '5V';
+    if (u.mode === 'INPUT' && switches.length && sim.measureResistance(u.node, GROUND) === Infinity && sim.measureResistance(u.node, SUPPLY) === Infinity && sim.measureResistance(u.node, SUPPLY_3V3) === Infinity) {
+      const toSupply = ['5V', '3.3V'].includes(railName(otherLeg(switches[0]!, u.node)) ?? '');
       // The fix depends on where the button goes: a pull-down for a button to 5V, the pull-up for one to GND.
       const fix = toSupply
         ? `Add a 10 kΩ resistor from pin ${pinLabel(board, u.node)} to GND (a pull-down), so it reads LOW until the button is pressed.`
-        : 'Turn on the pull-up in the block (then pressed reads LOW), or add a 10 kΩ resistor from the pin to 5V.';
+        : `Turn on the pull-up in the block (then pressed reads LOW), or add a 10 kΩ resistor from the pin to ${logicRail(board) === SUPPLY_3V3 ? '3V3' : '5V'}.`;
       problems.push({
         message: `Pin ${pinLabel(board, u.node)} floats while ${switches[0]!.label} is not pressed (nothing holds it HIGH or LOW), so it reads at random. ${fix}`,
         severity: 'warning',

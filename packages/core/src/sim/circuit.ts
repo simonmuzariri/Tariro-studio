@@ -24,6 +24,30 @@ const PULLUP_OHMS = 35_000;
 const HIGH_THRESHOLD = 3.0;
 const LOW_THRESHOLD = 1.5;
 
+/**
+ * The board's logic: an AVR's pins work at 5 V and read 0–1023; an ESP32's at 3.3 V and read
+ * 0–4095 (its 5V pin still gives 5 V, for modules). Its pins are damaged above about 3.6 V.
+ */
+export interface Logic {
+  volts: number;
+  adcMax: number;
+  pinOhms: number;
+  pullupOhms: number;
+  /** A pin reads HIGH above this. */
+  high: number;
+  /** Most a pin can take; undefined: up to the 5 V supply. */
+  maxVolts?: number;
+}
+export function boardLogic(board: BoardDefinition): Logic {
+  return board.family === 'esp32'
+    ? { volts: 3.3, adcMax: 4095, pinOhms: 40, pullupOhms: 45_000, high: 0.75 * 3.3, maxVolts: 3.6 }
+    : { volts: SUPPLY_VOLTS, adcMax: 1023, pinOhms: PIN_OHMS, pullupOhms: PULLUP_OHMS, high: HIGH_THRESHOLD };
+}
+/** The 3.3 V supply of a 3.3 V board (its 3V3 pins, and what its pull-ups go to). */
+export const SUPPLY_3V3 = '3V3';
+/** Where a button or a sensor's + goes on this board: 3V3 on a 3.3 V board, else 5V. */
+export const logicRail = (board: BoardDefinition): string => (boardLogic(board).maxVolts !== undefined ? SUPPLY_3V3 : SUPPLY);
+
 export type LedColour = 'red' | 'yellow' | 'green' | 'blue' | 'white';
 const LED_VF: Record<LedColour, number> = { red: 1.8, yellow: 2.0, green: 2.1, blue: 3.0, white: 3.0 };
 /** Above this an ordinary 5 mm LED is being damaged. */
@@ -131,7 +155,9 @@ export function nodeOfPinField(board: BoardDefinition, value: string): string | 
 export function pinLabel(board: BoardDefinition, node: string): string {
   const n = Number(node.slice(1));
   const base = analogBase(board);
-  return n >= base ? `A${n - base}` : String(n);
+  if (n >= base) return `A${n - base}`;
+  const printed = board.pins.labels?.[String(n)];
+  return printed ? `${printed} (GPIO${n})` : String(n);
 }
 
 interface Drive {
@@ -178,11 +204,14 @@ export class CircuitSimulator implements LiveBoard {
   private state: SimState;
   private listener: ((state: SimState) => void) | undefined;
 
+  readonly logic: Logic;
+
   constructor(
     readonly circuit: Circuit,
     readonly board: BoardDefinition,
   ) {
     for (const p of circuit.parts) if (p.kind === 'potentiometer' || p.kind === 'ldr') this.inputs.set(p.id, 0.5);
+    this.logic = boardLogic(board);
     this.state = this.compute();
   }
 
@@ -288,7 +317,8 @@ export class CircuitSimulator implements LiveBoard {
         case 'signal': {
           if (!powered) break;
           const high = (input >= 0.5) === p.activeHigh;
-          els.push({ type: 'V', id: `${p.id}:src`, pos: `${p.id}:out`, neg: GROUND, volts: high ? SUPPLY_VOLTS : 0 });
+          // A module on the board's logic supply: its output swings to 5 V on an AVR, 3.3 V on an ESP32.
+          els.push({ type: 'V', id: `${p.id}:src`, pos: `${p.id}:out`, neg: GROUND, volts: high ? this.logic.volts : 0 });
           els.push({ type: 'R', id: p.id, a: `${p.id}:out`, b: p.output, ohms: 1000 });
           break;
         }
@@ -319,14 +349,18 @@ export class CircuitSimulator implements LiveBoard {
   }
 
   private compute(): SimState {
+    const { logic } = this;
     const els: Element[] = [{ type: 'V', id: 'supply', pos: SUPPLY, neg: GROUND, volts: SUPPLY_VOLTS }];
     const problems: string[] = [];
-    // Pins: an output is a source behind the pin's resistance; a pull-up is a resistor to 5 V.
+    // A 3.3 V board has a 3V3 supply too; its pull-ups go there, not to the 5V pin.
+    const pullTo = logicRail(this.board);
+    if (pullTo === SUPPLY_3V3) els.push({ type: 'V', id: 'supply3v3', pos: SUPPLY_3V3, neg: GROUND, volts: logic.volts });
+    // Pins: an output is a source behind the pin's resistance; a pull-up is a resistor to the logic supply.
     for (const [node, d] of this.drives) {
       if (d.mode === 'output' || d.mode === 'pwm' || d.mode === 'servo') {
-        els.push({ type: 'V', id: `drive:${node}`, pos: `${node}:src`, neg: GROUND, volts: (d.mode === 'servo' ? servoDuty(d.level * 180) : d.level) * SUPPLY_VOLTS });
-        els.push({ type: 'R', id: `pin:${node}`, a: `${node}:src`, b: node, ohms: PIN_OHMS });
-      } else if (d.mode === 'input_pullup') els.push({ type: 'R', id: `pin:${node}`, a: SUPPLY, b: node, ohms: PULLUP_OHMS });
+        els.push({ type: 'V', id: `drive:${node}`, pos: `${node}:src`, neg: GROUND, volts: (d.mode === 'servo' ? servoDuty(d.level * 180) : d.level) * logic.volts });
+        els.push({ type: 'R', id: `pin:${node}`, a: `${node}:src`, b: node, ohms: logic.pinOhms });
+      } else if (d.mode === 'input_pullup') els.push({ type: 'R', id: `pin:${node}`, a: pullTo, b: node, ohms: logic.pullupOhms });
     }
     els.push(...this.partElements(true));
 
@@ -381,7 +415,7 @@ export class CircuitSimulator implements LiveBoard {
           break;
         }
         case 'motor': {
-          const forward = v(p.direction) > (HIGH_THRESHOLD + LOW_THRESHOLD) / 2;
+          const forward = v(p.direction) > (this.logic.high + LOW_THRESHOLD * (this.logic.volts / SUPPLY_VOLTS)) / 2;
           const duty = Math.min(Math.max(v(p.speed) / SUPPLY_VOLTS, 0), 1);
           s = { volts: v(p.speed), milliamps: 0, level: forward ? duty : -duty };
           break;
@@ -427,6 +461,11 @@ export class CircuitSimulator implements LiveBoard {
       pins[node] = { mode: d.mode, volts: v(node), milliamps: current };
       if (Math.abs(current) > PIN_MAX_MA) problems.push(`Pin ${pinLabel(this.board, node)} carries ${Math.round(Math.abs(current))} mA. More than ${PIN_MAX_MA} mA can damage the board.`);
     }
+    // A 3.3 V board's pins are damaged by 5 V (a button or a module wired to the 5V pin, say).
+    if (logic.maxVolts !== undefined)
+      for (const [name, volts] of Object.entries(sol.volts))
+        if (/^D\d+$/.test(name) && volts > logic.maxVolts)
+          problems.push(`Pin ${pinLabel(this.board, name)} gets ${volts.toFixed(1)} V. ${this.board.name} pins take at most 3.3 V: more can damage the board. Wire it to 3.3 V logic, or through a voltage divider.`);
     // Node voltages, without the solver's internal points (a pin's source behind its resistance).
     const nodes: Record<string, number> = {};
     for (const [name, volts] of Object.entries(sol.volts)) if (!/:(src|out)$/.test(name)) nodes[name] = volts;
@@ -458,15 +497,16 @@ export class CircuitSimulator implements LiveBoard {
     if (this.drives.get(node)?.mode !== mode) this.drive(pin, mode, 0);
     const volts = this.state.pins[node]?.volts ?? 0;
     // Between the thresholds a real pin is undefined; report LOW, as a floating input usually reads on the bench.
-    return volts > HIGH_THRESHOLD;
+    return volts > this.logic.high;
   }
 
   async analogRead(channel: number): Promise<number> {
     const pin = analogBase(this.board) + channel;
     const node = pinNode(pin);
     if (this.drives.get(node)?.mode !== 'input') this.drive(pin, 'input', 0);
-    const volts = Math.min(Math.max(this.state.pins[node]?.volts ?? 0, 0), SUPPLY_VOLTS);
-    return Math.round((volts / SUPPLY_VOLTS) * 1023);
+    const { volts: full, adcMax } = this.logic;
+    const volts = Math.min(Math.max(this.state.pins[node]?.volts ?? 0, 0), full);
+    return Math.round((volts / full) * adcMax);
   }
 
   async analogPin(channel: number): Promise<number | undefined> {

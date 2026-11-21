@@ -13,7 +13,7 @@ const COLOUR_NAMES: Record<string, string> = { '#e53935': 'red', '#212121': 'bla
 export function placeName(id: string): string {
   if (id.startsWith('pin:')) {
     const pin = id.slice(4);
-    return isMotorTerminal(pin) ? motorTerminalName(pin) : /^(5V|GND)/.test(pin) ? canonicalPin(pin) : `pin ${canonicalPin(pin)}`;
+    return isMotorTerminal(pin) ? motorTerminalName(pin) : /^(5V|3V3|GND)/.test(pin) ? canonicalPin(pin) : `pin ${canonicalPin(pin)}`;
   }
   const rail = /^bb:(top|bot)([+-])\d+$/.exec(id);
   if (rail) return `the ${rail[1] === 'top' ? 'top' : 'bottom'} ${rail[2] === '+' ? '+' : '−'} rail`;

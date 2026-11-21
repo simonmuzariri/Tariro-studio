@@ -427,3 +427,12 @@ Details in `docs/EXPANSION_PLAN.md` ("Simulation Lab record, slice 7e").
 - The workbench servo is now Omorfo Tech Labs' MG90S model (`assets/parts/mg90s-servo.glb`, `bench/servoModel.ts`). The model has no horn, so a white double-arm horn with a red tip is drawn on its shaft and turned to the simulated angle; the model's own lead is hidden and the plug and cable in the breadboard stay. The view widens to take in a servo, as for a motor. The plain servo shape shows until the model has loaded, or if it cannot.
 - From `tariro-studio-servo.patch`, only the idea of the model view was taken: the patch was made against the project before Phase 7, which had already added the servo to the simulator, the circuit check, the circuit diagram and the parts list, and it expects a part labelled "Double-arm horn" that the newer model does not have.
 - Tests: the servo end-to-end test now also opens the workbench and checks the model loads. Screenshot: `BENCH_servo.png`.
+
+## 2026-11-21: The simulator runs the Malkon ESP32 (ESP32-S3) at 3.3 V
+
+- The block simulator no longer turns the ESP32 away. Its pins drive 3.3 V (about 40 Ω), read HIGH above 2.5 V, have 45 kΩ pull-ups to 3.3 V, and analog pins read 0–4095 against 3.3 V; the 5V pin still gives 5 V. AVR boards are unchanged.
+- 3V3 is a supply on the ESP32 workbench: the 3V3 sockets on the power header, the H4 header and the analog sensor row can be wired; 3V3 to GND or to 5V is a short. "Build from blocks" and the simulator's own circuit put buttons, potentiometers and sensor modules on 3V3, and sensor modules' outputs swing to 3.3 V.
+- More than 3.6 V on an ESP32 pin (a button or a module on 5V, say) is reported: the pins take at most 3.3 V.
+- The circuit check, the circuit diagram ("3.3V") and the wiring guide know 3V3. Messages name ESP32 pins as printed with the GPIO ("Pin D3 (GPIO21)").
+- Not simulated: the compiled ESP32 program (the chip emulator is ATmega328P only), so blocks that need it (encoders, tones…) still say so; live mode still needs an AVR board with Firmata.
+- Tests: 4 new unit tests, the ESP32 end-to-end test now runs Blink on the workbench; 1 test updated.

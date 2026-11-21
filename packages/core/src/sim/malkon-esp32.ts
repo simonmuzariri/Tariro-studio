@@ -7,9 +7,8 @@
  * z are the model's own x and z, in millimetres from the board centre, and it needs no turn.
  *
  * Pins are named by the value a block's pin field holds, which on this board is the GPIO ('21' is
- * the socket printed D3). Left out (drawn by the model, but not wireable): D0/D1, EN, the 3.3 V pins
- * (the simulator has only 5 V), the H4 header's RX/TX, and the IR / buzzer / RGB jumpers (no GPIO
- * on the pinout). SDA (GPIO40) and SCL (GPIO39) have no socket on the pinout, so they are in the
+ * the socket printed D3). Left out (drawn by the model, but not wireable): D0/D1, EN, VIN, the H4
+ * header's RX/TX, and the IR / buzzer / RGB jumpers (no GPIO on the pinout). SDA (GPIO40) and SCL (GPIO39) have no socket on the pinout, so they are in the
  * block menus but not on the workbench.
  */
 import type { BenchPin } from './smrs.js';
@@ -40,12 +39,13 @@ const ROWS = [
   // Beside the digital header: the black row (GND) next to it, then the red row (5V).
   ...at('Sensor pins (GND)', -21.4, [...row('GND', D8_ON_X), ...row('GND', D0_7_X)]),
   ...at('Sensor pins (5V)', -18.86, [...row('5V', D8_ON_X), ...row('5V', D0_7_X)]),
-  // Beside the analog header: the black row (GND) next to it; the red row is 3.3 V, which the simulator does not have.
+  // Beside the analog header: the black row (GND) next to it, then the red row (3.3 V).
   ...at('Analog sensor pins (GND)', 19.04, row('GND', ANALOG_X)),
+  ...at('Analog sensor pins (3V3)', 16.5, row('3V3', ANALOG_X)),
   // Two unmarked sockets, EN, 3V3, 5V, GND, GND, VIN.
-  ...at('Power header', FRONT_Z, [['5V', 2.34], ['GND', 4.88], ['GND', 7.42]]),
+  ...at('Power header', FRONT_Z, [['3V3', -0.2], ['5V', 2.34], ['GND', 4.88], ['GND', 7.42]]),
   // RX, TX, GND, 3V3, 5V.
-  ...at('H4 header', -7.4, [['GND', -16.34], ['5V', -11.26]]),
+  ...at('H4 header', -7.4, [['GND', -16.34], ['3V3', -13.8], ['5V', -11.26]]),
 ];
 
 /** The wireable pins, in bench orientation (millimetres from the board centre). */

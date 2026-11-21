@@ -280,6 +280,20 @@ describe('the Malkon ESP32 (ESP32-S3) on the workbench', () => {
   });
 });
 
+describe('3V3 on the Malkon ESP32', () => {
+  const esp = getBoard('malkon-esp32s3');
+  it('has wireable 3V3 pins; 3V3 to GND is a short; Build from blocks puts buttons and sensors on 3V3', () => {
+    expect(benchConnectors(esp)).toEqual(expect.arrayContaining(['3V3', '3V3x2']));
+    expect(benchConnectors(getBoard('arduino-uno'))).not.toContain('3V3');
+    const short = analyseLayout(layout([], [wire('pin:3V3', 'bb:a1'), wire('pin:GND', 'bb:b1')]), esp);
+    expect(short.problems[0]).toMatchObject({ severity: 'error', message: expect.stringContaining('3V3 is wired straight to GND') });
+    const pot = layout([part({ kind: 'potentiometer', row: 2, col: 3, rotation: 0 })], [wire('pin:A0', 'bb:a4'), wire('pin:3V3', 'bb:a5'), wire('pin:GND', 'bb:a3')]);
+    const a = analyseLayout(pot, esp);
+    expect(a.problems).toEqual([]);
+    expect(a.nodeOf.get('bb:a5')).toBe('3V3');
+  });
+});
+
 describe('the DC motor on the workbench', () => {
   const motor = (col: number) => part({ kind: 'dc-motor', row: 0, col, rotation: 0 });
   const run = (l: CircuitLayout) => {

@@ -7,7 +7,7 @@
  * Only blocks that have a part model appear here. The rest of the program still runs; blocks
  * the simulator cannot run at all are reported by `checkLive(…, 'simulation')`.
  */
-import { isDisabled, nodeOfPinField, pinLabel, walk, type BlockJson, type BoardDefinition, type Circuit, type LedColour, type Part, type WorkspaceJson } from '@tariro-studio/core';
+import { isDisabled, logicRail, nodeOfPinField, pinLabel, walk, type BlockJson, type BoardDefinition, type Circuit, type LedColour, type Part, type WorkspaceJson } from '@tariro-studio/core';
 import { DETECTOR_ACTIVE } from './live.js';
 
 export interface WiringStep {
@@ -35,6 +35,9 @@ export function deriveCircuit(workspace: WorkspaceJson, board: BoardDefinition):
     wiring.push({ partId: part.id, title, how });
   };
   const field = (b: BlockJson, name: string) => String(b.fields?.[name] ?? '');
+  // Buttons and sensors go to the board's logic supply: 3V3 on a 3.3 V board (its pins take no more).
+  const rail = logicRail(board);
+  const railText = rail === '3V3' ? '3V3' : '5V';
   /** [node, label printed on the board] for a pin field, or undefined if the value is not a pin. */
   const pin = (b: BlockJson, name = 'PIN'): [string, string] | undefined => {
     const node = nodeOfPinField(board, field(b, name));
@@ -122,7 +125,7 @@ export function deriveCircuit(workspace: WorkspaceJson, board: BoardDefinition):
           add({ kind: 'button', id: `button:${p[0]}`, label: `Button on pin ${p[1]}`, a: p[0], b: 'GND' }, `Button on pin ${p[1]}`, `One side of the button → pin ${p[1]}. Other side → GND.`);
         else {
           parts.set(`pulldown:${p[0]}`, { kind: 'resistor', id: `pulldown:${p[0]}`, label: `10 kΩ pull-down on pin ${p[1]}`, a: p[0], b: 'GND', ohms: 10_000 });
-          add({ kind: 'button', id: `button:${p[0]}`, label: `Button on pin ${p[1]}`, a: '5V', b: p[0] }, `Button on pin ${p[1]}`, `One side of the button → 5V. Other side → pin ${p[1]}, and a 10 kΩ resistor from pin ${p[1]} to GND so the pin reads LOW when the button is up.`);
+          add({ kind: 'button', id: `button:${p[0]}`, label: `Button on pin ${p[1]}`, a: rail, b: p[0] }, `Button on pin ${p[1]}`, `One side of the button → ${railText}. Other side → pin ${p[1]}, and a 10 kΩ resistor from pin ${p[1]} to GND so the pin reads LOW when the button is up.`);
         }
         break;
       }
@@ -133,9 +136,9 @@ export function deriveCircuit(workspace: WorkspaceJson, board: BoardDefinition):
         if (!p) break;
         const name = b.type === 'sensor_analog_level' ? (ANALOG_SENSOR_NAMES[field(b, 'SENSOR')] ?? 'Sensor') : b.type === 'enc_absolute_analog' ? 'Absolute encoder' : 'Potentiometer';
         add(
-          { kind: 'potentiometer', id: `pot:${p[0]}`, label: `${name} on pin ${p[1]}`, high: '5V', wiper: p[0], low: 'GND', ohms: 10_000 },
+          { kind: 'potentiometer', id: `pot:${p[0]}`, label: `${name} on pin ${p[1]}`, high: rail, wiper: p[0], low: 'GND', ohms: 10_000 },
           `${name} on pin ${p[1]}`,
-          name === 'Potentiometer' ? `Outer legs → 5V and GND. Middle leg → pin ${p[1]}.` : `Module VCC → 5V, GND → GND, signal (A0 or OUT) → pin ${p[1]}. In the simulator a slider stands in for what the sensor measures.`,
+          name === 'Potentiometer' ? `Outer legs → ${railText} and GND. Middle leg → pin ${p[1]}.` : `Module VCC → ${railText}, GND → GND, signal (A0 or OUT) → pin ${p[1]}. In the simulator a slider stands in for what the sensor measures.`,
         );
         break;
       }
@@ -144,7 +147,7 @@ export function deriveCircuit(workspace: WorkspaceJson, board: BoardDefinition):
         if (!p) break;
         const kind = field(b, 'SENSOR');
         const name = DETECTOR_NAMES[kind] ?? 'Sensor';
-        add({ kind: 'signal', id: `signal:${p[0]}`, label: `${name} on pin ${p[1]}`, output: p[0], activeHigh: (DETECTOR_ACTIVE[kind] ?? 'HIGH') === 'HIGH' }, `${name} on pin ${p[1]}`, `Module VCC → 5V, GND → GND, OUT → pin ${p[1]}.`);
+        add({ kind: 'signal', id: `signal:${p[0]}`, label: `${name} on pin ${p[1]}`, output: p[0], activeHigh: (DETECTOR_ACTIVE[kind] ?? 'HIGH') === 'HIGH' }, `${name} on pin ${p[1]}`, `Module VCC → ${railText}, GND → GND, OUT → pin ${p[1]}.`);
         break;
       }
       case 'act_relay': {

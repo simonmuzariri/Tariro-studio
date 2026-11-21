@@ -147,8 +147,9 @@ export function checkLive(workspace: WorkspaceJson, board: BoardDefinition, regi
   const problems: LiveProblem[] = [];
   const sim = target === 'simulation';
   const drone = target === 'drone';
-  if (!drone && board.family !== 'avr')
-    return [{ message: sim ? `The simulator does not model ${board.name} yet. It supports 5 V Arduino-type boards.` : `Live mode is not available for ${board.name} yet. Use Upload instead.` }];
+  // The simulator models 5 V AVR boards and the 3.3 V ESP32; live mode needs Firmata, so AVR only.
+  if (!drone && board.family !== 'avr' && !(sim && board.family === 'esp32'))
+    return [{ message: sim ? `The simulator does not model ${board.name} yet. It supports Arduino-type and ESP32 boards.` : `Live mode is not available for ${board.name} yet. Use Upload instead.` }];
   const tops = (workspace.blocks?.blocks ?? []).filter((b) => !isDisabled(b));
   const used = tops.filter((b) => rootInput(registry, b.type, target) !== undefined || PROCEDURE_DEFS.has(b.type));
   if (!tops.some((b) => rootInput(registry, b.type, target) !== undefined))

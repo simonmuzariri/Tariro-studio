@@ -715,8 +715,10 @@ test('BENCH: the Malkon ESP32 shows as its own 3D model, with its pins named as 
   expect(await page.evaluate(`window.__tariroBench.screenOf('pin:0')`)).toBeFalsy();
   await page.waitForTimeout(1500); // the model loads from its file
   expect(warnings.filter((w) => /model did not load/.test(w))).toEqual([]);
-  await page.getByTestId('bench-toggle').click();
-  await expect(page.getByTestId('workbench')).toHaveCount(0);
+  // The simulator runs it at 3.3 V: the LED on D13 lights.
+  await page.getByTestId('bench-run').click();
+  await expect.poll(async () => Number(await benchItem('led').getAttribute('data-level')), { timeout: 5000 }).toBeGreaterThan(0.3);
+  await page.getByTestId('bench-stop').click();
 });
 
 test('BENCH: the Malkon One shows as its own 3D model, and Blink is wired to its D13', async () => {

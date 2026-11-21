@@ -152,7 +152,57 @@ describe('block programs driving the simulated circuit', () => {
     expect(checkLive(workspace([program(servo)]), uno, registry, 'simulation')).toEqual([]);
     const lcd = block('lcd_clear');
     expect(checkLive(workspace([program(lcd)]), uno, registry, 'simulation')).toEqual([{ blockId: lcd.id, message: 'This block cannot run in the simulator yet.' }]);
-    expect(checkLive(example('blink'), getBoard('malkon-esp32s3'), registry, 'simulation')[0]?.message).toBe('The simulator does not model Malkon ESP32 (ESP32-S3) yet. It supports 5 V Arduino-type boards.');
+    // The ESP32 is simulated (at 3.3 V); live mode still needs an AVR board with Firmata.
+    expect(checkLive(example('blink'), getBoard('malkon-esp32s3'), registry, 'simulation')).toEqual([]);
+    expect(checkLive(example('blink'), getBoard('malkon-esp32s3'), registry)[0]?.message).toBe('Live mode is not available for Malkon ESP32 (ESP32-S3) yet. Use Upload instead.');
     expect(checkLive(example('blink'), uno, registry, 'simulation')).toEqual([]);
+  });
+});
+
+describe('the Malkon ESP32 (ESP32-S3) in the simulator', () => {
+  const esp = getBoard('malkon-esp32s3');
+
+  it('Blink lights the LED on D13 from a 3.3 V pin', async () => {
+    const { sim, run, clock } = simulate(example('blink'), esp);
+    const seen: Array<[number, number]> = [];
+    sim.onChange((st) => seen.push([Math.round(st.parts['led:D13']!.milliamps), st.pins['D13']?.volts ?? 0]));
+    const done = run.run();
+    while (clock() < 4000) await tick();
+    run.stop();
+    await done;
+    // On, off, on, off; less current than on a 5 V board (about 6 mA through 220 Ω and the pin).
+    expect(seen.slice(0, 4).map(([mA]) => mA)).toEqual([6, 0, 6, 0]);
+    expect(seen[0]![1]).toBeGreaterThan(3);
+    expect(seen[0]![1]).toBeLessThan(3.31);
+    expect(sim.getState().problems).toEqual([]);
+  });
+
+  it('reads analog pins 0–4095 against 3.3 V, and buttons and sensors go to 3V3', async () => {
+    const level = block('sensor_analog_level', { fields: { SENSOR: 'POT', PIN: 'A0' } });
+    const ws = workspace([program(println(block('io_analog_read', { fields: { PIN: 'A0' } })), println(level))]);
+    const { circuit, wiring } = deriveCircuit(ws, esp);
+    expect(circuit.parts.find((p) => p.kind === 'potentiometer')).toMatchObject({ high: '3V3', wiper: 'D43' });
+    expect(wiring.map((w) => w.how).join(' ')).toContain('3V3');
+    const { sim, printed, run } = simulate(ws, esp);
+    await run.run();
+    // The slider starts in the middle: half of 4095 (2047, which the level block rounds down to 49 %).
+    expect(Number(printed[0])).toBeCloseTo(2048, -1);
+    expect(Number(printed[1])).toBe(49);
+    expect(sim.getState().problems).toEqual([]);
+  });
+
+  it('a pull-up reads HIGH at 3.3 V, and 5 V on a pin is reported', async () => {
+    const pullup = workspace([program(println(block('io_digital_read', { fields: { PIN: '21', PULL: 'INPUT_PULLUP' } })))]);
+    const { sim, printed, run } = simulate(pullup, esp);
+    await run.run();
+    expect(printed[0]?.trim()).toBe('1');
+    expect(sim.getState().pins['D21']!.volts).toBeCloseTo(3.3, 1);
+
+    // A button from D3 (GPIO21) to 5V, held down: too much for an ESP32 pin.
+    const circuit = { parts: [{ kind: 'button' as const, id: 'b', label: 'Button', a: '5V', b: 'D21' }] };
+    const hot = new CircuitSimulator(circuit, esp);
+    hot.setInput('b', 1);
+    await hot.digitalRead(21, false);
+    expect(hot.getState().problems.join(' ')).toContain('Pin D3 (GPIO21) gets 5.0 V');
   });
 });

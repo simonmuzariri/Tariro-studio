@@ -240,7 +240,7 @@ export const basicLive: Record<string, LiveHandler> = {
 export const sensorsLive: Record<string, LiveHandler> = {
   sensor_button_pressed: value(async (ctx) => !(await ctx.io.digitalRead(await ctx.pin(), true))),
   // Arduino's map() works in whole numbers; do the same so both modes print the same values.
-  sensor_analog_level: value(async (ctx) => Math.trunc(((await ctx.io.analogRead(analogChannel(ctx))) * 100) / 1023)),
+  sensor_analog_level: value(async (ctx) => Math.trunc(((await ctx.io.analogRead(analogChannel(ctx))) * 100) / (ctx.board.family === 'esp32' ? 4095 : 1023))),
   sensor_detect: value(async (ctx) => (await ctx.io.digitalRead(await ctx.pin(), false)) === ((DETECTOR_ACTIVE[ctx.field('SENSOR')] ?? 'HIGH') === 'HIGH')),
 };
 

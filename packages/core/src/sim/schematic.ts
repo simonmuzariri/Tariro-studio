@@ -8,7 +8,7 @@
  * label on each leg naming the point it joins, as real schematics do with net labels.
  */
 import type { BoardDefinition } from '../types.js';
-import { pinLabel, SUPPLY, type Part } from './circuit.js';
+import { pinLabel, SUPPLY, SUPPLY_3V3, type Part } from './circuit.js';
 import { isMotorTerminal } from './layout.js';
 import { GROUND } from './solver.js';
 
@@ -121,12 +121,13 @@ export function buildSchematic(parts: Part[], board: BoardDefinition): Schematic
   const end = (node: string): NetEnd => {
     if (node === GROUND) return { kind: 'gnd', label: 'GND', node };
     if (node === SUPPLY) return { kind: '5v', label: '5V', node };
+    if (node === SUPPLY_3V3) return { kind: '5v', label: '3.3V', node };
     if (isPin(node)) return { kind: 'pin', label: `pin ${pinLabel(board, node)}`, node };
     if (isMotorTerminal(node)) return { kind: 'motor', label: `motor ${node[1]} (${node[1]}0${node[2]})`, node };
     if (!points.has(node)) points.set(node, points.size + 1);
     return { kind: 'net', label: `point ${points.get(node)}`, node };
   };
-  const isEnd = (node: string) => node === GROUND || node === SUPPLY || isPin(node) || isMotorTerminal(node);
+  const isEnd = (node: string) => node === GROUND || node === SUPPLY || node === SUPPLY_3V3 || isPin(node) || isMotorTerminal(node);
 
   const used = new Set<string>();
   const onNode = (node: string) => parts.filter((p) => !used.has(p.id) && legsOf(p).some(([, n]) => n === node));
@@ -154,7 +155,7 @@ export function buildSchematic(parts: Part[], board: BoardDefinition): Schematic
 
   // Rows that start at a board pin (in pin order), then at 5V (a part powered straight from 5V).
   const pinNodes = [...new Set(parts.flatMap((p) => legsOf(p).map(([, n]) => n)).filter(isPin))].sort((x, y) => Number(x.slice(1)) - Number(y.slice(1)));
-  for (const start of [...pinNodes, SUPPLY]) {
+  for (const start of [...pinNodes, SUPPLY, SUPPLY_3V3]) {
     for (let p = onNode(start).find((q) => twoLegs(q)); p; p = onNode(start).find((q) => twoLegs(q))) rows.push(walk(start, p));
   }
 
