@@ -153,7 +153,7 @@ Legend: ✅ implemented and verified · 🟡 partly · 🔌 implemented, awaitin
 ### Known issues carried into the expansion
 - The Tariro board did not answer uploads on 2026-11-17 (the toolchain fails the same way outside the app); it worked on 2026-11-16. Hardware to be checked.
 - Whole numbers printed as "1.00" from block programs: fixed on 2026-11-21.
-- Installers are not built; Windows and macOS are untested.
+- Linux installers (.deb, AppImage) are built and checked (2026-11-21); the Windows installer is not built yet, and Windows and macOS are untested.
 - MicroPython and live mode do not yet cover displays, Bluetooth, the colour sensor or the MPU-6050; steppers and encoders cannot run live (StandardFirmata has no stepper or interrupt counting). The app names each such block.
 - MicroPython for the component packs is checked by running the generated code against stub hardware in CPython, not on a real ESP32.
 

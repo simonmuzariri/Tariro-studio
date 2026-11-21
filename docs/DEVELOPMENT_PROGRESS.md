@@ -436,3 +436,13 @@ Details in `docs/EXPANSION_PLAN.md` ("Simulation Lab record, slice 7e").
 - The circuit check, the circuit diagram ("3.3V") and the wiring guide know 3V3. Messages name ESP32 pins as printed with the GPIO ("Pin D3 (GPIO21)").
 - Not simulated: the compiled ESP32 program (the chip emulator is ATmega328P only), so blocks that need it (encoders, tones…) still say so; live mode still needs an AVR board with Firmata.
 - Tests: 4 new unit tests, the ESP32 end-to-end test now runs Blink on the workbench; 1 test updated.
+
+## 2026-11-21: Phase 10, Linux installers
+
+- `npm run package` (or `npx electron-builder --linux deb AppImage` in `packages/app`) builds `tariro-studio_0.1.0_amd64.deb` (184 MB) and `Tariro-Studio-0.1.0-x86_64.AppImage` (242 MB) in `packages/app/release/`.
+- Both carry the offline toolchain (`extraResources`): arduino-cli for the platform, the AVR core with its tools, and the bundled libraries. On first start the app copies it into the user's folder (about 1.5 minutes here; the status bar says so), then compiles offline.
+- The app archive shrank from 189 MB to 57 MB: TensorFlow.js, Pyodide and the Nunito font are bundled into the renderer build, so they moved to devDependencies; only `serialport` and `fflate` ship as node modules.
+- The .deb installs to `/opt/Tariro Studio`, with a menu entry, icon and `.tsp` file association; homepage set to the GitHub repository.
+- Checked: the unpacked app and the AppImage start, compile Blink with the bundled arduino-cli (no development toolchain on the path) and run the Malkon ESP32 on the workbench. The .deb's contents and metadata were checked, but it was not installed (that needs an administrator password).
+- Packaging tools downloaded with approval: electron-builder's appimage 12.0.1, 7zip and fpm 1.17.0 (cached in `~/.cache/electron-builder`).
+- Not yet: the Windows installer (build on Windows, or with Wine here), code signing, the ESP32 core in the bundle (ESP32 programs need the esp32 core installed once, online), a licence in the package metadata (shows "unknown").
