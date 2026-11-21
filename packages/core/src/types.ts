@@ -22,6 +22,10 @@ export interface PinMap {
   builtinLed?: number;
   /** Digital pins that can raise an external interrupt (encoders). Absent = every digital pin can. */
   interruptPins?: number[];
+  /** What is printed on the board beside a pin, by pin field value ('21' → 'D3'), when it differs from the number. */
+  labels?: Record<string, string>;
+  /** The chip pin behind each analog label ('A0' → 18), for boards whose core does not define A0… to match the board. */
+  analogGpio?: Record<string, number>;
 }
 
 export interface OnboardPeripheral {

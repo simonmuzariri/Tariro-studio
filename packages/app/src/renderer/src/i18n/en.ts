@@ -7,6 +7,7 @@ export const en = {
   'file.save': 'Save',
   'file.saveAs': 'Save as…',
   'file.export': 'Export code (.ino or .py)…',
+  'file.history': 'Project history…',
   'file.recent': 'Recent',
   'file.examples': 'Examples · {kit} kit',
   'dock.problems': 'Problems',

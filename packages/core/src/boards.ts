@@ -85,18 +85,28 @@ export const MALKON_ESP32S3: BoardDefinition = {
   fqbn: 'esp32:esp32:esp32s3',
   usb: [{ vid: '303a', pid: '1001', label: 'ESP32-S3 USB' }],
   pins: {
-    // Usable GPIOs on an ESP32-S3-WROOM-1: 0 is BOOT, 19/20 are USB, 26–37 are flash/PSRAM.
-    digital: [...range(1, 18), 21, ...range(38, 48)],
-    // ADC1 channels (keep working while Wi-Fi is on); the core names them A0–A9 = GPIO1–10.
-    analog: range(0, 9).map((n) => `A${n}`),
-    pwm: [...range(1, 18), 21, ...range(38, 48)],
-    i2c: { sda: 8, scl: 9 },
+    // From the Malkon ESP32-S3 pinout: the Uno-style headers, printed D2…D13, are these GPIOs (in header order),
+    // then SDA/SCL and the NRF24 header's CE/CSN. D0/D1 have no GPIO on the pinout, so they are not offered.
+    // A4 and A5 are on the digital header too (after 5V), as on an Uno; SDA/SCL are GPIO40/39, not A4/A5.
+    digital: [2, 21, 4, 5, 6, 7, 38, 9, 10, 11, 12, 13, 40, 39, 42, 41],
+    // A0…A5 on the header. The ESP32 core's own A0… constants are different pins, so the code uses the GPIO numbers.
+    analog: ['A0', 'A1', 'A2', 'A3', 'A4', 'A5'],
+    analogGpio: { A0: 18, A1: 17, A2: 16, A3: 15, A4: 14, A5: 8 },
+    pwm: [2, 21, 4, 5, 6, 7, 38, 9, 10, 11, 12, 13, 40, 39, 42, 41],
+    labels: { '2': 'D2', '21': 'D3', '4': 'D4', '5': 'D5', '6': 'D6', '7': 'D7', '38': 'D8', '9': 'D9', '10': 'D10', '11': 'D11', '12': 'D12', '13': 'D13', '40': 'SDA', '39': 'SCL', '42': 'CE', '41': 'CSN' },
+    i2c: { sda: 40, scl: 39 },
+    // UART0 of the chip; which header (D0/D1 or H4) it reaches is not on the pinout.
     serial: [{ rx: 44, tx: 43 }],
   },
   languages: ['arduino', 'micropython'],
   defaultExtensions: ['core', 'io', ...COMPONENT_PACKS],
   upload: { speed: 921600 },
-  notes: ['Pin numbers are ESP32-S3 GPIOs; the mapping to the printed header labels is not yet confirmed.'],
+  notes: [
+    'Pins follow the Malkon ESP32-S3 pinout: the menus show the printed name and the GPIO (D3 · GPIO21), and the code uses the GPIO.',
+    'The SPI pins on the pinout (GPIO35–37) are used by the module’s PSRAM on the N32R8 version, so they are not offered.',
+    'A0–A4 are on ADC2, which stops working while Wi-Fi is on; A5 (GPIO8) keeps working.',
+    'The onboard RGB LED, buzzer, IR receiver and battery readout are not on the pinout, so they have no blocks yet.',
+  ],
 };
 
 export const ARDUINO_UNO: BoardDefinition = {
@@ -186,7 +196,9 @@ export function pinOptions(board: BoardDefinition, kind: PinKind): Array<[string
   const pins =
     kind === 'analog' ? board.pins.analog : (kind === 'pwm' ? board.pins.pwm : board.pins.digital).map(String);
   return pins.map((p) => {
-    const label = kind === 'pwm' ? `~${p}` : p;
+    const printed = board.pins.labels?.[p];
+    const gpio = board.pins.analogGpio?.[p];
+    const label = printed ? `${printed} · GPIO${p}` : gpio !== undefined ? `${p} · GPIO${gpio}` : kind === 'pwm' ? `~${p}` : p;
     return [label, p];
   });
 }

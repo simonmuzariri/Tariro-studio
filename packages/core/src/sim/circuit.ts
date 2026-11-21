@@ -42,6 +42,8 @@ interface Base {
   id: string;
   /** Shown to the learner, e.g. "LED on pin 13". */
   label: string;
+  /** A practice fault (7f): broken inside, or its legs shorted together. */
+  fault?: 'open' | 'short';
 }
 export type Part =
   | (Base & { kind: 'resistor'; a: string; b: string; ohms: number })
@@ -67,7 +69,13 @@ export type Part =
   /** A DC motor wired straight into the circuit: turns forward when `pos` is above `neg`. */
   | (Base & { kind: 'dc-motor'; pos: string; neg: string })
   /** A module that drives its output pin itself (a detector's signal line), set by the learner. */
-  | (Base & { kind: 'signal'; output: string; activeHigh: boolean });
+  | (Base & { kind: 'signal'; output: string; activeHigh: boolean })
+  /** Common-cathode RGB LED: three LEDs (red, green, blue) sharing the − leg. */
+  | (Base & { kind: 'rgb-led'; r: string; g: string; b: string; cathode: string })
+  /** Hobby servo: the signal sets the angle; it needs 5 V and GND on its other two wires. */
+  | (Base & { kind: 'servo'; signal: string; pos: string; neg: string })
+  /** Light sensor (LDR): its resistance falls as the light the learner sets rises. */
+  | (Base & { kind: 'ldr'; a: string; b: string });
 
 export interface Circuit {
   parts: Part[];
@@ -81,13 +89,17 @@ export interface PartState {
   milliamps: number;
   /** LED brightness 0…1; buzzer and logic loads: 1 when on; motors: speed −1…1 (negative = backwards). */
   level: number;
-  /** For parts the learner operates: button/switch closed, signal active (0/1), potentiometer position 0…1. */
+  /** For parts the learner operates: button/switch closed, signal active (0/1), potentiometer position or light level 0…1. */
   input?: number;
+  /** RGB LED: the brightness of red, green and blue, 0…1. */
+  rgb?: [number, number, number];
+  /** Servo: its angle, 0…180 degrees. */
+  angle?: number;
   problem?: string;
 }
 
 export interface PinState {
-  mode: 'unused' | 'output' | 'pwm' | 'input' | 'input_pullup';
+  mode: 'unused' | 'output' | 'pwm' | 'servo' | 'input' | 'input_pullup';
   volts: number;
   /** Current the pin supplies (positive) or sinks (negative), milliamps. */
   milliamps: number;
@@ -128,10 +140,41 @@ interface Drive {
   level: number;
 }
 
+/** The two legs a shorted part joins. */
+function faultLegs(p: Part): [string, string] | undefined {
+  switch (p.kind) {
+    case 'resistor':
+    case 'button':
+    case 'switch':
+    case 'ldr':
+      return [p.a, p.b];
+    case 'led':
+      return [p.anode, p.cathode];
+    case 'buzzer':
+    case 'dc-motor':
+      return [p.pos, p.neg];
+    case 'potentiometer':
+      return [p.high, p.low];
+    case 'rgb-led':
+      return [p.r, p.cathode];
+    case 'servo':
+      return [p.pos, p.neg];
+    default:
+      return undefined;
+  }
+}
+
+/** Share of a 20 ms servo frame a pulse for `angle` takes (the Servo library's 544–2400 µs). */
+const servoDuty = (angle: number) => (0.544 + (angle / 180) * (2.4 - 0.544)) / 20;
+/** A light sensor's resistance: about 1 MΩ in the dark, 10 kΩ in a room, 200 Ω in bright light. */
+export const ldrOhms = (light: number): number => 10 ** (6 - 3.7 * Math.min(Math.max(light, 0), 1));
+
 export class CircuitSimulator implements LiveBoard {
   private readonly drives = new Map<string, Drive>();
   /** Learner-operated inputs by part id. */
   private readonly inputs = new Map<string, number>();
+  /** Where each servo is pointing (it stays there when the signal stops). */
+  private readonly servoAngles = new Map<string, number>();
   private state: SimState;
   private listener: ((state: SimState) => void) | undefined;
 
@@ -139,7 +182,7 @@ export class CircuitSimulator implements LiveBoard {
     readonly circuit: Circuit,
     readonly board: BoardDefinition,
   ) {
-    for (const p of circuit.parts) if (p.kind === 'potentiometer') this.inputs.set(p.id, 0.5);
+    for (const p of circuit.parts) if (p.kind === 'potentiometer' || p.kind === 'ldr') this.inputs.set(p.id, 0.5);
     this.state = this.compute();
   }
 
@@ -178,6 +221,13 @@ export class CircuitSimulator implements LiveBoard {
     const els: Element[] = [];
     for (const p of this.circuit.parts) {
       const input = this.inputs.get(p.id) ?? 0;
+      // Practice faults (7f): a broken part passes no current; a shorted one joins its first two legs.
+      if (p.fault === 'open') continue;
+      if (p.fault === 'short') {
+        const legs = faultLegs(p);
+        if (legs) els.push({ type: 'R', id: p.id, a: legs[0], b: legs[1], ohms: 0.05 });
+        continue;
+      }
       switch (p.kind) {
         case 'resistor':
           els.push({ type: 'R', id: p.id, a: p.a, b: p.b, ohms: p.ohms });
@@ -224,6 +274,17 @@ export class CircuitSimulator implements LiveBoard {
           els.push({ type: 'R', id: `${p.id}:dir`, a: p.direction, b: GROUND, ohms: 100_000 });
           els.push({ type: 'R', id: `${p.id}:speed`, a: p.speed, b: GROUND, ohms: 100_000 });
           break;
+        case 'rgb-led':
+          for (const [c, node] of [['r', p.r], ['g', p.g], ['b', p.b]] as const) els.push({ type: 'D', id: `${p.id}:${c}`, anode: node, cathode: p.cathode, ...ledModel(LED_VF[c === 'r' ? 'red' : c === 'g' ? 'green' : 'blue']) });
+          break;
+        case 'servo':
+          // The signal is a logic input; the motor at rest draws about 10 mA from its supply.
+          els.push({ type: 'R', id: `${p.id}:signal`, a: p.signal, b: p.neg, ohms: 10_000 });
+          els.push({ type: 'R', id: p.id, a: p.pos, b: p.neg, ohms: 470 });
+          break;
+        case 'ldr':
+          els.push({ type: 'R', id: p.id, a: p.a, b: p.b, ohms: ldrOhms(input) });
+          break;
         case 'signal': {
           if (!powered) break;
           const high = (input >= 0.5) === p.activeHigh;
@@ -262,8 +323,8 @@ export class CircuitSimulator implements LiveBoard {
     const problems: string[] = [];
     // Pins: an output is a source behind the pin's resistance; a pull-up is a resistor to 5 V.
     for (const [node, d] of this.drives) {
-      if (d.mode === 'output' || d.mode === 'pwm') {
-        els.push({ type: 'V', id: `drive:${node}`, pos: `${node}:src`, neg: GROUND, volts: d.level * SUPPLY_VOLTS });
+      if (d.mode === 'output' || d.mode === 'pwm' || d.mode === 'servo') {
+        els.push({ type: 'V', id: `drive:${node}`, pos: `${node}:src`, neg: GROUND, volts: (d.mode === 'servo' ? servoDuty(d.level * 180) : d.level) * SUPPLY_VOLTS });
         els.push({ type: 'R', id: `pin:${node}`, a: `${node}:src`, b: node, ohms: PIN_OHMS });
       } else if (d.mode === 'input_pullup') els.push({ type: 'R', id: `pin:${node}`, a: SUPPLY, b: node, ohms: PULLUP_OHMS });
     }
@@ -328,14 +389,41 @@ export class CircuitSimulator implements LiveBoard {
         case 'signal':
           s = { volts: v(p.output), milliamps: mA(p.id), level: input >= 0.5 ? 1 : 0, input };
           break;
+        case 'rgb-led': {
+          const i = (['r', 'g', 'b'] as const).map((c) => mA(`${p.id}:${c}`));
+          const rgb = i.map((x) => Math.min(Math.sqrt(Math.max(x, 0) / 20), 1)) as [number, number, number];
+          s = { volts: Math.max(v(p.r), v(p.g), v(p.b)) - v(p.cathode), milliamps: i.reduce((a, b) => a + Math.max(b, 0), 0), level: Math.max(...rgb), rgb };
+          if (i.some((x) => x > LED_MAX_MA)) s.problem = `${p.label}: ${Math.round(Math.max(...i))} mA is too much for one colour and would damage it. Each colour leg needs its own resistor.`;
+          break;
+        }
+        case 'servo': {
+          const powered = v(p.pos) - v(p.neg) > 4;
+          const drive = this.drives.get(p.signal);
+          // From the program: the angle it asked for ("servo" blocks), or the width of the pulses (the Servo library in C++).
+          let angle = this.servoAngles.get(p.id) ?? 90;
+          if (powered && drive?.mode === 'servo') angle = drive.level * 180;
+          else if (powered && drive?.mode === 'pwm') {
+            const pulseMs = drive.level * 20;
+            if (pulseMs > 0.4 && pulseMs < 2.7) angle = Math.min(180, Math.max(0, ((pulseMs - 0.544) / (2.4 - 0.544)) * 180));
+          }
+          this.servoAngles.set(p.id, angle);
+          s = { volts: v(p.pos) - v(p.neg), milliamps: mA(p.id), level: angle / 180, angle };
+          if (!powered && drive) s.problem = `${p.label}: it has no power. Its red wire goes to 5V and its brown wire to GND.`;
+          break;
+        }
+        case 'ldr':
+          s = { volts: v(p.a) - v(p.b), milliamps: mA(p.id), level: input, input };
+          break;
       }
       if (s.problem) problems.push(s.problem);
+      // A faulty part (7f) does not light, sound or turn, whatever current a short carries through it.
+      if (p.fault) s = { ...s, level: 0, ...(s.rgb ? { rgb: [0, 0, 0] as [number, number, number] } : {}) };
       parts[p.id] = s;
     }
 
     const pins: Record<string, PinState> = {};
     for (const [node, d] of this.drives) {
-      const current = d.mode === 'output' || d.mode === 'pwm' ? mA(`drive:${node}`) : 0;
+      const current = d.mode === 'output' || d.mode === 'pwm' || d.mode === 'servo' ? mA(`drive:${node}`) : 0;
       pins[node] = { mode: d.mode, volts: v(node), milliamps: current };
       if (Math.abs(current) > PIN_MAX_MA) problems.push(`Pin ${pinLabel(this.board, node)} carries ${Math.round(Math.abs(current))} mA. More than ${PIN_MAX_MA} mA can damage the board.`);
     }
@@ -360,8 +448,8 @@ export class CircuitSimulator implements LiveBoard {
     this.drive(pin, 'pwm', Math.min(Math.max(value, 0), 255) / 255);
   }
 
-  async servoWrite(): Promise<void> {
-    throw new Error('Servo motors are not in the simulator yet.');
+  async servoWrite(pin: number, angle: number): Promise<void> {
+    this.drive(pin, 'servo', Math.min(Math.max(angle, 0), 180) / 180);
   }
 
   async digitalRead(pin: number, pullup: boolean): Promise<boolean> {

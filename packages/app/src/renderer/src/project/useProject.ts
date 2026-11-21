@@ -272,6 +272,14 @@ export function useProject(appVersion: string, thumbnailArea: () => ThumbnailAre
       load(r, null, false); // recovered work is unsaved until the learner saves it
       setNotice(`Recovered "${r.name}". Save it to keep it.`);
     },
+    /** Open a saved version of this project as unsaved changes (9d): saving it then replaces the file. */
+    restoreVersion: async (at: string) => {
+      const { project, path } = docRef.current;
+      const r = await window.studio.project.version(project.id, at);
+      if ('error' in r) return setError(r.error);
+      load(r, path, false);
+      setNotice(`Opened the version from ${new Date(at.replace(/T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/, 'T$1:$2:$3.$4Z')).toLocaleString()}. Save to keep it.`);
+    },
     dismissRecovery: () => {
       setRecoverable([]);
       void window.studio.project.dismissRecovery();

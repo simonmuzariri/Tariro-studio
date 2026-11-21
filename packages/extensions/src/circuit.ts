@@ -71,6 +71,30 @@ export function deriveCircuit(workspace: WorkspaceJson, board: BoardDefinition):
         led(pin(b, 'YELLOW'), 'yellow');
         led(pin(b, 'GREEN'), 'green');
         break;
+      case 'act_servo':
+      case 'act_servo_move':
+      case 'act_servo_sweep': {
+        const p = pin(b);
+        if (p)
+          add(
+            { kind: 'servo', id: `servo:${p[0]}`, label: `Servo on pin ${p[1]}`, signal: p[0], pos: '5V', neg: 'GND' },
+            `Servo on pin ${p[1]}`,
+            `Orange (signal) wire → pin ${p[1]}. Red wire → 5V. Brown wire → GND. A big servo, or several, needs its own 5 V supply (its GND joined to the board's GND).`,
+          );
+        break;
+      }
+      case 'arm_joint_setup': {
+        // A robotic arm (7g): each joint is a servo on its pin; the Simulator tab draws the arm from their angles.
+        const p = pin(b);
+        const joint = ['base', 'shoulder', 'elbow', 'wrist', 'gripper'][Number(field(b, 'JOINT'))] ?? 'joint';
+        if (p)
+          add(
+            { kind: 'servo', id: `arm:${field(b, 'JOINT')}`, label: `Arm ${joint} (pin ${p[1]})`, signal: p[0], pos: '5V', neg: 'GND' },
+            `Arm ${joint} servo on pin ${p[1]}`,
+            `Orange (signal) wire → pin ${p[1]}. Red → the arm's 5 V supply, brown → GND (joined to the board's GND). An arm's servos together need their own supply: a board's 5 V pin cannot power them.`,
+          );
+        break;
+      }
       case 'act_rgb_led':
         led(pin(b, 'R'), 'red', 'RGB LED red leg');
         led(pin(b, 'G'), 'green', 'RGB LED green leg');

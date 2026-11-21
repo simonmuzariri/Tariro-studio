@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { analyseLayout, checkLive, checkWiring, CircuitSimulator, generateArduino, LiveRun, type BoardDefinition, type CircuitLayout, type SimState, type WorkspaceJson } from '@tariro-studio/core';
+import { analyseLayout, AvrBoard, checkLive, nodeOfPinField, checkWiring, CircuitSimulator, generateArduino, LiveRun, type Circuit, type BoardDefinition, type CircuitLayout, type SimState, type WorkspaceJson } from '@tariro-studio/core';
 import { deriveCircuit, type WiringStep } from '@tariro-studio/extensions';
 import { registry } from '../registry';
 import { debug } from '../debug/debugger';
@@ -13,6 +13,8 @@ export interface SimProblem {
   blockId?: string;
   /** From the circuit check (8a): reported, but the program can still run so the learner can see what happens. */
   check?: boolean;
+  /** Blocks the block runner cannot run; the compiled program runs instead (7g). */
+  viaCompiled?: boolean;
 }
 
 export interface Simulation {
@@ -44,17 +46,35 @@ interface Options {
   onBlock(blockId: string | null): void;
   /** Set when something else drives the block highlight (live mode). */
   blocked: string | undefined;
+  /**
+   * Typed C++ (7h): compile the program and hand over the result, which then runs in the AVR
+   * emulator instead of the blocks running in the interpreter.
+   */
+  typed?: { firmware(): Promise<Uint16Array | { error: string }> } | undefined;
+  /** For blocks the block runner cannot run (encoders, tones…): the compiled program, on the same emulated chip (7g). */
+  compiled?: { firmware(): Promise<Uint16Array | { error: string }> } | undefined;
 }
+
+/** With nothing on the workbench, a typed program drives the board's own LED on pin 13. */
+const builtinLed = (board: BoardDefinition): Circuit => {
+  const pin = board.pins.builtinLed ?? 13;
+  return {
+    parts: [
+      { kind: 'resistor', id: 'builtin:r', label: 'Resistor of the built-in LED', a: `D${pin}`, b: 'builtin:mid', ohms: 1000 },
+      { kind: 'led', id: 'builtin:led', label: `Built-in LED (pin ${pin})`, anode: 'builtin:mid', cathode: 'GND', colour: 'yellow' },
+    ],
+  };
+};
 
 /**
  * The one simulation of the open project. The Simulator tab and the 3D workbench both show it,
  * and the block program drives it through the same interpreter as live mode.
  */
-export function useSimulation({ workspace, board, layout, log, onBlock, blocked }: Options): Simulation {
+export function useSimulation({ workspace, board, layout, log, onBlock, blocked, typed, compiled }: Options): Simulation {
   const fromBench = (layout?.parts.length ?? 0) > 0;
   const derived = useMemo(() => deriveCircuit(workspace, board), [workspace, board]);
   const analysis = useMemo(() => (layout && fromBench ? analyseLayout(layout, board) : undefined), [layout, fromBench, board]);
-  const circuit = analysis ? analysis.circuit : derived.circuit;
+  const circuit = analysis ? analysis.circuit : typed ? builtinLed(board) : derived.circuit;
   // Rebuild the simulator only when the circuit itself changes, so editing an unrelated block
   // does not reset switches and sliders.
   const circuitKey = JSON.stringify(circuit);
@@ -63,6 +83,16 @@ export function useSimulation({ workspace, board, layout, log, onBlock, blocked 
   const [running, setRunning] = useState(false);
   const [outcome, setOutcome] = useState<{ ok: boolean; message: string } | null>(null);
   const run = useRef<LiveRun | null>(null);
+  /** Stops the typed program running in the emulator (7h). */
+  const typedStop = useRef<(() => void) | null>(null);
+  const typedRef = useRef(typed);
+  const compiledRef = useRef(compiled);
+  const layoutRef = useRef(layout);
+  useLayoutEffect(() => {
+    typedRef.current = typed;
+    compiledRef.current = compiled;
+    layoutRef.current = layout;
+  });
   const callbacks = useRef({ log, onBlock });
   useLayoutEffect(() => {
     callbacks.current = { log, onBlock };
@@ -70,7 +100,17 @@ export function useSimulation({ workspace, board, layout, log, onBlock, blocked 
 
   const problems = useMemo<SimProblem[]>(() => {
     const out: SimProblem[] = [];
-    for (const p of checkLive(workspace, board, registry, 'simulation')) if (!out.some((o) => o.message === p.message)) out.push({ message: p.message, severity: 'error' });
+    // A typed program is checked by the compiler; the blocks are not what runs.
+    if (typed) {
+      for (const p of analysis?.problems ?? []) out.push({ message: p.message, severity: p.severity, ...(p.id ? { partId: p.id } : {}) });
+      return out;
+    }
+    const refusals = checkLive(workspace, board, registry, 'simulation');
+    // On a board whose chip is emulated, blocks the block runner cannot run are not a dead end:
+    // the compiled program runs instead, exactly as it would be uploaded.
+    if (refusals.length && compiled)
+      out.push({ message: 'Some blocks cannot run in the block runner, so Run compiles the program and runs it on a simulated ATmega328P instead (as it would be uploaded).', severity: 'warning', viaCompiled: true });
+    else for (const p of refusals) if (!out.some((o) => o.message === p.message)) out.push({ message: p.message, severity: 'error' });
     for (const p of analysis?.problems ?? []) out.push({ message: p.message, severity: p.severity, ...(p.id ? { partId: p.id } : {}) });
     // The circuit check (8a): the program's pins against the workbench wiring.
     if (layout && fromBench && board.languages.includes('arduino')) {
@@ -83,7 +123,7 @@ export function useSimulation({ workspace, board, layout, log, onBlock, blocked 
       for (const p of checkWiring(pins ?? [], layout, board)) out.push({ ...p, check: true });
     }
     return out;
-  }, [workspace, board, analysis, layout, fromBench]);
+  }, [workspace, board, analysis, layout, fromBench, typed, compiled]);
 
   useEffect(() => {
     let frame = 0;
@@ -102,11 +142,83 @@ export function useSimulation({ workspace, board, layout, log, onBlock, blocked 
     };
   }, [sim]);
 
-  const stop = useCallback(() => run.current?.stop(), []);
+  const stop = useCallback(() => {
+    run.current?.stop();
+    typedStop.current?.();
+  }, []);
   const canRun = !blocked && !problems.some((p) => p.severity === 'error' && !p.check);
 
+  /** Typed C++ (7h): compile, then run the program on a simulated ATmega328P in real time. */
+  const startTyped = useCallback(async (t: NonNullable<Options['typed']>) => {
+    sim.reset();
+    setOutcome(null);
+    setRunning(true);
+    let stopped = false;
+    typedStop.current = () => (stopped = true);
+    const say = (message: string, ok: boolean) => {
+      callbacks.current.log(message, ok ? 'info' : 'stderr');
+      setOutcome({ ok, message });
+    };
+    callbacks.current.log('Simulator: compiling the program for the chip…', 'info');
+    const fw = await t.firmware();
+    if ('error' in fw) {
+      typedStop.current = null;
+      setRunning(false);
+      return say(`Simulator: ${fw.error}`, false);
+    }
+    if (stopped) {
+      typedStop.current = null;
+      setRunning(false);
+      return say('Simulator: stopped.', true);
+    }
+    let pending = '';
+    const avr = new AvrBoard(fw, sim, (text) => {
+      const lines = (pending + text).split('\n');
+      pending = lines.pop() ?? '';
+      for (const line of lines) callbacks.current.log(line.replace(/\r$/, ''), 'stdout');
+    });
+    // The robot car's wheel encoders (7g): each follows its motor (left = Motor A, right = Motor B).
+    const car = layoutRef.current?.parts.find((p) => p.kind === 'chassis');
+    if (car?.encoders) {
+      const motor = (t: 'A' | 'B') => layoutRef.current?.parts.find((p) => p.kind === 'dc-motor' && p.terminal === t)?.id;
+      const enc = car.encoders;
+      avr.setEncoders(
+        (
+          [
+            [enc.left, motor('A')],
+            [enc.right, motor('B')],
+          ] as const
+        ).flatMap(([pin, id]) => {
+          const node = pin ? nodeOfPinField(board, pin) : undefined;
+          return node && id ? [{ pin: Number(node.slice(1)), slots: enc.slots, rpm: 150, speed: () => sim.getState().parts[id]?.level ?? 0 }] : [];
+        }),
+      );
+    }
+    callbacks.current.log(`Simulator: running the compiled program on a simulated ATmega328P (the ${fromBench ? 'workbench circuit' : "board's built-in LED"})…`, 'info');
+    let last = performance.now();
+    try {
+      while (!stopped) {
+        // A timer, not animation frames: it keeps running when the window is not on top.
+        await new Promise((r) => setTimeout(r, 16));
+        const now = performance.now();
+        await avr.run(Math.min(now - last, 50));
+        last = now;
+      }
+      say('Simulator: stopped.', true);
+    } catch (e) {
+      say(`Simulator: the program could not run (${e instanceof Error ? e.message : String(e)}).`, false);
+    } finally {
+      typedStop.current = null;
+      if (pending) callbacks.current.log(pending, 'stdout');
+      sim.reset();
+      setRunning(false);
+    }
+  }, [sim, fromBench, board]);
+
   const start = useCallback(async () => {
-    if (run.current || !canRun) return;
+    if (run.current || typedStop.current || !canRun) return;
+    if (typedRef.current) return startTyped(typedRef.current);
+    if (compiledRef.current && problems.some((p) => p.viaCompiled)) return startTyped(compiledRef.current);
     sim.reset();
     setOutcome(null);
     let pending = '';
@@ -159,7 +271,7 @@ export function useSimulation({ workspace, board, layout, log, onBlock, blocked 
     callbacks.current.log(message, result.outcome === 'error' ? 'stderr' : 'info');
     setOutcome({ ok: result.outcome !== 'error', message });
     setRunning(false);
-  }, [canRun, sim, workspace, board, fromBench]);
+  }, [canRun, sim, workspace, board, fromBench, startTyped, problems]);
 
   return {
     sim,

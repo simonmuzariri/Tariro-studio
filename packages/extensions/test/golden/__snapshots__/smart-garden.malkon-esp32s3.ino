@@ -21,7 +21,7 @@ void setup() {
 }
 
 void loop() {
-  dryness = map(analogRead(A0), 0, 4095, 0, 100);
+  dryness = map(analogRead(18), 0, 4095, 0, 100);
   if (dryness > 60) {
     digitalWrite(5, LOW);
   } else {

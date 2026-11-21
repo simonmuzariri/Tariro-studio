@@ -189,6 +189,20 @@ const handlers: HandlerMap = {
       return failure(err);
     }
   },
+  'project:versions': (id) => {
+    try {
+      return projects.versions(id);
+    } catch {
+      return [];
+    }
+  },
+  'project:version': (id, at) => {
+    try {
+      return projects.version(id, at);
+    } catch (err) {
+      return failure(err);
+    }
+  },
   'project:dismiss-recovery': () => {
     projects.dismissRecovery();
     return true;
@@ -205,6 +219,25 @@ const handlers: HandlerMap = {
       return { path: projects.writeText(projects.grant(r.filePath), code) };
     } catch (err) {
       return failure(err);
+    }
+  },
+  'report:export-pdf': async (html, name) => {
+    const win = focusedWindow();
+    const opts = { title: 'Save the report as PDF', defaultPath: join(app.getPath('documents'), fileNameFor(name, '.pdf')), filters: [{ name: 'PDF', extensions: ['pdf'] }] };
+    const r = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts);
+    if (r.canceled || !r.filePath) return null;
+    // A hidden window with scripts off and no way out: it only lays out the page the app wrote.
+    const printer = new BrowserWindow({ show: false, webPreferences: { javascript: false, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true } });
+    printer.webContents.on('will-navigate', (e) => e.preventDefault());
+    printer.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    try {
+      await printer.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+      const pdf = await printer.webContents.printToPDF({ pageSize: 'A4', printBackground: true, margins: { top: 0.5, bottom: 0.5, left: 0.5, right: 0.5 } });
+      return { path: projects.writeBytes(r.filePath, pdf) };
+    } catch (err) {
+      return failure(err);
+    } finally {
+      printer.destroy();
     }
   },
   'window:minimize': () => {
@@ -234,6 +267,7 @@ const handlers: HandlerMap = {
   },
   'toolchain:status': async (fqbn) => (await toolchainReady).status(fqbn),
   'toolchain:compile': async (req) => (await toolchainReady).compile(req),
+  'toolchain:firmware': async (projectId) => (await toolchainReady).firmware(projectId),
   'toolchain:upload': async (req) => (await toolchainReady).upload(req),
   'toolchain:install-platform': async (fqbn) => (await toolchainReady).installPlatform(fqbn),
   'toolchain:cancel': async () => (await toolchainReady).cancel(),

@@ -9,6 +9,8 @@ import { decodeProject, encodeProject, ProjectFileError, type Project, type Rece
 
 const MAX_AUTOSAVES_PER_PROJECT = 20;
 const MAX_RECENT = 10;
+/** Saved versions kept per project (Phase 9d). */
+const MAX_VERSIONS = 30;
 const AUTOSAVE_RETENTION_DAYS = 30;
 
 interface SessionFile {
@@ -21,12 +23,14 @@ export class ProjectService {
   private readonly autosaveDir: string;
   private readonly sessionFile: string;
   private readonly recentFile: string;
+  private readonly historyDir: string;
   private recoverable: RecoverableProject[] = [];
 
   constructor(private readonly userData: string) {
     this.autosaveDir = join(userData, 'autosave');
     this.sessionFile = join(userData, 'session.json');
     this.recentFile = join(userData, 'recent.json');
+    this.historyDir = join(userData, 'history');
     mkdirSync(this.autosaveDir, { recursive: true });
   }
 
@@ -84,7 +88,53 @@ export class ProjectService {
     }
     this.writeJson(join(this.projectAutosaveDir(project.id), 'saved.json'), { modifiedAt: project.modifiedAt, path: p });
     this.addRecent(p, project);
+    this.keepVersion(project);
     return p;
+  }
+
+  // ───────────────────────── history (Phase 9d) ─────────────────────────
+
+  /** Keep a copy of each save (unless nothing changed since the last one); the newest 30 per project. */
+  keepVersion(project: Project, now = new Date()): string | undefined {
+    const dir = this.projectHistoryDir(project.id);
+    const bytes = encodeProject(project);
+    const list = this.snapshots(dir);
+    const last = list.at(-1);
+    if (last && Buffer.compare(readFileSync(join(dir, last)), Buffer.from(bytes)) === 0) return undefined;
+    const file = join(dir, `${now.toISOString().replace(/[:.]/g, '-')}.tsp`);
+    writeFileSync(file, bytes);
+    for (const old of this.snapshots(dir).slice(0, -MAX_VERSIONS)) rmSync(join(dir, old), { force: true });
+    return file;
+  }
+
+  /** The saved versions of a project, newest first. */
+  versions(id: string): Array<{ at: string; name: string; blocks: number; parts: number }> {
+    const dir = this.projectHistoryDir(id);
+    const out: Array<{ at: string; name: string; blocks: number; parts: number }> = [];
+    for (const f of this.snapshots(dir).reverse()) {
+      try {
+        const { project } = decodeProject(new Uint8Array(readFileSync(join(dir, f))));
+        out.push({ at: f.slice(0, -4), name: project.name, blocks: JSON.stringify(project.workspace).match(/"type":/g)?.length ?? 0, parts: project.circuit?.parts.length ?? 0 });
+      } catch {
+        /* a damaged version is left out */
+      }
+    }
+    return out;
+  }
+
+  /** One saved version, to open as unsaved changes. */
+  version(id: string, at: string): Project {
+    if (!/^\d{4}-\d{2}-\d{2}T[\d-]+Z$/.test(at)) throw new ProjectFileError('That version is not known.');
+    const file = join(this.projectHistoryDir(id), `${at}.tsp`);
+    if (!existsSync(file)) throw new ProjectFileError('That version is no longer kept.');
+    return decodeProject(new Uint8Array(readFileSync(file))).project;
+  }
+
+  private projectHistoryDir(id: string): string {
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new ProjectFileError('Invalid project id.');
+    const dir = join(this.historyDir, id);
+    mkdirSync(dir, { recursive: true });
+    return dir;
   }
 
   /** Snapshot for crash recovery; keeps the newest few per project. */
@@ -119,6 +169,13 @@ export class ProjectService {
     const alive = list.filter((r) => existsSync(r.path)).slice(0, MAX_RECENT);
     for (const r of alive) this.grant(r.path);
     return alive;
+  }
+
+  /** Write bytes (a PDF report) to a path the learner chose. */
+  writeBytes(path: string, bytes: Uint8Array): string {
+    const p = this.grant(path);
+    writeFileSync(p, bytes);
+    return p;
   }
 
   writeText(path: string, text: string): string {

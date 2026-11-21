@@ -52,6 +52,7 @@ import {
 } from '@tariro-studio/core';
 import { buildChassis, WHEEL_DIAMETER, WHEEL_TRACK, WHEEL_TURNS_PER_SECOND, type ChassisView } from './chassisModel';
 import { buildMalkonOneBoard } from './malkonOneModel';
+import { buildMalkonEsp32Board } from './malkonEsp32Model';
 import { buildMotor } from './motorModel';
 import { buildArduinoBoard } from './arduinoModel';
 import { buildSmrsBoard } from './smrsModel';
@@ -733,18 +734,19 @@ export class BenchScene {
       this.requestRender();
       return;
     }
-    if (benchModel(this.board) === 'malkon-one' && !this.modelFailed) {
-      const model = buildMalkonOneBoard(
+    if ((model === 'malkon-one' || model === 'malkon-esp32') && !this.modelFailed) {
+      const build = model === 'malkon-one' ? buildMalkonOneBoard : buildMalkonEsp32Board;
+      const glb = build(
         () => this.requestRender(),
         (e) => {
           // Without the model file the generic board still shows the pins in the right places.
-          console.warn('The Malkon One model did not load:', e);
+          console.warn(`The ${this.board.name} model did not load:`, e);
           this.modelFailed = true;
           this.rebuildBoard();
         },
       );
-      model.position.set(0, PCB_Y, BOARD_Z);
-      this.boardRoot.add(model);
+      glb.position.set(0, PCB_Y, BOARD_Z);
+      this.boardRoot.add(glb);
       return;
     }
     const order = boardPinOrder(this.board);
@@ -908,6 +910,80 @@ export class BenchScene {
         update = (s) => {
           knob.rotation.y = THREE.MathUtils.degToRad(135 - (s?.input ?? 0.5) * 270);
         };
+        break;
+      }
+      case 'rgb-led': {
+        // Four legs (the second, the common one, is longest), a frosted lens that glows in the mixed colour.
+        legs.forEach((x, i) => leg(x, i === 1 ? 4 : 3.2));
+        const lensMat = mat(0xf2f2f2, { transparent: true, opacity: 0.85, roughness: 0.35, emissive: 0x000000 });
+        const cx = span / 2;
+        add(new THREE.CylinderGeometry(2.9, 2.9, 0.9, 32), lensMat, cx, BB_H + 3.6, 0);
+        add(new THREE.CylinderGeometry(2.6, 2.6, 4.4, 32), lensMat, cx, BB_H + 6.2, 0);
+        add(new THREE.SphereGeometry(2.6, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2), lensMat, cx, BB_H + 8.4, 0);
+        const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), transparent: true, opacity: 0, depthWrite: false }));
+        halo.position.set(cx, BB_H + 7.5, 0);
+        halo.scale.set(16, 16, 1);
+        group.add(halo);
+        update = (st) => {
+          const [r, g, b] = st?.rgb ?? [0, 0, 0];
+          const lit = Math.max(r, g, b);
+          const colour = new THREE.Color(r, g, b);
+          lensMat.emissive.copy(colour);
+          lensMat.emissiveIntensity = lit > 0 ? 0.6 + lit : 0;
+          halo.material.color.copy(lit > 0 ? colour : new THREE.Color(0xffffff));
+          halo.material.opacity = lit * 0.8;
+        };
+        break;
+      }
+      case 'servo': {
+        // A 3-pin plug in the breadboard, a short flat cable, and the servo lying in front of it.
+        add(new THREE.BoxGeometry(span + 2.5, 5, 2.6), mat(0x111111), span / 2, BB_H + 2.5, 0);
+        legs.forEach((x, i) => add(new THREE.BoxGeometry(0.8, 2, 0.8), mat([0xff8a00, 0xd32f2f, 0x6d4c41][i]!), x, BB_H + 5.5, 1.3));
+        // The servo itself stands on the table in front of the breadboard (the board is behind it).
+        const holeZ = holePosition(`bb:${ROWS[p.row]}1`)?.z ?? 0;
+        const edgeZ = BB_D / 2 + 13;
+        let dz = edgeZ - holeZ;
+        if (p.rotation === 180) dz = -dz;
+        else if (p.rotation === 90 || p.rotation === 270) dz = 19.5;
+        const sz = Math.sign(dz) || 1;
+        const cableLen = Math.max(Math.abs(dz) - 6, 2);
+        add(new THREE.BoxGeometry(span + 1.5, 0.8, cableLen), mat(0x6d4c41), span / 2, BB_H + 1.2, sz * (1.3 + cableLen / 2));
+        const bodyY = Math.abs(dz) > 15 ? 11 - BB_H : 11; // off the breadboard it stands on the table
+        add(new THREE.BoxGeometry(22.5, 22, 12), mat(0x2f6fd6, { roughness: 0.45 }), span / 2, BB_H + bodyY, dz);
+        add(new THREE.BoxGeometry(32, 2.4, 12), mat(0x2f6fd6, { roughness: 0.45 }), span / 2, BB_H + bodyY + 7, dz);
+        add(new THREE.CylinderGeometry(2.4, 2.4, 3, 20), mat(0xf5f5f5), span / 2 + 5.5, BB_H + bodyY + 12.5, dz);
+        const horn = new THREE.Group();
+        horn.position.set(span / 2 + 5.5, BB_H + bodyY + 14.4, dz);
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(16, 1.4, 3.2), mat(0xfafafa));
+        arm.position.x = 6;
+        arm.castShadow = true;
+        arm.userData['partId'] = p.id;
+        horn.add(arm);
+        group.add(horn);
+        update = (st) => {
+          // 0° points one way, 180° the other; 90° straight out from the servo.
+          horn.rotation.y = THREE.MathUtils.degToRad((st?.angle ?? 90) - 90) + Math.PI / 2;
+        };
+        break;
+      }
+      case 'ldr': {
+        for (const x of legs) leg(x, 4);
+        const disc = add(new THREE.CylinderGeometry(2.6, 2.6, 1.6, 32), mat(0xe8d9b5, { roughness: 0.4 }), span / 2, BB_H + 4.8, 0);
+        // The zig-zag track that changes with light.
+        const track = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.05, 0.35), new THREE.MeshBasicMaterial({ color: 0xb3541e }));
+        for (let i = -2; i <= 2; i++) {
+          const t = track.clone();
+          t.position.set(span / 2, BB_H + 5.63, i * 0.8);
+          group.add(t);
+        }
+        const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: 0xffe082, transparent: true, opacity: 0, depthWrite: false }));
+        glow.position.set(span / 2, BB_H + 7, 0);
+        glow.scale.set(12, 12, 1);
+        group.add(glow);
+        update = (st) => {
+          glow.material.opacity = (st?.input ?? 0.5) * 0.6;
+        };
+        void disc;
         break;
       }
       case 'buzzer': {

@@ -168,8 +168,8 @@ describe.skipIf(!python)('MicroPython for the component packs (run against stub 
         print(block('sensor_button_pressed', { fields: { PIN: '5' } })),
       ),
     ]);
-    // A0 is GPIO1 on the ESP32-S3; 2048 of 4095 is 50 %. 1166 µs of echo is 20 cm.
-    const py = runPython(ws, { analog: { '1': 2048 }, pulse_us: 1166, hum: 55, digital: { '5': 0 } });
+    // A0 is GPIO18 on the Malkon ESP32-S3; 2048 of 4095 is 50 %. 1166 µs of echo is 20 cm.
+    const py = runPython(ws, { analog: { '18': 2048 }, pulse_us: 1166, hum: 55, digital: { '5': 0 } });
     expect(py.warnings).toEqual([]);
     const out = py.printed.trim().split('\n');
     expect(Number(out[0])).toBe(50);

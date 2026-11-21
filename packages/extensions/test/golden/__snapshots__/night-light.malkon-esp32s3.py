@@ -6,8 +6,8 @@ import select
 import sys
 import time
 
-adc1 = ADC(Pin(1))
-adc1.atten(ADC.ATTN_11DB)
+adc18 = ADC(Pin(18))
+adc18.atten(ADC.ATTN_11DB)
 pwm3 = PWM(Pin(3), freq=1000, duty=0)
 pin13_out = Pin(13, Pin.OUT)
 serial_poll = select.poll()
@@ -37,7 +37,7 @@ print("Night light ready")
 beep(2)
 
 while True:
-    lightLevel = adc1.read()
+    lightLevel = adc18.read()
     pwm3.duty(int(min(max(brightness(lightLevel), 0), 255) * 1023 / 255))
     if lightLevel < 300:
         pin13_out.value(1)

@@ -25,6 +25,7 @@ const api: StudioBridge = {
   toolchain: {
     status: (fqbn) => invoke('toolchain:status', fqbn),
     compile: (req) => invoke('toolchain:compile', req),
+    firmware: (projectId) => invoke('toolchain:firmware', projectId),
     upload: (req) => invoke('toolchain:upload', req),
     cancel: () => invoke('toolchain:cancel'),
     installPlatform: (fqbn) => invoke('toolchain:install-platform', fqbn),
@@ -42,6 +43,9 @@ const api: StudioBridge = {
     recover: (id) => invoke('project:recover', id),
     dismissRecovery: () => invoke('project:dismiss-recovery'),
     exportSketch: (code, name, kind) => invoke('project:export-sketch', code, name, kind),
+    exportReport: (html, name) => invoke('report:export-pdf', html, name),
+    versions: (id) => invoke('project:versions', id),
+    version: (id, at) => invoke('project:version', id, at),
     onOpenRequest: on('project:open-request'),
   },
   window: {

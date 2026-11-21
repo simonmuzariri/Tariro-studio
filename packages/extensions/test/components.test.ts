@@ -46,11 +46,11 @@ describe('rotary encoders', () => {
     expect(interruptPins(getBoard('arduino-uno'))).toEqual([2, 3]);
     expect(interruptPins(getBoard('tariro'))).toEqual([2, 3]);
     expect(interruptPins(getBoard('arduino-mega'))).toEqual([2, 3, 18, 19, 20, 21]);
-    expect(interruptPins(getBoard('malkon-esp32s3'))).toContain(17);
+    expect(interruptPins(getBoard('malkon-esp32s3'))).toContain(21);
 
     const ws = workspace([program(setup('8', '9'))]);
     expect(gen(ws, 'arduino-uno').warnings.map((w) => w.message)).toEqual(['Pin 8 cannot count encoder pulses on Arduino Uno. Use 2, 3 for pin A.']);
-    expect(gen(ws, 'malkon-esp32s3').warnings).toEqual([]);
+    expect(gen(workspace([program(setup('9', '10'))]), 'malkon-esp32s3').warnings).toEqual([]);
     expect(gen(workspace([program(setup('18', '22'))]), 'arduino-mega').warnings).toEqual([]);
   });
 
@@ -87,7 +87,7 @@ describe('rotary encoders', () => {
   it('absolute encoders: analog scaling per board, and the AS5600 over I2C', () => {
     const ws = workspace([program(block('serial_print', { fields: { MODE: 'println' }, inputs: { VALUE: block('enc_absolute_analog', { fields: { PIN: 'A0' } }) } }), block('serial_print', { fields: { MODE: 'println' }, inputs: { VALUE: block('enc_as5600') } }))]);
     expect(gen(ws, 'arduino-uno').code).toContain('analogRead(A0) * 360.0 / 1023.0');
-    expect(gen(ws, 'malkon-esp32s3').code).toContain('analogRead(A0) * 360.0 / 4095.0');
+    expect(gen(ws, 'malkon-esp32s3').code).toContain('analogRead(18) * 360.0 / 4095.0');
     expect(gen(ws).code).toContain('#include <Wire.h>');
     expect(gen(ws).code).toContain('Wire.beginTransmission(0x36);');
   });

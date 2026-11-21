@@ -164,6 +164,13 @@ export class ToolchainService {
     }
   }
 
+  /** The last compiled program for a project, as Intel HEX (Phase 7h runs it in the simulator); null if there is none. */
+  firmware(projectId: string): string | null {
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(projectId)) return null;
+    const file = join(this.paths(projectId).build, `${SKETCH}.ino.hex`);
+    return existsSync(file) ? readFileSync(file, 'utf8') : null;
+  }
+
   private paths(projectId: string) {
     const root = join(this.opts.workDir, projectId);
     return { sketchDir: join(root, SKETCH), build: join(root, 'build') };

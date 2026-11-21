@@ -12,7 +12,7 @@
  */
 import type { BoardDefinition, PinUse } from '../types.js';
 import { CircuitSimulator, nodeOfPinField, pinLabel, SUPPLY, type Part } from './circuit.js';
-import { analyseLayout, type CircuitLayout } from './layout.js';
+import { analyseLayout, carEncoderPins, type CircuitLayout } from './layout.js';
 import { GROUND } from './solver.js';
 
 export interface WiringProblem {
@@ -41,6 +41,12 @@ function legsOf(p: Part): Record<string, string> {
     case 'buzzer':
     case 'dc-motor':
       return { pos: p.pos, neg: p.neg };
+    case 'ldr':
+      return { a: p.a, b: p.b };
+    case 'rgb-led':
+      return { red: p.r, green: p.g, blue: p.b, cathode: p.cathode };
+    case 'servo':
+      return { signal: p.signal, pos: p.pos, neg: p.neg };
     default:
       // The board's own motor driver, and modules not placed on the workbench.
       return {};
@@ -51,15 +57,28 @@ const isSwitchLike = (p: Part) => p.kind === 'button' || p.kind === 'switch';
 const otherLeg = (p: Part, node: string) => Object.values(legsOf(p)).find((n) => n !== node);
 const railName = (node: string | undefined) => (node === GROUND ? 'GND' : node === SUPPLY ? '5V' : undefined);
 
+/** The same layout with every practice fault taken out. */
+export function withoutFaults(layout: CircuitLayout): CircuitLayout {
+  if (!layout.parts.some((p) => p.fault) && !layout.wires.some((w) => w.fault)) return layout;
+  return {
+    ...layout,
+    parts: layout.parts.map(({ fault: _f, ...p }) => (void _f, p)),
+    wires: layout.wires.map(({ fault: _f, ...w }) => (void _f, w)),
+  };
+}
+
 export function checkWiring(pins: PinUse[], layout: CircuitLayout, board: BoardDefinition): WiringProblem[] {
   const placed = layout.parts.filter((p) => p.kind !== 'chassis');
   if (!placed.length) return [];
-  const analysis = analyseLayout(layout, board);
+  // The check reasons about the circuit as it was built: practice faults (7f) are there to be found by measuring.
+  const analysis = analyseLayout(withoutFaults(layout), board);
   // Wiring errors (a short, two parts in one hole) are reported by the workbench itself; checking on top of them would only confuse.
   if (analysis.problems.some((p) => p.severity === 'error')) return [];
   const parts = analysis.circuit.parts;
   const problems: WiringProblem[] = [];
   const driverPins = new Set(Object.values(board.onboard?.find((o) => o.kind === 'dual-motor-driver')?.pins ?? {}).map(String));
+  // The robot car's wheel encoders are wired to their pins inside the car (7g).
+  for (const p of carEncoderPins(layout)) driverPins.add(p);
 
   // First use of each pin (a second, different use is the code generator's warning).
   const uses = new Map<string, PinUse & { node: string }>();
@@ -90,7 +109,7 @@ export function checkWiring(pins: PinUse[], layout: CircuitLayout, board: BoardD
           });
       }
     } else {
-      if (!here.some((p) => isSwitchLike(p) || p.kind === 'potentiometer' || p.kind === 'resistor'))
+      if (!here.some((p) => isSwitchLike(p) || p.kind === 'potentiometer' || p.kind === 'resistor' || p.kind === 'ldr'))
         problems.push({
           message: `The program reads pin ${label}, but only ${here.map((p) => p.label).join(' and ')} ${here.length > 1 ? 'are' : 'is'} wired there: nothing that could change what the pin reads, like a button.`,
           severity: 'warning',

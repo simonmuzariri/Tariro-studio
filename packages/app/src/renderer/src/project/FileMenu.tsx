@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RecentProject } from '@tariro-studio/core';
 import { EXAMPLES, type ExampleProject } from '@tariro-studio/extensions';
-import { BookOpen, ChevronDown, FileOutput, FilePlus, FolderClock, FolderOpen, Menu, Save, SaveAll, type IconType } from '../ui/icons';
+import { BookOpen, ChevronDown, FileOutput, FilePlus, FolderClock, FolderOpen, Menu, Save, SaveAll, type IconType, History } from '../ui/icons';
 import { t } from '../i18n';
 
 interface Props {
@@ -13,6 +13,8 @@ interface Props {
   onSave(): void;
   onSaveAs(): void;
   onExport(): void;
+  /** Earlier saved versions of this project (9d). */
+  onHistory(): void;
 }
 
 const isMac = navigator.userAgent.includes('Mac');
@@ -78,6 +80,7 @@ export function FileMenu(p: Props) {
           <MenuItem icon={SaveAll} label={t('file.saveAs')} shortcut={`${mod}${isMac ? '⇧' : 'Shift+'}S`} onClick={run(p.onSaveAs)} testId="menu-save-as" />
           <div className="menu-sep" />
           <MenuItem icon={FileOutput} label={t('file.export')} onClick={run(p.onExport)} testId="menu-export" />
+          <MenuItem icon={History} label={t('file.history')} onClick={run(p.onHistory)} testId="menu-history" />
           {p.recent.length > 0 && (
             <>
               <div className="menu-heading">{t('file.recent')}</div>

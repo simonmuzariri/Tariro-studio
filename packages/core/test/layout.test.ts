@@ -9,6 +9,8 @@ import {
   canonicalPin,
   SMRS_PINS,
   MALKON_ONE_PINS,
+  MALKON_ESP32_PINS,
+  pinOptions,
   canPlace,
   CircuitSimulator,
   emptyLayout,
@@ -247,6 +249,34 @@ describe('the Malkon One board on the workbench', () => {
     expect(a.problems).toEqual([]);
     expect(a.nodeOf.get('bb:a4')).toBe(a.nodeAt('pin:A4'));
     expect(new Set(MALKON_ONE_PINS.map((p) => `${p.x.toFixed(1)},${p.z.toFixed(1)}`)).size).toBe(MALKON_ONE_PINS.length);
+  });
+});
+
+describe('the Malkon ESP32 (ESP32-S3) on the workbench', () => {
+  const esp = getBoard('malkon-esp32s3');
+  const at = (p: string) => pinPosition(esp, `pin:${p}`)!;
+
+  it('puts each GPIO in the socket printed for it, in header order, with the digital header at the back', () => {
+    // D2…D13 along the back are GPIO 2, 21, 4, 5, 6, 7, 38, 9, 10, 11, 12, 13; D13 is on the left.
+    const d = ['13', '12', '11', '10', '9', '38', '7', '6', '5', '4', '21', '2'];
+    for (let i = 0; i + 1 < d.length; i++) expect(at(d[i + 1]!).x).toBeGreaterThan(at(d[i]!).x);
+    // After D13: GND, 5V, then copies of A4 and A5 (not SDA/SCL, which are GPIO40/39 with no socket).
+    expect(at('A5x2').x).toBeLessThan(at('A4x2').x);
+    expect(at('A4x2').z).toBeCloseTo(at('13').z, 5);
+    expect(pinPosition(esp, 'pin:40')).toBeUndefined();
+    expect(at('A0').z).toBeGreaterThan(at('13').z + 40); // the analog header is at the front
+    for (let i = 0; i < 5; i++) expect(at(`A${i + 1}`).x).toBeGreaterThan(at(`A${i}`).x);
+    expect(pinPosition(esp, 'pin:0')).toBeUndefined(); // D0 has no GPIO on the pinout
+    expect(new Set(MALKON_ESP32_PINS.map((p) => `${p.x.toFixed(1)},${p.z.toFixed(1)}`)).size).toBe(MALKON_ESP32_PINS.length);
+  });
+
+  it('names pins as printed in the menus, and a wire from D3 joins GPIO21', () => {
+    expect(pinOptions(esp, 'digital')[1]).toEqual(['D3 · GPIO21', '21']);
+    expect(pinOptions(esp, 'analog')[0]).toEqual(['A0 · GPIO18', 'A0']);
+    const l = layout([part({ kind: 'potentiometer', row: 2, col: 3, rotation: 0 })], [wire('pin:21', 'bb:a4'), wire('pin:5V', 'bb:a5'), wire('pin:GND', 'bb:a3')]);
+    const a = analyseLayout(l, esp);
+    expect(a.problems).toEqual([]);
+    expect(a.nodeOf.get('bb:a4')).toBe(a.nodeAt('pin:21'));
   });
 });
 

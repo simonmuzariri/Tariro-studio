@@ -935,3 +935,68 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 .bench-actions .bench-orient { order: -1; flex: 1 0 100%; margin-bottom: 2px; }
 .bench-orient-row { flex-wrap: nowrap; }
 .bench-actions { flex-wrap: wrap; }
+
+/* ───────── Lessons and report (Phase 9) ───────── */
+.learn-panel { position: fixed; left: 16px; bottom: 40px; z-index: 900; width: min(380px, calc(100vw - 32px)); max-height: min(72vh, 640px); display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 14px; background: var(--surface-0); box-shadow: var(--shadow-3); overflow: hidden; }
+.learn-head { display: flex; align-items: center; gap: 8px; padding: 10px 10px 8px 12px; border-bottom: 1px solid var(--border); background: var(--surface-1); }
+.learn-head > b { flex: 1; font-size: var(--fs-md); }
+.learn-head > .icon { color: var(--brand); }
+.learn-summary { margin: 8px 12px 0; color: var(--text-2); font-size: var(--fs-sm); }
+.learn-list { list-style: none; margin: 0; padding: 6px; overflow-y: auto; }
+.learn-list button { all: unset; box-sizing: border-box; display: flex; gap: 10px; align-items: center; width: 100%; padding: 8px; border-radius: var(--r-md); cursor: pointer; }
+.learn-list button:hover { background: var(--surface-3); }
+.learn-list b { display: block; font-size: var(--fs-sm); }
+.learn-list small { color: var(--muted); }
+.learn-state { width: 34px; flex: 0 0 34px; text-align: center; font-size: var(--fs-xs); font-weight: 800; color: var(--muted); }
+.learn-state .icon { color: var(--ok); }
+.learn-steps { list-style: none; margin: 0; padding: 8px 10px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+.learn-steps > li { border: 1px solid var(--border); border-radius: var(--r-md); padding: 7px 9px; }
+.learn-steps > li.current { border-color: var(--brand); box-shadow: 0 0 0 2px var(--brand-soft); }
+.learn-steps > li.done { opacity: 0.75; }
+.learn-step-head { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); }
+.learn-step-head b { flex: 1; }
+.learn-num { width: 20px; height: 20px; flex: 0 0 20px; display: grid; place-items: center; border-radius: 50%; background: var(--surface-3); font-size: var(--fs-xs); font-weight: 800; }
+.learn-steps li.done .learn-num { background: var(--ok); color: #fff; }
+.learn-steps p { margin: 6px 0 0; font-size: var(--fs-sm); color: var(--text-2); line-height: 1.45; }
+.learn-hint { font-style: italic; }
+.learn-checks { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: var(--fs-sm); }
+.learn-checks li { display: flex; gap: 6px; align-items: center; color: var(--text-2); }
+.learn-checks li.ok { color: var(--ok); font-weight: 700; }
+.learn-box { width: 12px; height: 12px; border: 1.5px solid var(--border-strong); border-radius: 3px; margin: 0 2px; }
+.learn-done { display: flex; gap: 8px; align-items: center; margin: 4px 12px; color: var(--ok); font-weight: 800; }
+.learn-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-top: 1px solid var(--border); font-size: var(--fs-xs); color: var(--muted); }
+.learn-achievement { display: flex; gap: 10px; align-items: center; margin: 8px 10px 0; padding: 8px 10px; border-radius: var(--r-md); background: var(--warn-bg); color: var(--warn-text); }
+.learn-achievement div { flex: 1; }
+.learn-achievement p { margin: 0; font-size: var(--fs-xs); }
+.learn-medal { width: 26px; height: 26px; color: var(--warn); }
+.modal.report-dialog .modal-head { display: flex; align-items: center; justify-content: space-between; }
+.report-field { display: grid; gap: 4px; margin-bottom: 10px; font-weight: 700; font-size: var(--fs-sm); }
+.report-field input { padding: 7px 9px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface-0); color: var(--text); font: inherit; font-weight: 600; }
+.report-check { display: flex; gap: 8px; align-items: center; margin-bottom: 14px; font-size: var(--fs-sm); }
+.modal.history-dialog { width: min(620px, calc(100vw - 32px)); max-height: 80vh; display: flex; flex-direction: column; }
+.history-dialog .modal-head { display: flex; align-items: center; justify-content: space-between; }
+.history-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+.history-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-md); }
+.history-list small { display: block; color: var(--muted); }
+
+/* Phase 7d parts in the Simulator tab. */
+.sim-servo { width: 26px; height: 6px; border-radius: 3px; background: var(--text); transform-origin: 3px 50%; margin-left: 10px; transition: transform 0.25s; }
+.sim-ldr { width: 22px; height: 22px; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, #ffd54f calc(var(--light) * 100%), #5d4037) 40%, #8d6e63 41%); box-shadow: 0 0 calc(var(--light) * 14px) #ffd54f; }
+
+/* Practice faults (7f): out of the way, for teachers. */
+.bench-teacher { margin: 6px 0; font-size: var(--fs-sm); }
+.bench-teacher > summary { cursor: pointer; color: var(--muted); font-weight: 700; }
+.bench-teacher[open] > summary { margin-bottom: 4px; }
+.bench-encoders { border: 1px solid var(--border); border-radius: var(--r-md); padding: 6px 8px; margin: 6px 0; }
+.bench-encoders legend { font-weight: 800; font-size: var(--fs-sm); padding: 0 4px; }
+
+/* The robotic arm in the Simulator tab (7g). */
+.sim-arm { margin: 0; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-0); padding: 6px 10px; }
+.sim-arm svg { display: block; width: 100%; max-width: 420px; height: auto; margin: 0 auto; }
+.sim-arm figcaption { text-align: center; font-size: var(--fs-sm); color: var(--text-2); }
+.arm-base { fill: var(--surface-3); stroke: var(--border-strong); }
+.arm-link { fill: none; stroke: var(--sky); stroke-width: 9; stroke-linecap: round; stroke-linejoin: round; }
+.arm-joint { fill: var(--surface-0); stroke: var(--text); stroke-width: 2.5; }
+.arm-finger { fill: none; stroke: var(--text); stroke-width: 4; stroke-linecap: round; }
+.arm-dial { fill: var(--surface-1); stroke: var(--border-strong); stroke-width: 2; }
+.arm-label { font-size: 12px; font-weight: 700; fill: var(--text-2); }

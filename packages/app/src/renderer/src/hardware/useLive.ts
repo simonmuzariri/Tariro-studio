@@ -32,13 +32,40 @@ interface Options {
   log(line: string, stream: 'stdout' | 'stderr' | 'info'): void;
   /** The block that is running now (null when none). */
   onBlock(blockId: string | null): void;
+  /**
+   * The simulated circuit to mirror the real board on (Phase 9e, the digital twin): every pin the
+   * program sets on the board is set there too, so the workbench and the circuit diagram show what
+   * the board is doing. Read on each run.
+   */
+  mirror?(): (LiveBoard & { reset(): void }) | null;
+}
+
+/** The board, with every output also set on the mirror (which can never stop the real board). */
+function mirrored(board: LiveBoard, mirror: (LiveBoard & { reset(): void }) | null): LiveBoard {
+  if (!mirror) return board;
+  const also = (f: () => Promise<void>) => void f().catch(() => {});
+  return {
+    ...board,
+    digitalWrite: async (pin, on) => {
+      await board.digitalWrite(pin, on);
+      also(() => mirror.digitalWrite(pin, on));
+    },
+    analogWrite: async (pin, value) => {
+      await board.analogWrite(pin, value);
+      also(() => mirror.analogWrite(pin, value));
+    },
+    servoWrite: async (pin, angle) => {
+      await board.servoWrite(pin, angle);
+      also(() => mirror.servoWrite(pin, angle));
+    },
+  };
 }
 
 /**
  * Live mode: run the blocks on this computer and drive the board over Firmata. The program is a
  * snapshot taken at start; edits made while it runs take effect on the next run.
  */
-export function useLive({ log, onBlock }: Options) {
+export function useLive({ log, onBlock, mirror }: Options) {
   const [phase, setPhase] = useState<LivePhase>('idle');
   const [status, setStatus] = useState<LiveStatus | null>(null);
   /** The error that ended the last run, if any. */
@@ -51,9 +78,9 @@ export function useLive({ log, onBlock }: Options) {
   /** Set when the board has no Firmata firmware: the UI offers to install it. */
   const [needsFirmware, setNeedsFirmware] = useState<string | null>(null);
   const run = useRef<LiveRun | null>(null);
-  const callbacks = useRef({ log, onBlock });
+  const callbacks = useRef({ log, onBlock, mirror });
   useLayoutEffect(() => {
-    callbacks.current = { log, onBlock };
+    callbacks.current = { log, onBlock, mirror };
   });
 
   const stop = useCallback(() => run.current?.stop(), []);
@@ -108,8 +135,11 @@ export function useLive({ log, onBlock }: Options) {
       .filter(([role]) => /^(EN|PWM)[AB]$/.test(role))
       .map(([, pin]) => pin);
     const held = new Map<number, number>();
+    // The digital twin starts from power-on, like the board.
+    const twin = callbacks.current.mirror?.() ?? null;
+    twin?.reset();
     const live = new LiveRun(workspace, board, registry, {
-      io: remoteBoard,
+      io: mirrored(remoteBoard, twin),
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
       now: () => performance.now(),
       print: (text) => {
@@ -160,6 +190,8 @@ export function useLive({ log, onBlock }: Options) {
     // A finished program leaves its pins as they are (an LED it turned on stays on); stopping or
     // an error switches everything off.
     await window.studio.live.disconnect(result.outcome !== 'finished');
+    // The twin follows: stopped or failed, its pins go off too; finished, they stay as the board's do.
+    if (result.outcome !== 'finished') twin?.reset();
     if (result.outcome === 'error') setProblems([{ message: result.message, ...(result.blockId ? { blockId: result.blockId } : {}) }]);
     const message = result.outcome === 'finished' ? 'Live: the program finished.' : result.outcome === 'stopped' ? 'Live: stopped. The pins are switched off.' : `Live: ${result.message}`;
     callbacks.current.log(message, result.outcome === 'error' ? 'stderr' : 'info');

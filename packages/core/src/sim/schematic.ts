@@ -58,6 +58,8 @@ function twoLegs(p: Part): [string, string] | undefined {
     case 'buzzer':
     case 'dc-motor':
       return [p.pos, p.neg];
+    case 'ldr':
+      return [p.a, p.b];
     default:
       return undefined;
   }
@@ -87,6 +89,19 @@ function legsOf(p: Part): Array<[string, string]> {
       ];
     case 'logic-load':
       return [['input', p.input]];
+    case 'rgb-led':
+      return [
+        ['red', p.r],
+        ['green', p.g],
+        ['blue', p.b],
+        ['−', p.cathode],
+      ];
+    case 'servo':
+      return [
+        ['signal', p.signal],
+        ['+', p.pos],
+        ['−', p.neg],
+      ];
     case 'signal':
       return [['output', p.output]];
     default: {

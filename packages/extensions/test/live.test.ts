@@ -272,10 +272,10 @@ describe('live mode: actuators, arm and PID (Phase 3b)', () => {
     expect(r.printed[1]).toBe('20\n');
   });
 
-  it('servo blocks run live but the simulator says it does not model servos; steppers and encoders need Upload', () => {
+  it('servo blocks run live and in the simulator (7d); steppers and encoders need Upload', () => {
     const servo = workspace([program(block('act_servo', { fields: { PIN: '9' }, inputs: { ANGLE: n(90) } }))]);
     expect(checkLive(servo, uno, registry, 'live')).toEqual([]);
-    expect(checkLive(servo, uno, registry, 'simulation')[0]?.message).toMatch(/does not model servo motors/);
+    expect(checkLive(servo, uno, registry, 'simulation')).toEqual([]);
     const stepper = workspace([program(block('act_stepper_zero', { fields: { STEPPER: '0' } }))]);
     expect(checkLive(stepper, uno, registry)[0]?.message).toMatch(/Use Upload/);
   });

@@ -4,9 +4,9 @@
  */
 import type { CircuitLayout } from '@tariro-studio/core';
 import type { ExampleProject } from './examples.js';
-import { block, forever, program, workspace } from './build.js';
+import { block, forever, program, wait, workspace } from './build.js';
 
-const wire = (id: string, from: string, to: string, colour: string) => ({ id, from, to, colour });
+const wire = (id: string, from: string, to: string, colour: string, fault?: 'loose') => ({ id, from, to, colour, ...(fault ? { fault } : {}) });
 
 /**
  * Pin 13 → the LED's short leg (it is in backwards) and its long leg → 220 Ω → GND; pin 2 → a push
@@ -29,6 +29,18 @@ const layout: CircuitLayout = {
   ],
 };
 
+/** Blink on the Uno, built right, but the GND wire is loose (a practice fault, 7f). */
+const faultLayout: CircuitLayout = {
+  version: 1,
+  board: true,
+  breadboard: true,
+  parts: [
+    { id: 'led', kind: 'led', row: 1, col: 5, rotation: 0, colour: 'red' },
+    { id: 'resistor', kind: 'resistor', row: 2, col: 6, rotation: 0, ohms: 220 },
+  ],
+  wires: [wire('w-pin', 'pin:13', 'bb:a5', '#e53935'), wire('w-gnd', 'bb:a10', 'pin:GND', '#212121', 'loose')],
+};
+
 export const DEBUG_EXAMPLES: ExampleProject[] = [
   {
     name: 'find-the-wiring-mistakes',
@@ -48,5 +60,14 @@ export const DEBUG_EXAMPLES: ExampleProject[] = [
       ),
     ]),
     layout,
+  },
+  {
+    name: 'find-the-fault',
+    title: 'Find the fault',
+    description: 'This LED circuit is wired right and the program is right, but the LED stays dark. Something is faulty. Use the multimeter (Instruments) to find what, then fix it.',
+    kit: 'Starter',
+    boards: ['arduino-uno'],
+    workspace: workspace([program(forever(block('io_digital_write', { fields: { PIN: '13', STATE: 'HIGH' } }), wait(1), block('io_digital_write', { fields: { PIN: '13', STATE: 'LOW' } }), wait(1)))]),
+    layout: faultLayout,
   },
 ];

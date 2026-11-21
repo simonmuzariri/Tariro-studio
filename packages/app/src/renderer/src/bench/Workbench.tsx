@@ -21,6 +21,8 @@ import {
   Bot,
   RotateCcw,
   CircuitBoard,
+  Palette,
+  Sun,
   PanelLeftOpen,
   Undo2,
   Redo2,
@@ -89,6 +91,9 @@ const PALETTE: Array<[PlaceableKind, IconType, string]> = [
   ['potentiometer', RotateCw, 'Potentiometer'],
   ['buzzer', Volume2, 'Buzzer'],
   ['dc-motor', Cog, 'DC motor'],
+  ['rgb-led', Palette, 'RGB LED'],
+  ['servo', Gauge, 'Servo'],
+  ['ldr', Sun, 'Light sensor'],
   ['chassis', Bot, 'Robot car'],
 ];
 const OHMS = [100, 220, 330, 470, 1000, 2200, 4700, 10_000, 47_000, 100_000];
@@ -386,6 +391,8 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
     setMode({ kind: 'select' });
     setNotice(`${PART_KINDS[kind].name} added. Drag it to move it.`);
   };
+  /** Replace a part wholesale (to remove an optional field). */
+  const patchWhole = (id: string, next: PlacedPart) => update({ ...layout, parts: layout.parts.map((p) => (p.id === id ? next : p)) });
   const patchPart = (id: string, patch: Partial<PlacedPart>) => update({ ...layout, parts: layout.parts.map((p) => (p.id === id ? { ...p, ...patch } : p)) });
   const remove = useCallback(() => {
     const l = live.current.layout;
@@ -686,6 +693,66 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
               </label>
             )}
             <Readings id={part.id} sim={sim} />
+            {part.kind === 'chassis' && (
+              <fieldset className="bench-encoders" data-testid="bench-encoders">
+                <legend>Wheel encoders</legend>
+                <p className="bench-muted">Slotted discs on the wheels with a light gate each. In the simulator they pulse as the wheels really turn; the board counts them when it runs the compiled program.</p>
+                {(['left', 'right'] as const).map((side) => (
+                  <label key={side} className="bench-field">
+                    {side === 'left' ? 'Left wheel (Motor A) to pin' : 'Right wheel (Motor B) to pin'}
+                    <select
+                      value={part.encoders?.[side] ?? ''}
+                      disabled={sim.running}
+                      data-testid={`bench-enc-${side}`}
+                      onChange={(e) => {
+                        const now = part.encoders ?? { left: '', right: '', slots: 20 };
+                        const next = { ...now, [side]: e.target.value };
+                        const { encoders: _old, ...rest } = part;
+                        void _old;
+                        patchWhole(part.id, next.left || next.right ? { ...rest, encoders: next } : rest);
+                      }}
+                    >
+                      <option value="">No encoder</option>
+                      {board.pins.digital.map((pin) => (
+                        <option key={pin} value={String(pin)}>
+                          pin {pin}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ))}
+                {part.encoders && (
+                  <label className="bench-field">
+                    Slots in each disc
+                    <input type="number" min={1} max={200} value={part.encoders.slots} disabled={sim.running} onChange={(e) => patchWhole(part.id, { ...part, encoders: { ...part.encoders!, slots: Math.min(200, Math.max(1, Math.round(Number(e.target.value) || 20))) } })} data-testid="bench-enc-slots" />
+                  </label>
+                )}
+              </fieldset>
+            )}
+            {part.kind !== 'chassis' && (
+              <details className="bench-teacher">
+                <summary>For teachers: practice fault</summary>
+                <label className="bench-field">
+                  Fault
+                  <select
+                    value={part.fault ?? ''}
+                    disabled={sim.running}
+                    data-testid="bench-fault"
+                    onChange={(e) => {
+                      const { fault: _f, ...rest } = part;
+                      void _f;
+                      const v = e.target.value as '' | 'open' | 'short';
+                      update({ ...layout, parts: layout.parts.map((p) => (p.id === part.id ? { ...rest, ...(v ? { fault: v } : {}) } : p)) });
+                    }}
+                  >
+                    <option value="">None (works)</option>
+                    <option value="open">Broken inside (no current flows)</option>
+                    <option value="short">Shorted (its legs joined inside)</option>
+                  </select>
+                </label>
+                <p className="bench-muted">It looks the same, and the circuit check says nothing: learners find it by measuring.</p>
+              </details>
+            )}
             {sim.running && <Operate part={part} sim={sim} />}
             <ul className="bench-legs">
               {PART_KINDS[part.kind].legs.map((leg, i) => {
@@ -742,6 +809,19 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
             <p className="bench-muted" data-testid="bench-wire-help">
               Drag the wire to bend it, drag a white end to another hole or pin, and double-click a yellow bend to take it out.
             </p>
+            <details className="bench-teacher">
+              <summary>For teachers: practice fault</summary>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={wire.fault === 'loose'}
+                  disabled={sim.running}
+                  onChange={(e) => update({ ...layout, wires: layout.wires.map((w) => (w.id === wire.id ? (e.target.checked ? { ...w, fault: 'loose' as const } : { id: w.id, from: w.from, to: w.to, colour: w.colour, ...(w.via ? { via: w.via } : {}) }) : w)) })}
+                  data-testid="bench-wire-loose"
+                />
+                Loose: looks plugged in, but does not connect
+              </label>
+            </details>
             <div className="bench-swatches" role="radiogroup" aria-label="Wire colour">
               {WIRE_COLOURS.map((c) => (
                 <button key={c} type="button" role="radio" aria-checked={c === wire.colour} aria-label={WIRE_NAMES[c]} className={`swatch ${c === wire.colour ? 'on' : ''}`} style={{ background: c }} onClick={() => update({ ...layout, wires: layout.wires.map((w) => (w.id === wire.id ? { ...w, colour: c } : w)) })} />
@@ -939,6 +1019,13 @@ function Operate({ part, sim }: { part: PlacedPart; sim: Simulation }) {
     );
   if (part.kind === 'potentiometer')
     return <input type="range" min={0} max={100} value={Math.round(input * 100)} onChange={(e) => sim.sim.setInput(part.id, Number(e.target.value) / 100)} aria-label="Knob position" data-testid="bench-knob" />;
+  if (part.kind === 'ldr')
+    return (
+      <label className="bench-field">
+        Light on the sensor: {Math.round(input * 100)} %
+        <input type="range" min={0} max={100} value={Math.round(input * 100)} onChange={(e) => sim.sim.setInput(part.id, Number(e.target.value) / 100)} aria-label="Light on the sensor" data-testid="bench-light" />
+      </label>
+    );
   return null;
 }
 

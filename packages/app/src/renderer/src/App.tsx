@@ -14,6 +14,10 @@ import {
   type ExperienceLevel,
   PYTHON_STARTER,
   defaultStage,
+  type CircuitSimulator,
+  parseHex,
+  wiringGuide,
+  runsOnAvrSim,
   type GeneratedProgram,
 } from '@tariro-studio/core';
 import { BlockWorkspace, type BlockWorkspaceHandle } from './blockly/BlockWorkspace';
@@ -50,6 +54,10 @@ import { FileMenu } from './project/FileMenu';
 import { ChoiceDialog, ConfirmDialog, RecoveryDialog, Toast } from './project/Dialogs';
 import { Plotter } from './hardware/Plotter';
 import { DebugPanel } from './debug/DebugPanel';
+import { LearnPanel } from './learn/LearnPanel';
+import { learning, useLearning } from './learn/learning';
+import { ReportDialog } from './learn/ReportDialog';
+import { HistoryDialog } from './project/HistoryDialog';
 import { DiagnoseDialog } from './debug/Diagnose';
 import { debug } from './debug/debugger';
 import { t } from './i18n';
@@ -136,6 +144,12 @@ export function App() {
     camera.askConsent = () => new Promise<boolean>((resolve) => setCameraAsk(() => resolve));
   }, []);
   const [askConvert, setAskConvert] = useState(false);
+  /** The lessons panel (9a) and the report dialog (9c). */
+  const learn = useLearning();
+  const [reporting, setReporting] = useState(false);
+  /** Project history (9d), when open. */
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [reportNote, setReportNote] = useState<{ message: string; ok: boolean } | null>(null);
   /** "Why isn't it working?" (8d), when open. */
   const [diagnosing, setDiagnosing] = useState(false);
   // When the debugger stops a program, open its tab so the learner sees where and why.
@@ -144,6 +158,7 @@ export function App() {
     return debug.subscribe(() => {
       const at = debug.getSnapshot().paused?.blockId;
       if (at && at !== was) {
+        learning.record('paused');
         setTab('debug');
         setDockCollapsed(false);
       }
@@ -151,7 +166,7 @@ export function App() {
     });
   }, []);
   const codeMode = project.mode === 'code';
-  const centre: 'blocks' | 'bench' | 'python' | 'creative' | 'drone' = mode === 'stage' ? 'creative' : mode === 'python' ? 'python' : mode === 'drone' ? 'drone' : bench && !codeMode ? 'bench' : 'blocks';
+  const centre: 'blocks' | 'bench' | 'python' | 'creative' | 'drone' = mode === 'stage' ? 'creative' : mode === 'python' ? 'python' : mode === 'drone' ? 'drone' : bench && (!codeMode || (project.language !== 'micropython' && runsOnAvrSim(getBoard(project.board).fqbn))) ? 'bench' : 'blocks';
   /** Modes that fill the editor themselves (no code panel beside them). */
   const fullWidth = centre === 'python' || centre === 'creative' || centre === 'drone';
   /** Compiler diagnostics and the exact code they belong to (stale once the blocks change). */
@@ -161,8 +176,18 @@ export function App() {
   const toolchain = useToolchain(board.fqbn);
   const serial = useSerial();
   const highlightBlock = useCallback((id: string | null) => blocks.current?.highlight(id), []);
-  const live = useLive({ log: toolchain.appendLog, onBlock: highlightBlock });
+  /** The simulated circuit, mirrored from the real board in live mode (9e). */
+  const twinRef = useRef<CircuitSimulator | null>(null);
+  const live = useLive({ log: toolchain.appendLog, onBlock: highlightBlock, mirror: () => twinRef.current });
+  // Typed C++ on an ATmega328P board runs in the simulator too (7h): compiled, then emulated.
+  const typedSim = codeMode && project.language !== 'micropython' && runsOnAvrSim(board.fqbn);
+  const firmwareRef = useRef<() => Promise<Uint16Array | { error: string }>>(async () => ({ error: 'Not ready.' }));
+  const typedOption = useMemo(() => (typedSim ? { firmware: () => firmwareRef.current() } : undefined), [typedSim]);
+  // Blocks on these boards can fall back to the compiled program in the simulator (7g).
+  const compiledOption = useMemo(() => (!codeMode && runsOnAvrSim(board.fqbn) ? { firmware: () => firmwareRef.current() } : undefined), [codeMode, board.fqbn]);
   const simulation = useSimulation({
+    typed: typedOption,
+    compiled: compiledOption,
     workspace,
     board,
     layout: project.circuit,
@@ -170,6 +195,10 @@ export function App() {
     onBlock: highlightBlock,
     blocked: live.phase !== 'idle' ? 'Stop live mode first.' : undefined,
   });
+
+  useEffect(() => {
+    twinRef.current = simulation.sim;
+  }, [simulation.sim]);
 
   // MicroPython only where the board supports it; anything else falls back to Arduino C++.
   const language = project.language === 'micropython' && board.languages.includes('micropython') ? 'micropython' : 'arduino';
@@ -188,10 +217,54 @@ export function App() {
     () => (codeMode ? registry.librariesForExtensions(project.extensions, board) : program.libraries),
     [codeMode, project.extensions, board, program.libraries],
   );
+  useEffect(() => {
+    firmwareRef.current = async () => {
+      const r = await toolchain.compile(code, project.id, libraries);
+      setBuilt({ code, diagnostics: r.diagnostics });
+      if (!r.ok) return { error: r.diagnostics.some((d) => d.severity === 'error') ? 'The program does not compile. See Problems.' : r.message };
+      const hex = await window.studio.toolchain.firmware(project.id);
+      if (!hex) return { error: 'The compiled program was not found. Try Verify, then Run again.' };
+      try {
+        return parseHex(hex);
+      } catch (err) {
+        return { error: err instanceof Error ? err.message : String(err) };
+      }
+    };
+  });
   const diagnostics = useMemo(() => (built && built.code === code ? built.diagnostics : []), [built, code]);
 
   /** After a refused live start: what still stops this program from running live. */
   const liveRefusals = useMemo(() => (live.refused && !codeMode ? checkLive(workspace, board, registry) : []), [live.refused, codeMode, workspace, board]);
+
+  // Lessons and achievements (9a–9b) notice what happens: a run in the simulator, an LED lit, live mode, a model trained.
+  useEffect(() => {
+    if (simulation.running) learning.record('simulated');
+  }, [simulation.running]);
+  useEffect(() => {
+    if (!simulation.running) return;
+    const lit = simulation.sim.circuit.parts.some((p) => p.kind === 'led' && (simulation.state.parts[p.id]?.level ?? 0) > 0.3);
+    if (!lit) return;
+    learning.record('ledLit');
+    if (simulation.source === 'bench') learning.record('benchLit');
+  }, [simulation.running, simulation.state, simulation.sim, simulation.source]);
+  useEffect(() => {
+    if (live.phase === 'running') learning.record('live');
+  }, [live.phase]);
+  useEffect(() => {
+    if (project.ai?.trained || project.gesture?.trained || project.sound?.trained) learning.record('trained');
+  }, [project.ai?.trained, project.gesture?.trained, project.sound?.trained]);
+  // The wiring guide for the workbench circuit (7i).
+  const guide = useMemo(() => (project.circuit?.parts.length ? wiringGuide(project.circuit, board) : undefined), [project.circuit, board]);
+  const lessonState = useMemo(
+    () => ({
+      board,
+      workspace,
+      pins: program.pins ?? [],
+      layout: project.circuit,
+      wiring: simulation.problems.filter((p) => p.check).map((p) => ({ message: p.message, severity: p.severity, ...(p.partId ? { partId: p.partId } : {}), ...(p.blockId ? { blockId: p.blockId } : {}) })),
+    }),
+    [board, workspace, program.pins, project.circuit, simulation.problems],
+  );
 
   const problems: Problem[] = useMemo(
     () => [
@@ -307,6 +380,8 @@ export function App() {
           ? await toolchain.compile(code, project.id, libraries)
           : await toolchain.upload(code, project.id, port, libraries);
     setBuilt({ code, diagnostics: r.diagnostics });
+    // Lessons and achievements (9a–9b).
+    if (r.ok) learning.record(kind === 'verify' && language !== 'micropython' ? 'verified' : 'uploaded');
     if (r.diagnostics.some((d) => d.severity === 'error')) setTab('problems');
   };
 
@@ -385,6 +460,7 @@ export function App() {
           onSave={proj.actions.save}
           onSaveAs={proj.actions.saveAs}
           onExport={() => void proj.actions.exportSketch(code, language === 'micropython' ? 'py' : 'ino')}
+          onHistory={() => setHistoryOpen(true)}
         />
         <span className="tb-sep" />
         <BoardButton boards={BOARDS} board={board} onChoose={setBoardId} disabled={toolchain.busy !== false || live.phase !== 'idle'} />
@@ -427,10 +503,16 @@ export function App() {
             <ChevronDown className="icon sm chev" aria-hidden="true" />
           </label>
         )}
-        {mode === 'upload' && !codeMode && (
+        {mode === 'upload' && (!codeMode || typedSim) && (
           <button type="button" className={`btn plain bench-toggle${bench ? ' on' : ''}`} aria-pressed={bench} onClick={() => setBench((v) => !v)} data-tip="Build and test the circuit on a 3D breadboard" data-testid="bench-toggle">
             <Box className="icon" aria-hidden="true" />
             Workbench
+          </button>
+        )}
+        {mode === 'upload' && !codeMode && (
+          <button type="button" className={`btn plain bench-toggle${learn.shown ? ' on' : ''}`} aria-pressed={learn.shown} onClick={() => learning.show(!learn.shown)} data-tip="Lessons, achievements and your report" data-testid="learn-toggle">
+            <GraduationCap className="icon" aria-hidden="true" />
+            Learn
           </button>
         )}
         <BuildBar
@@ -547,7 +629,7 @@ export function App() {
             />
           </Suspense>
         )}
-        {!codeMode && centre === 'bench' && (
+        {(!codeMode || typedSim) && centre === 'bench' && (
           <Suspense fallback={<div className="bench-loading">Loading the workbench…</div>}>
             <Workbench
               board={board}
@@ -591,9 +673,9 @@ export function App() {
             highlightBlockId={codeMode ? null : selected}
             revealLine={revealLine}
             diagnostics={diagnostics}
-            {...(codeMode ? { editable: { code, onChange: proj.setCode } } : { onEditAsCode: () => setAskConvert(true), views: { view: rightView, onView: setRightView } })}
+            {...(codeMode ? { editable: { code, onChange: proj.setCode }, ...(typedSim ? { views: { view: rightView, onView: setRightView } } : {}) } : { onEditAsCode: () => setAskConvert(true), views: { view: rightView, onView: setRightView } })}
           />
-          {!codeMode && (
+          {(!codeMode || typedSim) && (
             <SimulatorPane
               simulation={simulation}
               board={board}
@@ -601,6 +683,9 @@ export function App() {
               onView={setRightView}
               codeLabel={`${language === 'micropython' ? 'MicroPython' : 'Arduino C++'} · ${board.name}`}
               blocked={live.phase !== 'idle' ? 'Stop live mode first.' : undefined}
+              mirroring={live.phase === 'running'}
+              guide={guide}
+              projectName={project.name}
               onOpenBench={() => {
                 setMode('upload');
                 setBench(true);
@@ -722,6 +807,26 @@ export function App() {
           />
         </Suspense>
       )}
+      {mode === 'upload' && !codeMode && <LearnPanel state={lessonState} onReport={() => setReporting(true)} />}
+      {reporting && (
+        <ReportDialog
+          project={{
+            name: project.name,
+            board: board.name,
+            blocks: JSON.stringify(workspace).match(/"type":/g)?.length ?? 0,
+            parts: (project.circuit?.parts.length ? simulation.sim.circuit.parts : []).filter((p) => p.kind !== 'h-bridge').map((p) => p.label),
+            wires: project.circuit?.wires.length ?? 0,
+            problems: [...program.warnings.map((w) => w.message), ...simulation.problems.filter((p) => p.check).map((p) => p.message)],
+            code,
+            language: language === 'micropython' ? 'MicroPython' : 'Arduino C++',
+          }}
+          board={board}
+          circuit={simulation.sim.circuit.parts}
+          onClose={() => setReporting(false)}
+          onSaved={(message, ok) => setReportNote({ message, ok })}
+        />
+      )}
+      {historyOpen && <HistoryDialog projectId={project.id} projectName={project.name} dirty={proj.dirty} onRestore={(at) => void proj.actions.restoreVersion(at)} onClose={() => setHistoryOpen(false)} />}
       {diagnosing && (
         <DiagnoseDialog
           evidence={{
@@ -862,6 +967,7 @@ export function App() {
       <div className="toasts">
         {proj.error && <Toast kind="error" message={proj.error} onClose={proj.clearError} />}
         {proj.notice && <Toast kind="info" message={proj.notice} onClose={proj.clearNotice} />}
+        {reportNote && <Toast kind={reportNote.ok ? 'info' : 'error'} message={reportNote.message} onClose={() => setReportNote(null)} />}
       </div>
     </div>
   );

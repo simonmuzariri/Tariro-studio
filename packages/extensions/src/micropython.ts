@@ -160,7 +160,7 @@ function call(ctx: EmitContext): string {
 export function gpio(ctx: EmitContext, field = 'PIN'): string {
   const pin = ctx.field(field);
   const analog = /^A(\d+)$/.exec(pin);
-  const n = analog ? Number(analog[1]) + 1 : Number(pin);
+  const n = analog ? (ctx.board.pins.analogGpio?.[pin] ?? Number(analog[1]) + 1) : Number(pin);
   if (!Number.isInteger(n) || n < 0) {
     ctx.warn(`Pin ${pin} is not a GPIO number.`);
     return '0';

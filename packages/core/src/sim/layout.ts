@@ -19,6 +19,7 @@ import { z } from 'zod';
 import type { BoardDefinition } from '../types.js';
 import { nodeOfPinField, type Circuit, type LedColour, type Part } from './circuit.js';
 import { MALKON_ONE_PINS } from './malkon-one.js';
+import { MALKON_ESP32_OUTLINE, MALKON_ESP32_PINS } from './malkon-esp32.js';
 import { SMRS_PINS, type BenchPin } from './smrs.js';
 import { BOARD_OUTLINES, MEGA_PINS, NANO_PINS, UNO_PINS } from './arduino-boards.js';
 
@@ -32,7 +33,7 @@ export const ROWS = 'abcdefghij';
 export const RAILS = ['top+', 'top-', 'bot+', 'bot-'] as const;
 export type Rail = (typeof RAILS)[number];
 
-export const PLACEABLE = ['led', 'resistor', 'button', 'switch', 'potentiometer', 'buzzer', 'dc-motor', 'chassis'] as const;
+export const PLACEABLE = ['led', 'resistor', 'button', 'switch', 'potentiometer', 'buzzer', 'dc-motor', 'chassis', 'rgb-led', 'servo', 'ldr'] as const;
 export type PlaceableKind = (typeof PLACEABLE)[number];
 
 const ConnId = z.string().regex(/^(bb:[a-j]([1-9]|[1-5]\d|6[0-3])|bb:(top|bot)[+-]([1-9]|[1-5]\d|6[0-3])|pin:[A-Za-z0-9]{1,6})$/);
@@ -52,6 +53,10 @@ export const PlacedPartSchema = z.object({
   ohms: z.number().positive().max(10_000_000).optional(),
   /** A motor whose wires go into the board's motor screw terminal A or B instead of the breadboard. */
   terminal: z.enum(['A', 'B']).optional(),
+  /** A fault set for practice (7f): broken inside (no current flows) or shorted (its legs joined). */
+  fault: z.enum(['open', 'short']).optional(),
+  /** The robot car's wheel encoders (7g): the board pins their outputs go to, and the slots in each disc. */
+  encoders: z.object({ left: z.string().max(4), right: z.string().max(4), slots: z.number().int().min(1).max(200) }).optional(),
 });
 /** A point on the table, millimetres. */
 const TablePoint = z.object({ x: z.number().min(-600).max(600), z: z.number().min(-600).max(600) });
@@ -62,6 +67,8 @@ export const WireSchema = z.object({
   colour: z.string().regex(/^#[0-9a-f]{6}$/),
   /** Bends the learner pulled into the wire, in order from `from` to `to`. */
   via: z.array(TablePoint).max(16).optional(),
+  /** A fault set for practice (7f): the wire looks plugged in but does not connect. */
+  fault: z.literal('loose').optional(),
 });
 export const CircuitLayoutSchema = z.object({
   version: z.literal(1),
@@ -98,11 +105,22 @@ export const PART_KINDS: Record<PlaceableKind, { name: string; legs: Array<{ nam
   'dc-motor': { name: 'DC motor', legs: [{ name: 'red wire (+)', offset: 0 }, { name: 'black wire (−)', offset: 1 }] },
   // The robot car: no legs of its own. It stands behind the breadboard and carries the board.
   chassis: { name: 'Robot car chassis', legs: [] },
+  // Common cathode: the long leg is second.
+  'rgb-led': { name: 'RGB LED', legs: [{ name: 'red leg', offset: 0 }, { name: 'common leg (−)', offset: 1 }, { name: 'green leg', offset: 2 }, { name: 'blue leg', offset: 3 }] },
+  // Its three wires end in a 3-pin plug on the breadboard (orange, red, brown).
+  servo: { name: 'Servo', legs: [{ name: 'signal (orange)', offset: 0 }, { name: '+5V (red)', offset: 1 }, { name: 'GND (brown)', offset: 2 }] },
+  ldr: { name: 'Light sensor (LDR)', legs: [{ name: 'leg 1', offset: 0 }, { name: 'leg 2', offset: 2 }] },
 };
 
 export const WIRE_COLOURS = ['#e53935', '#212121', '#1e88e5', '#43a047', '#fdd835', '#fb8c00', '#8e24aa', '#f5f5f5'] as const;
 
 /** The holes a part's legs sit in, or undefined if a leg would fall off the breadboard. A motor on a screw terminal: the terminal's two connections. */
+/** The robot car's encoder pins, if it has encoders (7g). */
+export function carEncoderPins(layout: CircuitLayout): string[] {
+  const enc = layout.parts.find((p) => p.kind === 'chassis')?.encoders;
+  return enc ? [enc.left, enc.right].filter(Boolean) : [];
+}
+
 /** A part's turn, in degrees. */
 export type PartTurn = 0 | 90 | 180 | 270;
 /** The step from one leg to the next for each turn: [rows, columns]. */
@@ -142,12 +160,14 @@ export function legHoles(p: Pick<PlacedPart, 'kind' | 'row' | 'col' | 'rotation'
 }
 
 /** Which 3D model the workbench draws for a board: a real board's model, or a generic board. */
-export function benchModel(board: BoardDefinition): 'smrs' | 'malkon-one' | 'uno' | 'nano' | 'mega' | 'generic' {
+export function benchModel(board: BoardDefinition): 'smrs' | 'malkon-one' | 'malkon-esp32' | 'uno' | 'nano' | 'mega' | 'generic' {
   switch (board.id) {
     case 'tariro':
       return 'smrs';
     case 'malkon-one':
       return 'malkon-one';
+    case 'malkon-esp32s3':
+      return 'malkon-esp32';
     case 'arduino-uno':
       return 'uno';
     case 'arduino-nano':
@@ -163,7 +183,7 @@ export function benchModel(board: BoardDefinition): 'smrs' | 'malkon-one' | 'uno
 /** The pins of a board drawn as its real model (bench orientation, mm from its centre). */
 export function benchPins(board: BoardDefinition): readonly BenchPin[] | undefined {
   const model = benchModel(board);
-  return { smrs: SMRS_PINS, 'malkon-one': MALKON_ONE_PINS, uno: UNO_PINS, nano: NANO_PINS, mega: MEGA_PINS, generic: undefined }[model];
+  return { smrs: SMRS_PINS, 'malkon-one': MALKON_ONE_PINS, 'malkon-esp32': MALKON_ESP32_PINS, uno: UNO_PINS, nano: NANO_PINS, mega: MEGA_PINS, generic: undefined }[model];
 }
 
 /** A motor screw terminal of an onboard driver ('MA1' = A01 … 'MB2' = B02). */
@@ -438,7 +458,8 @@ export function analyseLayout(layout: CircuitLayout, board: BoardDefinition): La
       used.add(end);
       uf.union(end, stripOf(end));
     }
-    uf.union(w.from, w.to);
+    // A loose wire (a practice fault) sits in its holes but joins nothing.
+    if (w.fault !== 'loose') uf.union(w.from, w.to);
   }
 
   // Name each group after the board pin it reaches. Two different pins in one group is a short.
@@ -469,25 +490,34 @@ export function analyseLayout(layout: CircuitLayout, board: BoardDefinition): La
       problems.push({ id: part.id, message: `${label}: all its legs are in one connected strip, so it is shorted out. Turn it to cross different columns.`, severity: 'warning' });
     switch (part.kind) {
       case 'led':
-        parts.push({ kind: 'led', id: part.id, label, anode: n[0]!, cathode: n[1]!, colour: (part.colour ?? 'red') as LedColour });
+        parts.push({ ...(part.fault ? { fault: part.fault } : {}), kind: 'led', id: part.id, label, anode: n[0]!, cathode: n[1]!, colour: (part.colour ?? 'red') as LedColour });
         break;
       case 'resistor':
-        parts.push({ kind: 'resistor', id: part.id, label, a: n[0]!, b: n[1]!, ohms: part.ohms ?? 220 });
+        parts.push({ ...(part.fault ? { fault: part.fault } : {}), kind: 'resistor', id: part.id, label, a: n[0]!, b: n[1]!, ohms: part.ohms ?? 220 });
         break;
       case 'button':
-        parts.push({ kind: 'button', id: part.id, label, a: n[0]!, b: n[1]! });
+        parts.push({ ...(part.fault ? { fault: part.fault } : {}), kind: 'button', id: part.id, label, a: n[0]!, b: n[1]! });
         break;
       case 'switch':
-        parts.push({ kind: 'switch', id: part.id, label, a: n[0]!, b: n[1]! });
+        parts.push({ ...(part.fault ? { fault: part.fault } : {}), kind: 'switch', id: part.id, label, a: n[0]!, b: n[1]! });
         break;
       case 'potentiometer':
-        parts.push({ kind: 'potentiometer', id: part.id, label, high: n[2]!, wiper: n[1]!, low: n[0]!, ohms: part.ohms ?? 10_000 });
+        parts.push({ ...(part.fault ? { fault: part.fault } : {}), kind: 'potentiometer', id: part.id, label, high: n[2]!, wiper: n[1]!, low: n[0]!, ohms: part.ohms ?? 10_000 });
         break;
       case 'buzzer':
-        parts.push({ kind: 'buzzer', id: part.id, label, pos: n[0]!, neg: n[1]! });
+        parts.push({ ...(part.fault ? { fault: part.fault } : {}), kind: 'buzzer', id: part.id, label, pos: n[0]!, neg: n[1]! });
         break;
       case 'dc-motor':
-        parts.push({ kind: 'dc-motor', id: part.id, label, pos: n[0]!, neg: n[1]! });
+        parts.push({ ...(part.fault ? { fault: part.fault } : {}), kind: 'dc-motor', id: part.id, label, pos: n[0]!, neg: n[1]! });
+        break;
+      case 'rgb-led':
+        parts.push({ ...(part.fault ? { fault: part.fault } : {}), kind: 'rgb-led', id: part.id, label, r: n[0]!, cathode: n[1]!, g: n[2]!, b: n[3]! });
+        break;
+      case 'servo':
+        parts.push({ ...(part.fault ? { fault: part.fault } : {}), kind: 'servo', id: part.id, label, signal: n[0]!, pos: n[1]!, neg: n[2]! });
+        break;
+      case 'ldr':
+        parts.push({ ...(part.fault ? { fault: part.fault } : {}), kind: 'ldr', id: part.id, label, a: n[0]!, b: n[1]! });
         break;
     }
   }
@@ -703,6 +733,7 @@ export function boardFootprint(board: BoardDefinition, place: BoardPlacement): R
   const model = benchModel(board);
   let local: Rect;
   if (model === 'smrs') local = { x: -1.4, z: 0.4, w: 106, d: 70.6 };
+  else if (model === 'malkon-esp32') local = { x: 0, z: 0, ...MALKON_ESP32_OUTLINE };
   else if (model === 'uno' || model === 'nano' || model === 'mega') {
     const o = BOARD_OUTLINES[model];
     local = { x: 0, z: 0, w: o.width, d: o.depth };

@@ -15,7 +15,9 @@ export function pinField(ctx: EmitContext, kind: PinKind, field = 'PIN'): string
   }
   const owner = reservedPins(ctx.board).get(pin);
   if (owner) ctx.warn(`Pin ${pin} is also used by ${owner} on ${ctx.board.name}.`);
-  return pin;
+  // A board whose core's A0… are other pins than its printed A0…: write the GPIO number.
+  const gpio = kind === 'analog' ? ctx.board.pins.analogGpio?.[pin] : undefined;
+  return gpio !== undefined ? String(gpio) : pin;
 }
 
 export function pinMode(ctx: EmitContext, pin: string, mode: 'OUTPUT' | 'INPUT' | 'INPUT_PULLUP'): void {

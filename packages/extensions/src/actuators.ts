@@ -753,9 +753,6 @@ export const actuatorsExtension: ExtensionManifest = {
   blocks,
   emitters: { arduino: emitters, micropython: actuatorsMicroPython },
   live: actuatorsLive,
-  notSimulated: Object.fromEntries(
-    ['act_servo', 'act_servo_move', 'act_servo_sweep', 'arm_joint_setup', 'arm_joint_move', 'arm_pose', 'arm_home', 'arm_gripper'].map((t) => [t, 'servo motors']),
-  ),
   toolbox: [
     {
       id: 'actuators',

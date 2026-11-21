@@ -141,3 +141,32 @@ describe('ProjectService: autosave and crash recovery', () => {
     expect(run2.listRecoverable()).toEqual([]);
   });
 });
+
+describe('ProjectService: history (9d)', () => {
+  it('keeps a version on each save that changed something, newest first, and gives any one back', () => {
+    const svc = new ProjectService(userData);
+    const file = svc.grant(join(docs, 'History.tsp'));
+    const p = project('History');
+    svc.save(file, p);
+    svc.save(file, p); // nothing changed: no new version
+    const later = { ...p, name: 'History, later', workspace: { blocks: { blocks: [{ type: 'tariro_on_start' }, { type: 'tariro_forever' }] } } };
+    svc.keepVersion(later, new Date(Date.now() + 1000));
+    const list = svc.versions(p.id);
+    expect(list.map((v) => v.name)).toEqual(['History, later', 'History']);
+    expect(list[0]!.blocks).toBe(2);
+    expect(svc.version(p.id, list[1]!.at).name).toBe('History');
+    expect(() => svc.version(p.id, '../../etc/passwd')).toThrow(/not known/);
+    expect(() => svc.version(p.id, '2020-01-01T00-00-00-000Z')).toThrow(/no longer kept/);
+    expect(() => svc.versions('../x')).toThrow(/Invalid project id/);
+  });
+
+  it('keeps the newest 30', () => {
+    const svc = new ProjectService(userData);
+    const p = project('Many');
+    for (let i = 0; i < 34; i++) svc.keepVersion({ ...p, name: `v${i}` }, new Date(Date.UTC(2026, 10, 21, 10, i)));
+    const list = svc.versions(p.id);
+    expect(list).toHaveLength(30);
+    expect(list[0]!.name).toBe('v33');
+    expect(list.at(-1)!.name).toBe('v4');
+  });
+});

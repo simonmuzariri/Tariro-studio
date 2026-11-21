@@ -112,7 +112,7 @@
 - **Menu bar:** now fits a 1366 px window with the extra picker (found by REA).
 - **Tests:** 144 unit tests and 19 e2e tests pass. Generated Python is syntax-checked with `python3`.
 - **Not verified:** upload to a real ESP32 with MicroPython firmware. Only a simulated board has been used.
-- **Still open from M6:** Firmata live mode, Bluetooth (HM10) connection from the PC. Older open items: Lists blocks, event hats, ESP32 header-to-GPIO mapping, IR/buzzer/RGB pins.
+- **Still open from M6:** Firmata live mode, Bluetooth (HM10) connection from the PC. Older open items: Lists blocks, event hats, IR/buzzer/RGB pins (not on the Malkon ESP32 pinout).
 
 ## 2026-11-16 — M6 part 2: live mode over Firmata (BLE not started)
 - **Protocol:** `packages/core/src/live/firmata.ts` has a Firmata parser and `FirmataBoard` (pin modes, digital/PWM/servo writes, digital and analog reads with reporting, firmware handshake, analog pin mapping, reset). Pure TypeScript with injected timing.
@@ -390,3 +390,32 @@ Details in `docs/EXPANSION_PLAN.md` ("Simulation Lab record, slice 7e").
 - Every component lies horizontal or vertical and turns all four ways (parts about their middle; the robot car faces and drives the way it is turned). Tests: 2 unit tests, 1 end-to-end test. Screenshot: `BENCH_orientation.png`.
 - The board can no longer end up on top of the breadboard: a turn or resize that would cause it moves the board aside in the same step. Tests: 3 unit tests, 1 end-to-end test.
 
+## 2026-11-21: Phase 9 (lessons, progress, report, history, digital twin)
+
+- **9a**: five offline lessons, ticked off by themselves from the open project (Learn button).
+- **9b**: progress and ten achievements, kept on this computer only.
+- **9c**: a learner report (lessons, achievements, project with its circuit diagram and program), saved as a PDF.
+- **9d**: every save keeps a version (newest 30); File → Project history… opens any of them as unsaved changes.
+- **9e**: in live mode the simulated circuit mirrors the real board.
+- Tests: 14 new unit tests, 3 new end-to-end tests. Screenshots: `P9_lesson.png`, `P9_report_dialog.png`.
+- Not yet tried with learners or a real board.
+
+## 2026-11-21: Phase 7 finished (typed C++ in the simulator, new parts, faults, robots, wiring guide)
+
+- **7h**: the compiled program runs on an emulated ATmega328P (avr8js 0.21.1, MIT, added with approval) for the Tariro, Malkon One, Uno and Nano; typed C++ now has a simulator.
+- **7d**: RGB LED, servo and light sensor on the workbench and in the simulator; servo blocks now run in the simulator.
+- **7f**: practice faults (broken, shorted, loose) to find by measuring; example "Find the fault".
+- **7g**: blocks the block runner cannot run fall back to the compiled program; wheel encoders on the robot car; the robotic arm moves and is drawn.
+- **7i**: a wiring guide for workbench circuits, with the differences to expect, saved as a PDF.
+- Tests: 11 new unit tests, 5 compile-and-emulate tests, 6 new end-to-end tests.
+
+
+## 2026-11-21: Malkon ESP32 (ESP32-S3) pins and 3D model
+
+- Pins follow the Malkon ESP32-S3 pinout: D2…D13 are GPIO 2, 21, 4, 5, 6, 7, 38, 9, 10, 11, 12, 13; A0…A5 are GPIO 18, 17, 16, 15, 14, 8; SDA 40, SCL 39; NRF24 CE 42, CSN 41.
+- Pin menus show the printed name and the GPIO ("D3 · GPIO21"); generated code uses the GPIO (`analogRead(18)` for A0, since the ESP32 core's own `A0` is another pin).
+- Not offered: D0/D1 (no GPIO on the pinout), SPI on GPIO35–37 (used by the N32R8 module's PSRAM). The onboard RGB LED, buzzer, IR receiver and battery readout have no GPIO on the pinout, so they have no blocks yet.
+- A0–A4 are on ADC2, which does not work while Wi-Fi is on; the board's notes say so.
+- The workbench shows Omorfo Tech Labs' 3D model of the board, with every header pin in its socket. As printed, the digital header ends D13, GND, 5V, A4, A5 (copies of the analog A4/A5, not SDA/SCL). The sensor rows can be wired: GND beside each header, 5V beside the digital header (the analog side's 3.3 V row is not simulated). SDA/SCL (GPIO40/39) are in the block menus but have no socket on the pinout.
+- Tests: 2 unit tests, 1 end-to-end test; 3 tests and 2 golden files updated for the new pin numbers.
+- Not tried on a real Malkon ESP32 yet.

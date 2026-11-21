@@ -138,6 +138,8 @@ const ThumbnailArea = z.object({ x: z.number().int().min(0), y: z.number().int()
 export type ThumbnailArea = z.infer<typeof ThumbnailArea>;
 
 export const RecentProjectSchema = z.object({ path: z.string(), name: z.string(), modifiedAt: z.string() });
+export const ProjectVersionSchema = z.object({ at: z.string(), name: z.string(), blocks: z.number(), parts: z.number() });
+export type ProjectVersion = z.infer<typeof ProjectVersionSchema>;
 export const RecoverableProjectSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -161,6 +163,8 @@ export const ipcContract = {
   'app:info': { args: z.tuple([]), result: AppInfoSchema },
   'toolchain:status': { args: z.tuple([z.string().optional()]), result: ToolchainStatusSchema },
   'toolchain:compile': { args: z.tuple([CompileRequestSchema]), result: BuildResultSchema },
+  /** The last compiled program of a project (Intel HEX), for the simulator to run (7h). */
+  'toolchain:firmware': { args: z.tuple([z.string().max(64)]), result: z.string().max(400_000).nullable() },
   'toolchain:upload': { args: z.tuple([UploadRequestSchema]), result: BuildResultSchema },
   /** Download and install board support (a pinned core) for this board. Needs the internet. */
   'toolchain:install-platform': { args: z.tuple([Fqbn]), result: BuildResultSchema },
@@ -211,7 +215,13 @@ export const ipcContract = {
   'project:recoverable': { args: z.tuple([]), result: z.array(RecoverableProjectSchema) },
   'project:recover': { args: z.tuple([z.string()]), result: OrFailure(ProjectSchema) },
   'project:dismiss-recovery': { args: z.tuple([]), result: z.boolean() },
+  /** Saved versions of a project (9d), newest first. */
+  'project:versions': { args: z.tuple([z.string().max(64)]), result: z.array(ProjectVersionSchema) },
+  /** One saved version, to open as unsaved changes. */
+  'project:version': { args: z.tuple([z.string().max(64), z.string().max(40)]), result: OrFailure(ProjectSchema) },
   'project:export-sketch': { args: z.tuple([z.string().max(2_000_000), z.string().max(120), z.enum(['ino', 'py'])]), result: OrFailure(z.object({ path: z.string() })).nullable() },
+  /** Learner report (9c): the report page as HTML, printed to a PDF the learner chooses where to save. Null = cancelled. */
+  'report:export-pdf': { args: z.tuple([z.string().max(8_000_000), z.string().max(120)]), result: OrFailure(z.object({ path: z.string() })).nullable() },
   /** Window controls for our own title bar (the window has no native frame on Windows and Linux). */
   'window:minimize': { args: z.tuple([]), result: z.boolean() },
   /** Maximise, or restore if already maximised. Resolves to the new state. */
@@ -292,6 +302,7 @@ export interface StudioBridge {
   toolchain: {
     status(fqbn?: string): Promise<ToolchainStatus>;
     compile(req: CompileRequest): Promise<BuildResult>;
+    firmware(projectId: string): Promise<string | null>;
     upload(req: UploadRequest): Promise<BuildResult>;
     cancel(): Promise<boolean>;
     installPlatform(fqbn: string): Promise<BuildResult>;
@@ -308,7 +319,11 @@ export interface StudioBridge {
     recoverable(): Promise<RecoverableProject[]>;
     recover(id: string): Promise<Project | { error: string }>;
     dismissRecovery(): Promise<boolean>;
+    versions(id: string): Promise<ProjectVersion[]>;
+    version(id: string, at: string): Promise<Project | { error: string }>;
     exportSketch(code: string, projectName: string, kind: 'ino' | 'py'): Promise<{ path: string } | { error: string } | null>;
+    /** Print the report page to a PDF (9c). */
+    exportReport(html: string, fileName: string): Promise<{ path: string } | { error: string } | null>;
     onOpenRequest(cb: Listener<'project:open-request'>): Unsubscribe;
   };
   window: {

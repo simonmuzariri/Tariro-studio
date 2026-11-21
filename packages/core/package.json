@@ -16,6 +16,7 @@
     "build": "tsc -b"
   },
   "dependencies": {
+    "avr8js": "0.21.1",
     "fflate": "0.8.3",
     "jsqr": "1.4.0",
     "zod": "4.6.7"

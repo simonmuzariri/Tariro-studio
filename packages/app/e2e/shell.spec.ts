@@ -151,6 +151,59 @@ test('M2b: Verify compiles with the real arduino-cli', async () => {
   await expect(page.getByTestId('build-status')).toContainText('Compiled successfully', { timeout: 120_000 });
 });
 
+test('TYPED: typed C++ runs in the simulator on an emulated ATmega328P (real arduino-cli)', async () => {
+  test.setTimeout(240_000);
+  const real = process.env['ARDUINO_CLI'];
+  test.skip(!real, 'set ARDUINO_CLI to run against the real toolchain');
+  await launch({ TARIRO_ARDUINO_CLI: real! });
+  await page.getByTestId('file-menu').click();
+  await page.getByTestId('example-blink').click();
+  await page.getByTestId('edit-as-code').click();
+  await page.getByTestId('choice-confirm').click();
+  // In code mode the Simulator tab is there for this board, with the board's own LED.
+  await page.getByTestId('tab-simulator').click();
+  const led = page.getByTestId('sim-part-builtin:led');
+  await expect(led).toBeVisible();
+  await page.getByTestId('sim-run').click();
+  await expect(page.getByTestId('sim-status')).not.toContainText('compiling', { timeout: 5000 }).catch(() => {});
+  // Compiled, then emulated: the LED turns on and off with the program's own delay().
+  await expect.poll(async () => Number(await led.getAttribute('data-level')), { timeout: 150_000 }).toBeGreaterThan(0.3);
+  await expect.poll(async () => Number(await led.getAttribute('data-level')), { timeout: 10_000 }).toBe(0);
+  await page.getByTestId('sim-stop').click();
+  await page.locator('.dock-tab.tab-output').click();
+  await expect(page.getByTestId('output-log')).toContainText('simulated ATmega328P');
+});
+
+test('ENCODER: the robot car’s wheel encoders feed the speed-holding program on the emulated chip (real arduino-cli)', async () => {
+  test.setTimeout(240_000);
+  const real = process.env['ARDUINO_CLI'];
+  test.skip(!real, 'set ARDUINO_CLI to run against the real toolchain');
+  await launch({ TARIRO_ARDUINO_CLI: real! });
+  await page.getByTestId('file-menu').click();
+  await page.getByTestId('example-autonomy-hold-speed').click();
+  await page.getByTestId('bench-toggle').click();
+  await expect(page.getByTestId('bench-canvas')).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId('bench-add-board').click();
+  await page.getByTestId('bench-add-chassis').click();
+  // Encoders on the pins the program uses (left 2, right 3).
+  await page.getByTestId('bench-enc-left').selectOption('2');
+  await page.getByTestId('bench-enc-right').selectOption('3');
+  // Encoder blocks need the compiled program: Run compiles and runs it on the emulated chip.
+  await page.getByTestId('tab-simulator').click();
+  await expect(page.getByTestId('sim-problem').first()).toContainText('simulated ATmega328P');
+  await page.getByTestId('sim-run').click();
+  const motors = page.locator('[data-testid^="sim-part-dc-motor"]');
+  await expect(motors).toHaveCount(2);
+  // Held at 60 RPM of a 150 RPM wheel: the motors settle near 40 %, well below the 80 % power limit.
+  await page.waitForTimeout(8000);
+  for (const m of await motors.all()) {
+    const level = Number(await m.getAttribute('data-level'));
+    expect(level).toBeGreaterThan(0.25);
+    expect(level).toBeLessThan(0.6);
+  }
+  await page.getByTestId('sim-stop').click();
+});
+
 // ───────────────────────── M3: projects ─────────────────────────
 
 /** Make the next native save/open dialog return `path` (dialogs cannot be clicked in tests). */
@@ -586,9 +639,9 @@ test('SIM: a button pressed in the simulator is read by the program', async () =
   await page.getByTestId('tab-simulator').click();
   const green = page.getByTestId('sim-part-led:D12');
   const red = page.getByTestId('sim-part-led:D10');
-  // The example plays a tone, which the simulator cannot run yet, and says so instead of running.
-  await expect(page.getByTestId('sim-problem').first()).toContainText('cannot run in the simulator yet');
-  await expect(page.getByTestId('sim-run')).toBeDisabled();
+  // The example plays a tone, which the block runner cannot run: on this board the compiled program runs instead (7g).
+  await expect(page.getByTestId('sim-problem').first()).toContainText('runs it on a simulated ATmega328P');
+  await expect(page.getByTestId('sim-run')).toBeEnabled();
   await expect(green).toBeVisible();
   await expect(red).toBeVisible();
 });
@@ -640,6 +693,27 @@ test('BENCH: the 3D view draws, builds Blink from the blocks and lights the LED 
   // The blocks are still there.
   await page.getByTestId('mode-upload').click();
   await expect(page.getByTestId('block-workspace')).toBeVisible();
+  await expect(page.getByTestId('workbench')).toHaveCount(0);
+});
+
+test('BENCH: the Malkon ESP32 shows as its own 3D model, with its pins named as printed (D3 is GPIO21)', async () => {
+  const warnings: string[] = [];
+  page.on('console', (m) => m.type() === 'warning' && warnings.push(m.text()));
+  await page.getByTestId('file-menu').click();
+  await page.getByTestId('example-blink').click();
+  await page.getByTestId('board-button').click();
+  await page.getByTestId('board-malkon-esp32s3').click();
+  await page.getByTestId('bench-toggle').click();
+  await expect(page.getByTestId('bench-canvas')).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId('bench-build').click();
+  await expect(page.getByTestId('bench-hint')).toContainText('Built 2 parts and 3 wires');
+  // D13 is GPIO13 and D3 is GPIO21, each in its socket on the model; A4 is on the digital header too; D0 has no GPIO on the pinout.
+  for (const pin of ['13', '21', 'A0', 'A4x2', '5V', 'GND'])
+    expect(await page.evaluate(`window.__tariroBench.screenOf('pin:${pin}')`), pin).toBeTruthy();
+  expect(await page.evaluate(`window.__tariroBench.screenOf('pin:0')`)).toBeFalsy();
+  await page.waitForTimeout(1500); // the model loads from its file
+  expect(warnings.filter((w) => /model did not load/.test(w))).toEqual([]);
+  await page.getByTestId('bench-toggle').click();
   await expect(page.getByTestId('workbench')).toHaveCount(0);
 });
 
@@ -920,6 +994,87 @@ test('DEBUG: pausing a program on a real board stops the motors, and Continue gi
   await page.getByTestId('live-stop').click();
 });
 
+test('TWIN: in live mode the simulated circuit mirrors the real board (the LED blinks with it)', async () => {
+  await launch({ TARIRO_SERIAL_MOCK: 'firmata' });
+  await connect();
+  await page.getByTestId('file-menu').click();
+  await page.getByTestId('example-blink').click();
+  await page.getByTestId('tab-simulator').click();
+  const led = page.locator('[data-testid^="sim-part-led"]').first();
+  await expect(led).toHaveAttribute('data-level', '0.00');
+  await page.getByTestId('live-start').click();
+  await expect(page.getByTestId('sim-status')).toContainText('what the real board is doing', { timeout: 15_000 });
+  // The board turns pin 13 on, then off: the simulated LED does the same.
+  await expect.poll(async () => Number(await led.getAttribute('data-level')), { timeout: 10_000 }).toBeGreaterThan(0.5);
+  await expect.poll(async () => Number(await led.getAttribute('data-level')), { timeout: 10_000 }).toBe(0);
+  await page.getByTestId('live-stop').click();
+  await expect(page.getByTestId('sim-status')).not.toContainText('real board');
+});
+
+test('HISTORY: every save is kept, and an earlier version opens as unsaved changes', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tariro-history-'));
+  const file = join(dir, 'Garden.tsp');
+  await rename('Garden lights');
+  await stubDialog('save', file);
+  await page.keyboard.press('Control+s');
+  await expect(page.getByTestId('dirty')).toHaveCount(0);
+  await rename('Garden lights v2');
+  await page.keyboard.press('Control+s');
+  await expect(page.getByTestId('dirty')).toHaveCount(0);
+
+  await page.getByTestId('file-menu').click();
+  await page.getByTestId('menu-history').click();
+  const items = page.getByTestId('history-item');
+  await expect(items).toHaveCount(2);
+  await expect(items.first()).toContainText('Garden lights v2');
+  await expect(items.first()).toContainText('(last saved)');
+  await items.nth(1).getByTestId('history-restore').click();
+  await expect(page.getByTestId('project-name')).toHaveValue('Garden lights');
+  await expect(page.getByTestId('dirty')).toBeVisible(); // unsaved until saved
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('LEARN: a lesson is completed step by step, and the report is saved as a PDF', async () => {
+  test.setTimeout(120_000);
+  await page.getByTestId('learn-toggle').click();
+  await expect(page.getByTestId('learn-panel')).toBeVisible();
+  await page.getByTestId('learn-open-blink').click();
+  const steps = page.getByTestId('learn-step');
+  await expect(steps).toHaveCount(4);
+  // A new project already repeats forever: step 1 is done.
+  await expect(steps.nth(0)).toHaveAttribute('data-done', 'yes');
+  await expect(steps.nth(1)).toHaveAttribute('data-done', 'no');
+  // The Blink program does steps 2 and 3.
+  await page.getByTestId('file-menu').click();
+  await page.getByTestId('example-blink').click();
+  await expect(steps.nth(2)).toHaveAttribute('data-done', 'yes');
+  await expect(steps.nth(3)).toHaveAttribute('data-done', 'no');
+  // Running it in the simulator lights the LED: the lesson is complete, and an achievement is earned.
+  await page.getByTestId('tab-simulator').click();
+  await page.getByTestId('sim-run').click();
+  await expect(page.getByTestId('learn-complete')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('learn-achievement')).toBeVisible();
+  await page.getByTestId('sim-stop').click();
+
+  // The report: lessons, achievements and the project, as a PDF.
+  const dir = mkdtempSync(join(tmpdir(), 'tariro-report-'));
+  const file = join(dir, 'report.pdf');
+  await stubDialog('save', file);
+  await page.getByTestId('learn-report').click();
+  await page.getByTestId('report-name').fill('Tendai');
+  await page.getByTestId('report-save').click();
+  await expect(page.getByTestId('report-dialog')).toHaveCount(0, { timeout: 20_000 });
+  await expect.poll(() => existsSync(file), { timeout: 10_000 }).toBe(true);
+  const pdf = readFileSync(file);
+  expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+  expect(pdf.length).toBeGreaterThan(5000);
+  // Progress is kept on this computer: the lesson shows as done in the list.
+  await page.getByTestId('learn-back').click();
+  await expect(page.getByTestId('learn-open-blink')).toContainText('Make an LED blink');
+  await expect(page.getByTestId('learn-open-blink').getByLabel('Done')).toBeVisible();
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test('CHECK: the wrongly wired example is flagged before it runs, in the Simulator and on the workbench', async () => {
   await page.getByTestId('file-menu').click();
   await page.getByTestId('example-find-the-wiring-mistakes').click();
@@ -1145,6 +1300,123 @@ test('BENCH: turning the breadboard under the Tariro board moves the board aside
   await page.getByTestId('bench-undo').click();
   await expect.poll(async () => (await layout()).breadboardAt?.turn ?? 0).toBe(0);
   expect((await layout()).boardAt).toBeUndefined();
+});
+
+test('BENCH: a servo and an RGB LED on the workbench do what the blocks say; the light sensor has a light slider', async () => {
+  const num = (v: number) => ({ shadow: { type: 'math_number', id: `n${v}${Math.random()}`, fields: { NUM: v } } });
+  const ws = {
+    blocks: {
+      languageVersion: 0,
+      blocks: [
+        {
+          type: 'tariro_on_start',
+          id: 'start',
+          x: 20,
+          y: 20,
+          inputs: {
+            DO: {
+              block: {
+                type: 'act_servo',
+                id: 'servo',
+                fields: { PIN: '9' },
+                inputs: { ANGLE: num(45) },
+                next: { block: { type: 'act_rgb_led', id: 'rgb', fields: { R: '3', G: '5', B: '6' }, inputs: { RV: num(255), GV: num(0), BV: num(255) } } },
+              },
+            },
+          },
+        },
+      ],
+    },
+  };
+  const w = (id: string, from: string, to: string) => ({ id, from, to, colour: '#212121' });
+  const circuit = {
+    version: 1 as const,
+    board: true,
+    breadboard: true,
+    parts: [
+      { id: 'servo-1', kind: 'servo' as const, row: 0, col: 2, rotation: 0 as const },
+      // Legs in a10 (red), a11 (common −), a12 (green), a13 (blue); each colour through 220 Ω across the gap.
+      { id: 'rgb-1', kind: 'rgb-led' as const, row: 0, col: 10, rotation: 0 as const },
+      { id: 'r-r', kind: 'resistor' as const, row: 2, col: 10, rotation: 90 as const, ohms: 220 },
+      { id: 'r-g', kind: 'resistor' as const, row: 2, col: 12, rotation: 90 as const, ohms: 220 },
+      { id: 'r-b', kind: 'resistor' as const, row: 2, col: 13, rotation: 90 as const, ohms: 220 },
+      { id: 'ldr-1', kind: 'ldr' as const, row: 0, col: 25, rotation: 0 as const },
+    ],
+    wires: [w('w1', 'pin:9', 'bb:b2'), w('w2', 'pin:5V', 'bb:b3'), w('w3', 'pin:GND', 'bb:b4'), w('w4', 'pin:GND', 'bb:b11'), w('w5', 'pin:3', 'bb:j10'), w('w6', 'pin:5', 'bb:j12'), w('w7', 'pin:6', 'bb:j13')],
+  };
+  const dir = mkdtempSync(join(tmpdir(), 'tariro-parts-'));
+  const file = join(dir, 'Parts.tsp');
+  writeFileSync(file, encodeProject({ ...newProject({ board: 'arduino-uno', workspace: ws, appVersion: pkg.version, name: 'New parts' }), circuit }));
+  await stubDialog('open', file);
+  await page.getByTestId('file-menu').click();
+  await page.getByTestId('menu-open').click();
+  await expect(page.getByTestId('project-name')).toHaveValue('New parts');
+  await page.getByTestId('tab-simulator').click();
+  await expect(page.getByTestId('sim-part-servo-1')).toContainText('90°'); // where a servo starts
+  await page.getByTestId('sim-run').click();
+  await expect(page.getByTestId('sim-part-servo-1')).toContainText('45°', { timeout: 10_000 });
+  await expect(page.getByTestId('sim-part-rgb-1')).toContainText(/red [1-9]\d* % · green 0 % · blue [1-9]\d* %/);
+  await expect(page.getByTestId('sim-input-ldr-1')).toBeVisible();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('FAULT: a practice fault keeps the LED dark until it is found and fixed', async () => {
+  await page.getByTestId('file-menu').click();
+  await page.getByTestId('example-find-the-fault').click();
+  await page.getByTestId('bench-toggle').click();
+  const canvas = page.getByTestId('bench-canvas');
+  await expect(canvas).toBeVisible({ timeout: 20_000 });
+  // The circuit check finds nothing: as built, it is right.
+  await expect(page.getByTestId('bench-problem')).toHaveCount(0);
+  await page.getByTestId('bench-run').click();
+  await page.waitForTimeout(2500);
+  expect(Number(await benchItem('led').getAttribute('data-level'))).toBeLessThan(0.05);
+  await page.getByTestId('bench-stop').click();
+  // Select the GND wire and push it in.
+  const box = (await canvas.boundingBox())!;
+  const at = await page.evaluate<{ x: number; y: number }>("window.__tariroBench.screenOfWire('w-gnd')");
+  await page.mouse.click(box.x + at.x, box.y + at.y);
+  await expect(page.getByTestId('bench-props')).toContainText('Wire');
+  await page.getByTestId('bench-props').getByText('For teachers: practice fault').click();
+  await expect(page.getByTestId('bench-wire-loose')).toBeChecked();
+  await page.getByTestId('bench-wire-loose').uncheck();
+  // Back to the list of parts (Escape clears the selection once the checkbox is not focused).
+  await page.evaluate('document.activeElement?.blur()');
+  await page.keyboard.press('Escape');
+  await page.getByTestId('bench-run').click();
+  await expect.poll(async () => Number(await benchItem('led').getAttribute('data-level')), { timeout: 5000 }).toBeGreaterThan(0.5);
+  await page.getByTestId('bench-stop').click();
+});
+
+test('ARM: the pick-and-place arm moves in the simulator, drawn from its five servos', async () => {
+  await page.getByTestId('file-menu').click();
+  await page.getByTestId('example-arm-pick-and-place').click();
+  await page.getByTestId('tab-simulator').click();
+  const arm = page.getByTestId('sim-arm');
+  await expect(arm).toBeVisible();
+  await expect(arm).toHaveAttribute('data-angles', '90,90,90,90,90');
+  await page.getByTestId('sim-run').click();
+  // It goes home, opens the gripper, then swings the base to 40° to pick up on the left.
+  await expect.poll(async () => Number((await arm.getAttribute('data-angles'))!.split(',')[0]), { timeout: 15_000 }).toBeLessThan(45);
+  await page.getByTestId('sim-stop').click();
+});
+
+test('GUIDE: the workbench circuit has a step-by-step wiring guide for the real breadboard, saved as a PDF', async () => {
+  await page.getByTestId('file-menu').click();
+  await page.getByTestId('example-find-the-fault').click();
+  await page.getByTestId('tab-simulator').click();
+  const guide = page.getByTestId('sim-guide');
+  await guide.locator('summary').click();
+  await expect(guide).toContainText('Red LED 1. long leg (+) in b5, short leg (−) in b6.');
+  await expect(guide).toContainText('Black wire. From a10 to GND.');
+  await expect(guide).toContainText('How the real circuit can differ from the simulator');
+  const dir = mkdtempSync(join(tmpdir(), 'tariro-guide-'));
+  const file = join(dir, 'guide.pdf');
+  await stubDialog('save', file);
+  await page.getByTestId('sim-guide-pdf').click();
+  await expect(page.getByTestId('sim-guide-note')).toContainText('Saved', { timeout: 20_000 });
+  expect(readFileSync(file).subarray(0, 5).toString()).toBe('%PDF-');
+  rmSync(dir, { recursive: true, force: true });
 });
 
 test('BENCH: add parts, wire them to pins, turn and remove them', async () => {

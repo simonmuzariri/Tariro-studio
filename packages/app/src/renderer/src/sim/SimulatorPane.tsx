@@ -1,8 +1,10 @@
 import { Box, CircleAlert, CircleCheck, Info, Play, RotateCcw, Square, TriangleAlert, Volume2, VolumeX, Zap } from '../ui/icons';
-import { pinLabel, type BoardDefinition, type Part, type PartState } from '@tariro-studio/core';
+import { guideHtml, pinLabel, type BoardDefinition, type Part, type PartState, type WiringGuide } from '@tariro-studio/core';
+import { useState } from 'react';
 import type { Simulation } from './useSimulation';
 import { PaneTabs, type RightView } from '../ui/PaneTabs';
 import { Schematic } from './Schematic';
+import { ArmView } from './ArmView';
 
 interface Props {
   simulation: Simulation;
@@ -14,6 +16,11 @@ interface Props {
   blocked?: string | undefined;
   /** Open the 3D workbench. */
   onOpenBench(): void;
+  /** Live mode is running a real board, and this circuit mirrors it (9e). */
+  mirroring?: boolean;
+  /** How to build the workbench circuit for real (7i). */
+  guide?: WiringGuide | undefined;
+  projectName?: string;
 }
 
 const LED_COLOURS: Record<string, string> = { red: '#ff3b30', yellow: '#ffcc00', green: '#34c759', blue: '#3b9eff', white: '#f5f7ff' };
@@ -23,7 +30,8 @@ const fmt = (n: number, digits = 1) => (Math.abs(n) < 0.05 ? '0' : n.toFixed(dig
  * Simulator view: every part of the circuit with live readings and controls, pin and supply
  * meters, problems, and (for a circuit worked out from the blocks) how to wire it for real.
  */
-export function SimulatorPane({ simulation: s, board, view, onView, codeLabel, blocked, onOpenBench }: Props) {
+export function SimulatorPane({ simulation: s, board, view, onView, codeLabel, blocked, onOpenBench, mirroring = false, guide, projectName = 'Project' }: Props) {
+  const [guideNote, setGuideNote] = useState<string | null>(null);
   const { sim, state } = s;
   const visible = sim.circuit.parts.filter((p) => p.kind !== 'resistor' || s.source === 'bench');
   const pins = Object.entries(state.pins);
@@ -53,10 +61,12 @@ export function SimulatorPane({ simulation: s, board, view, onView, codeLabel, b
         </span>
       </header>
       <div className="sim-body">
-        <p className={`sim-status ${s.running ? 'running' : s.outcome && !s.outcome.ok ? 'bad' : ''}`} role="status" data-testid="sim-status">
+        <p className={`sim-status ${s.running || mirroring ? 'running' : s.outcome && !s.outcome.ok ? 'bad' : ''}`} role="status" data-testid="sim-status">
           {s.running ? <Zap className="icon sm" aria-hidden="true" /> : s.outcome && !s.outcome.ok ? <CircleAlert className="icon sm" aria-hidden="true" /> : <Info className="icon sm" aria-hidden="true" />}
           <span>
-            {s.running
+            {mirroring
+              ? 'Live mode: this circuit shows what the real board is doing. Every pin the program sets on the board is set here too.'
+              : s.running
               ? 'Running. Press buttons and move sliders to see the program react.'
               : s.outcome
                 ? s.outcome.message
@@ -73,6 +83,7 @@ export function SimulatorPane({ simulation: s, board, view, onView, codeLabel, b
           </button>
         </p>
 
+        <ArmView parts={sim.circuit.parts} state={state.parts} />
         {sim.circuit.parts.length > 0 && (
           <details className="sim-diagram" open data-testid="sim-diagram">
             <summary>Circuit diagram</summary>
@@ -117,6 +128,46 @@ export function SimulatorPane({ simulation: s, board, view, onView, codeLabel, b
           ))}
         </div>
 
+        {s.source === 'bench' && guide && (
+          <details className="sim-wiring" data-testid="sim-guide">
+            <summary>How to build it on a real breadboard</summary>
+            <p>
+              <b>Before you start</b>
+            </p>
+            <ul>
+              {guide.before.map((b) => (
+                <li key={b}>{b}</li>
+              ))}
+            </ul>
+            <ol>
+              {guide.steps.map((st, i) => (
+                <li key={i}>
+                  <b>{st.title}.</b> {st.how}
+                </li>
+              ))}
+            </ol>
+            <p>
+              <b>How the real circuit can differ from the simulator</b>
+            </p>
+            <ul>
+              {guide.differences.map((d) => (
+                <li key={d}>{d}</li>
+              ))}
+            </ul>
+            <button
+              type="button"
+              className="btn small"
+              onClick={async () => {
+                const r = await window.studio.project.exportReport(guideHtml(guide, projectName), `${projectName} wiring guide`);
+                if (r) setGuideNote('error' in r ? `The guide could not be saved: ${r.error}` : `Saved: ${r.path}`);
+              }}
+              data-testid="sim-guide-pdf"
+            >
+              Save as PDF…
+            </button>
+            {guideNote && <p data-testid="sim-guide-note">{guideNote}</p>}
+          </details>
+        )}
         {s.wiring.length > 0 && (
           <details className="sim-wiring" data-testid="sim-wiring">
             <summary>How to wire this on a real breadboard</summary>
@@ -154,6 +205,11 @@ function PartCard({ part, state, onInput }: { part: Part; state: PartState | und
         )}
         {(part.kind === 'button' || part.kind === 'switch' || part.kind === 'signal') && <span className={`sim-contact ${input >= 0.5 ? 'closed' : ''}`} />}
         {part.kind === 'potentiometer' && <span className="sim-knob" style={{ transform: `rotate(${-135 + input * 270}deg)` }} />}
+        {part.kind === 'rgb-led' && (
+          <span className="sim-led" style={{ '--led': `rgb(${(state?.rgb ?? [0, 0, 0]).map((c) => Math.round(80 + c * 175)).join(',')})`, '--glow': level } as React.CSSProperties} data-rgb={(state?.rgb ?? [0, 0, 0]).map((c) => c.toFixed(2)).join(',')} />
+        )}
+        {part.kind === 'servo' && <span className="sim-servo" style={{ transform: `rotate(${(state?.angle ?? 90) - 90}deg)` }} />}
+        {part.kind === 'ldr' && <span className="sim-ldr" style={{ '--light': input } as React.CSSProperties} />}
       </div>
       <div className="sim-info">
         <strong>{part.label}</strong>
@@ -167,10 +223,13 @@ function PartCard({ part, state, onInput }: { part: Part; state: PartState | und
           {part.kind === 'potentiometer' && `${fmt(state?.volts ?? 0, 2)} V at the pin`}
           {(part.kind === 'button' || part.kind === 'switch') && (input >= 0.5 ? 'closed' : 'open')}
           {part.kind === 'signal' && `output ${fmt(state?.volts ?? 0, 2)} V`}
+          {part.kind === 'rgb-led' && `red ${Math.round((state?.rgb?.[0] ?? 0) * 100)} % · green ${Math.round((state?.rgb?.[1] ?? 0) * 100)} % · blue ${Math.round((state?.rgb?.[2] ?? 0) * 100)} %`}
+          {part.kind === 'servo' && `${Math.round(state?.angle ?? 90)}°`}
+          {part.kind === 'ldr' && `light ${Math.round(input * 100)} % · ${fmt(state?.volts ?? 0, 2)} V across`}
         </span>
         {state?.problem && (
           <span className="sim-part-problem">
-            <TriangleAlert className="icon sm" aria-hidden="true" /> too much current
+            <TriangleAlert className="icon sm" aria-hidden="true" /> {part.kind === 'servo' ? 'no power' : 'too much current'}
           </span>
         )}
       </div>
@@ -198,8 +257,8 @@ function PartCard({ part, state, onInput }: { part: Part; state: PartState | und
             {part.kind === 'switch' ? 'on' : 'detects something'}
           </label>
         )}
-        {part.kind === 'potentiometer' && (
-          <input type="range" min={0} max={100} value={Math.round(input * 100)} onChange={(e) => onInput(Number(e.target.value) / 100)} aria-label={`${part.label} position`} data-testid={`sim-input-${part.id}`} />
+        {(part.kind === 'potentiometer' || part.kind === 'ldr') && (
+          <input type="range" min={0} max={100} value={Math.round(input * 100)} onChange={(e) => onInput(Number(e.target.value) / 100)} aria-label={part.kind === 'ldr' ? `Light on ${part.label}` : `${part.label} position`} data-testid={`sim-input-${part.id}`} />
         )}
         {(part.kind === 'led' || part.kind === 'buzzer' || part.kind === 'logic-load' || part.kind === 'motor' || part.kind === 'dc-motor') && (level !== 0 ? <CircleCheck className="icon sim-on" aria-label="on" /> : null)}
       </div>
