@@ -9,6 +9,12 @@ String message = "";
 double brightness(double reading);
 void beep(double times);
 
+// A number as text: whole numbers without decimals ("3", not "3.00").
+String tariroText(double v) {
+  if (v == (double)(long)v && fabs(v) < 2000000000.0) return String((long)v);
+  return String(v);
+}
+
 double brightness(double reading) {
   return constrain(255 - (double)reading / 4, 0, 255);
 }
@@ -40,7 +46,7 @@ void loop() {
   }
   count += 1;
   if (fmod(count, 10) == 0) {
-    message = String("light level: ") + String(lightLevel);
+    message = String("light level: ") + tariroText(lightLevel);
     Serial.println(message);
   }
   while (Serial.available() > 0) {

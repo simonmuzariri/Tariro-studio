@@ -43,6 +43,12 @@ struct TariroPid {
 TariroPid pid = {0, 0, 0};
 double power = 0;
 
+// A number as text: whole numbers without decimals ("3", not "3.00").
+String tariroText(double v) {
+  if (v == (double)(long)v && fabs(v) < 2000000000.0) return String((long)v);
+  return String(v);
+}
+
 void tariroDcBegin(uint8_t i, uint8_t in1, uint8_t in2, uint8_t en) {
   tariroDc[i] = {in1, in2, en, true};
   pinMode(in1, OUTPUT);
@@ -165,6 +171,6 @@ void setup() {
 void loop() {
   power = constrain(power + tariroPid(pid, 120, tariroEncoderTurnsPerSecond(2) * 60.0, 0.05, 0.02, 0), 0, 100);
   tariroDcRun(0, true, power);
-  Serial.println(String("rpm:") + String(tariroEncoderTurnsPerSecond(2) * 60.0) + String(", power:") + String(power));
+  Serial.println(String("rpm:") + tariroText(tariroEncoderTurnsPerSecond(2) * 60.0) + String(", power:") + tariroText(power));
   delay(100);
 }

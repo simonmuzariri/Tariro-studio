@@ -18,6 +18,12 @@ TariroArmJoint tariroArm[5];
 double tariroArmTarget[5] = {90, 90, 90, 90, 90};
 double tariroArmSpeed = 60; // degrees per second
 
+// A number as text: whole numbers without decimals ("3", not "3.00").
+String tariroText(double v) {
+  if (v == (double)(long)v && fabs(v) < 2000000000.0) return String((long)v);
+  return String(v);
+}
+
 // Attach a joint and put it at its home angle (a servo cannot report where it is).
 void tariroArmJoint(uint8_t i, uint8_t pin, double minAngle, double maxAngle, double home) {
   TariroArmJoint &j = tariroArm[i];
@@ -101,6 +107,6 @@ void loop() {
   tariroArmGo(1 << 4);
   tariroArmTarget[1] = 80;
   tariroArmGo(1 << 1);
-  Serial.println(String("shoulder at ") + String(tariroArm[1].angle));
+  Serial.println(String("shoulder at ") + tariroText(tariroArm[1].angle));
   delay(1000);
 }

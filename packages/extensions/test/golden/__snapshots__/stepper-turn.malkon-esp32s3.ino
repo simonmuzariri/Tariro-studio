@@ -16,6 +16,12 @@ struct TariroStepper {
 // Defaults: 200 steps per turn, 60 RPM, no ramp.
 TariroStepper tariroSteppers[2] = {{0, 0, 0, false, 200.0, 200.0, 0.0, 0}, {0, 0, 0, false, 200.0, 200.0, 0.0, 0}};
 
+// A number as text: whole numbers without decimals ("3", not "3.00").
+String tariroText(double v) {
+  if (v == (double)(long)v && fabs(v) < 2000000000.0) return String((long)v);
+  return String(v);
+}
+
 void tariroStepperBegin(uint8_t i, uint8_t stepPin, uint8_t dirPin, uint8_t enPin, double stepsPerTurn) {
   TariroStepper &s = tariroSteppers[i];
   double rpm = s.stepsPerSecond * 60.0 / s.stepsPerTurn;
@@ -75,7 +81,7 @@ void loop() {
   tariroStepperMove(0, -lround(1 * tariroSteppers[0].stepsPerTurn));
   delay(500);
   tariroStepperMove(0, lround((0) * tariroSteppers[0].stepsPerTurn / 360.0) - tariroSteppers[0].position);
-  Serial.println(String("position:") + String(tariroSteppers[0].position * 360.0 / tariroSteppers[0].stepsPerTurn));
+  Serial.println(String("position:") + tariroText(tariroSteppers[0].position * 360.0 / tariroSteppers[0].stepsPerTurn));
   digitalWrite(tariroSteppers[0].enPin, HIGH);
   delay(2000);
   digitalWrite(tariroSteppers[0].enPin, LOW);

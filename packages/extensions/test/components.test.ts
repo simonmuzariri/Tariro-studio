@@ -37,7 +37,7 @@ describe('rotary encoders', () => {
     expect(r.code).toContain('tariroEncoderBegin(0, 2, 8, true);');
     expect(r.code).toContain('attachInterrupt(digitalPinToInterrupt(pinA), isr, quadrature ? CHANGE : RISING);');
     expect(r.code).toContain('volatile long count;');
-    expect(r.code).toContain('Serial.println(tariroEncoderCount(0));');
+    expect(r.code).toContain('Serial.println(tariroText(tariroEncoderCount(0)));');
     // The runtime is emitted once however many encoder blocks there are.
     expect(r.code.match(/struct TariroEncoder \{/g)).toHaveLength(1);
   });
@@ -62,11 +62,11 @@ describe('rotary encoders', () => {
 
   it('offers count, position, angle, direction, RPM, speed and wheel distance', () => {
     const code = gen(workspace([program(setup('2', '8'), ...['TURNS', 'ANGLE', 'DIRECTION', 'RPM', 'DEG_PER_S', 'DISTANCE', 'CM_PER_S'].map((w) => read(w)))])).code;
-    expect(code).toContain('Serial.println(tariroEncoderTurns(0));');
-    expect(code).toContain('Serial.println(tariroEncoderTurns(0) * 360.0);');
-    expect(code).toContain('Serial.println((tariroEncoderTurnsPerSecond(0) > 0) - (tariroEncoderTurnsPerSecond(0) < 0));');
-    expect(code).toContain('Serial.println(tariroEncoderTurnsPerSecond(0) * 60.0);');
-    expect(code).toContain('Serial.println(tariroEncoderTurns(0) * tariroEncoderCircumference(0));');
+    expect(code).toContain('Serial.println(tariroText(tariroEncoderTurns(0)));');
+    expect(code).toContain('Serial.println(tariroText(tariroEncoderTurns(0) * 360.0));');
+    expect(code).toContain('Serial.println(tariroText((tariroEncoderTurnsPerSecond(0) > 0) - (tariroEncoderTurnsPerSecond(0) < 0)));');
+    expect(code).toContain('Serial.println(tariroText(tariroEncoderTurnsPerSecond(0) * 60.0));');
+    expect(code).toContain('Serial.println(tariroText(tariroEncoderTurns(0) * tariroEncoderCircumference(0)));');
   });
 
   it('sets resolution, resets, and compares the two wheels', () => {

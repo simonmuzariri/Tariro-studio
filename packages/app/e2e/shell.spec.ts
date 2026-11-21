@@ -195,12 +195,14 @@ test('ENCODER: the robot car’s wheel encoders feed the speed-holding program o
   const motors = page.locator('[data-testid^="sim-part-dc-motor"]');
   await expect(motors).toHaveCount(2);
   // Held at 60 RPM of a 150 RPM wheel: the motors settle near 40 %, well below the 80 % power limit.
-  await page.waitForTimeout(8000);
-  for (const m of await motors.all()) {
-    const level = Number(await m.getAttribute('data-level'));
-    expect(level).toBeGreaterThan(0.25);
-    expect(level).toBeLessThan(0.6);
-  }
+  // The compiled program starts after the build, which is slower on a busy computer, so wait for it to settle.
+  const levels = async () => Promise.all((await motors.all()).map(async (m) => Number(await m.getAttribute('data-level'))));
+  const settled = async () => (await levels()).every((l) => l > 0.25 && l < 0.6);
+  await expect.poll(settled, { timeout: 60_000, intervals: [1000] }).toBe(true);
+  // …and it stays there (held, not just passing through on the way up).
+  await page.waitForTimeout(3000);
+  expect(await levels()).toEqual([expect.any(Number), expect.any(Number)]);
+  expect(await settled()).toBe(true);
   await page.getByTestId('sim-stop').click();
 });
 
@@ -1357,6 +1359,14 @@ test('BENCH: a servo and an RGB LED on the workbench do what the blocks say; the
   await expect(page.getByTestId('sim-part-servo-1')).toContainText('45°', { timeout: 10_000 });
   await expect(page.getByTestId('sim-part-rgb-1')).toContainText(/red [1-9]\d* % · green 0 % · blue [1-9]\d* %/);
   await expect(page.getByTestId('sim-input-ldr-1')).toBeVisible();
+  // On the workbench the servo is the MG90S model, its horn turned by the program.
+  const warnings: string[] = [];
+  page.on('console', (m) => m.type() === 'warning' && warnings.push(m.text()));
+  await page.getByTestId('bench-toggle').click();
+  await expect(page.getByTestId('bench-canvas')).toBeVisible({ timeout: 20_000 });
+  expect(await page.evaluate(`window.__tariroBench.screenOf('bb:a2')`)).toBeTruthy();
+  await page.waitForTimeout(1500); // the model loads from its file
+  expect(warnings.filter((m) => /servo model/.test(m))).toEqual([]);
   rmSync(dir, { recursive: true, force: true });
 });
 

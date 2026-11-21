@@ -3,6 +3,12 @@
  * Edit the blocks: changes made directly to this code are replaced when the blocks change.
  */
 
+// A number as text: whole numbers without decimals ("3", not "3.00").
+String tariroText(double v) {
+  if (v == (double)(long)v && fabs(v) < 2000000000.0) return String((long)v);
+  return String(v);
+}
+
 void setup() {
   Serial.begin(9600);
   pinMode(8, INPUT);
@@ -12,6 +18,6 @@ void setup() {
 }
 
 void loop() {
-  Serial.println(String(map(analogRead(A0), 0, 1023, 0, 100)) + String(", ") + String(map(analogRead(A1), 0, 1023, 0, 100)) + String(", ") + String(map(analogRead(A2), 0, 1023, 0, 100)) + String(", ") + String(map(analogRead(A3), 0, 1023, 0, 100)) + String(", ") + String(map(analogRead(A4), 0, 1023, 0, 100)) + String(", ") + String(digitalRead(8) == LOW) + String(", ") + String(digitalRead(12) == HIGH));
+  Serial.println(tariroText(map(analogRead(A0), 0, 1023, 0, 100)) + String(", ") + tariroText(map(analogRead(A1), 0, 1023, 0, 100)) + String(", ") + tariroText(map(analogRead(A2), 0, 1023, 0, 100)) + String(", ") + tariroText(map(analogRead(A3), 0, 1023, 0, 100)) + String(", ") + tariroText(map(analogRead(A4), 0, 1023, 0, 100)) + String(", ") + String(digitalRead(8) == LOW) + String(", ") + String(digitalRead(12) == HIGH));
   delay(500);
 }

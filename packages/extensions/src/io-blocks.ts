@@ -1,6 +1,6 @@
 /** Board pins (digital, PWM, analog, tone) and the USB serial port. */
 import { ORDER, type Emitter, type ExtensionManifest } from '@tariro-studio/core';
-import { num, pinField, pinMode, serialBegin, txt } from './util.js';
+import { num, pinField, pinMode, serialBegin, textOf, txt } from './util.js';
 import { ioMicroPython } from './micropython.js';
 import { ioLive } from './live.js';
 
@@ -159,7 +159,7 @@ const emitters: Record<string, Emitter> = {
     emit: (ctx) => {
       serialBegin(ctx);
       const fn = ctx.field('MODE') === 'print' ? 'print' : 'println';
-      return `Serial.${fn}(${ctx.value('VALUE', ORDER.NONE, '""')});`;
+      return `Serial.${fn}(${ctx.valueType('VALUE') === 'number' ? textOf(ctx, 'VALUE') : ctx.value('VALUE', ORDER.NONE, '""')});`;
     },
   },
   serial_available: {

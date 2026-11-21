@@ -10,6 +10,12 @@
 Adafruit_SSD1306 oled(128, 64, &Wire, -1);
 double dryness = 0;
 
+// A number as text: whole numbers without decimals ("3", not "3.00").
+String tariroText(double v) {
+  if (v == (double)(long)v && fabs(v) < 2000000000.0) return String((long)v);
+  return String(v);
+}
+
 void setup() {
   digitalWrite(5, HIGH);
   pinMode(5, OUTPUT);
@@ -37,7 +43,7 @@ void loop() {
   oled.display();
   oled.setTextSize(1);
   oled.setCursor(0, 28);
-  oled.print(String("Dryness: ") + String(dryness) + String(" %"));
+  oled.print(String("Dryness: ") + tariroText(dryness) + String(" %"));
   oled.display();
   delay(1000);
 }

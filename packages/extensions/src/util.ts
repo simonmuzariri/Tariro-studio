@@ -57,3 +57,25 @@ export const adcMax = (ctx: EmitContext): number => (ctx.board.family === 'esp32
 
 /** A C++ identifier fragment for a pin ("A0" → "A0", "13" → "13"). */
 export const pinId = (pin: string): string => pin.replace(/[^A-Za-z0-9]/g, '');
+
+/**
+ * A block value as Arduino text. Block numbers are `double`, which `String()` and `Serial.print()`
+ * show with two decimals ("1.00"); whole numbers go through `tariroText`, which leaves them off.
+ */
+export function textOf(ctx: EmitContext, input: string): string {
+  const value = ctx.value(input, ORDER.NONE, '""');
+  if (ctx.valueType(input) !== 'number') return `String(${value})`;
+  ctx.contribute({
+    section: 'functions',
+    key: 'tariro:text',
+    priority: 1,
+    code: [
+      '// A number as text: whole numbers without decimals ("3", not "3.00").',
+      'String tariroText(double v) {',
+      '  if (v == (double)(long)v && fabs(v) < 2000000000.0) return String((long)v);',
+      '  return String(v);',
+      '}',
+    ].join('\n'),
+  });
+  return `tariroText(${value})`;
+}

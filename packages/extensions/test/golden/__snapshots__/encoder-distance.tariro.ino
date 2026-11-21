@@ -32,6 +32,12 @@ TariroEncoder tariroEncoders[4] = {
   {0, 0, false, 0, 20.0, 65.0, 0, 0, 0.0},
 };
 
+// A number as text: whole numbers without decimals ("3", not "3.00").
+String tariroText(double v) {
+  if (v == (double)(long)v && fabs(v) < 2000000000.0) return String((long)v);
+  return String(v);
+}
+
 // Drive one channel of the TB6612FNG. motor: 'A' or 'B'; forward: direction; speedPercent: 0–100.
 void tariroMotor(char motor, bool forward, double speedPercent) {
   int duty = constrain((int)(speedPercent * 255.0 / 100.0), 0, 255);
@@ -138,7 +144,7 @@ void setup() {
   }
   tariroMotorStop('A');
   tariroMotorStop('B');
-  Serial.println(String("Travelled (cm): ") + String(tariroEncoderTurns(0) * tariroEncoderCircumference(0)));
+  Serial.println(String("Travelled (cm): ") + tariroText(tariroEncoderTurns(0) * tariroEncoderCircumference(0)));
 }
 
 void loop() {

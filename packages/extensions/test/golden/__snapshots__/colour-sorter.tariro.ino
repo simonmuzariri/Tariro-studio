@@ -14,6 +14,12 @@ double red = 0;
 double green = 0;
 double blue = 0;
 
+// A number as text: whole numbers without decimals ("3", not "3.00").
+String tariroText(double v) {
+  if (v == (double)(long)v && fabs(v) < 2000000000.0) return String((long)v);
+  return String(v);
+}
+
 // TCS3200: select a colour filter and measure the output pulse; shorter pulse = stronger colour.
 long tariroColour(uint8_t s2Level, uint8_t s3Level) {
   digitalWrite(colourS2, s2Level);
@@ -40,7 +46,7 @@ void loop() {
   red = tariroColour(LOW, LOW);
   green = tariroColour(HIGH, HIGH);
   blue = tariroColour(LOW, HIGH);
-  Serial.println(String("R ") + String(red) + String(" G ") + String(green) + String(" B ") + String(blue));
+  Serial.println(String("R ") + tariroText(red) + String(" G ") + tariroText(green) + String(" B ") + tariroText(blue));
   if (red > green && red > blue) {
     servo_3_angle = constrain(30, 0.0, 180.0);
     servo_3.write((int)servo_3_angle);

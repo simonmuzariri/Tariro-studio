@@ -4,7 +4,7 @@
  * Blockly, Apache-2.0); every Arduino emitter below is our own.
  */
 import { cppType, defaultValue, numberLiteral, ORDER, stringLiteral, type Emitter, type ExtensionManifest, type ValueType } from '@tariro-studio/core';
-import { asNumberLiteral, braces, num, txt } from './util.js';
+import { asNumberLiteral, braces, num, textOf, txt } from './util.js';
 import { coreMicroPython } from './micropython.js';
 import { coreLive } from './live.js';
 
@@ -251,7 +251,7 @@ const emitters: Record<string, Emitter> = {
   text_join: value('string', (ctx) => {
     const count = ctx.extraState<{ itemCount?: number }>()?.itemCount ?? 2;
     const parts: string[] = [];
-    for (let i = 0; i < count; i++) if (ctx.hasInput(`ADD${i}`)) parts.push(`String(${ctx.value(`ADD${i}`, ORDER.NONE, '""')})`);
+    for (let i = 0; i < count; i++) if (ctx.hasInput(`ADD${i}`)) parts.push(textOf(ctx, `ADD${i}`));
     if (parts.length === 0) return ['String("")', ORDER.ATOMIC];
     return [parts.join(' + '), parts.length > 1 ? ORDER.ADDITIVE : ORDER.ATOMIC];
   }),

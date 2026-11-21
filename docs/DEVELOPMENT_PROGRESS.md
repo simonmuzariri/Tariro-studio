@@ -146,7 +146,7 @@ Not checked: whether the LED on pin 13 was seen blinking (not confirmed by eye),
 
 Findings:
 - Opening the port restarts the board, as expected for an Uno-type board.
-- Whole numbers print with two decimals ("count:1.00") because block variables are `double`. Worth fixing for learners.
+- Whole numbers print with two decimals ("count:1.00") because block variables are `double`. Fixed on 2026-11-21 (see below).
 - The connected firmware showed as "sketch 2.5" because Firmata reports the sketch file name; it now shows "StandardFirmata 2.5".
 - A standalone test script under Node 26 received no serial data unless something else touched the port. The same read works under Electron's runtime (Node 24), which is what the app uses, so the app is not affected. Do not use Node 26 for serial test scripts.
 - ModemManager is active on this machine and treats the port as a modem candidate. It did not break anything in these tests.
@@ -419,3 +419,11 @@ Details in `docs/EXPANSION_PLAN.md` ("Simulation Lab record, slice 7e").
 - The workbench shows Omorfo Tech Labs' 3D model of the board, with every header pin in its socket. As printed, the digital header ends D13, GND, 5V, A4, A5 (copies of the analog A4/A5, not SDA/SCL). The sensor rows can be wired: GND beside each header, 5V beside the digital header (the analog side's 3.3 V row is not simulated). SDA/SCL (GPIO40/39) are in the block menus but have no socket on the pinout.
 - Tests: 2 unit tests, 1 end-to-end test; 3 tests and 2 golden files updated for the new pin numbers.
 - Not tried on a real Malkon ESP32 yet.
+
+## 2026-11-21: Whole numbers print without decimals; the MG90S servo on the workbench
+
+- Block numbers are `double`, so Arduino printed whole numbers as "1.00". Numbers printed or joined into text now go through a small `tariroText()` helper: whole numbers print as "1", others as before ("2.50"). Text and true/false are unchanged. 23 golden files and 6 test expectations updated; all 54 compile tests pass.
+- The ENCODER end-to-end test waited a fixed 8 s for the motors and failed when the build was slow; it now waits up to 60 s for both to settle between 25 % and 60 %, then checks they stay there.
+- The workbench servo is now Omorfo Tech Labs' MG90S model (`assets/parts/mg90s-servo.glb`, `bench/servoModel.ts`). The model has no horn, so a white double-arm horn with a red tip is drawn on its shaft and turned to the simulated angle; the model's own lead is hidden and the plug and cable in the breadboard stay. The view widens to take in a servo, as for a motor. The plain servo shape shows until the model has loaded, or if it cannot.
+- From `tariro-studio-servo.patch`, only the idea of the model view was taken: the patch was made against the project before Phase 7, which had already added the servo to the simulator, the circuit check, the circuit diagram and the parts list, and it expects a part labelled "Double-arm horn" that the newer model does not have.
+- Tests: the servo end-to-end test now also opens the workbench and checks the model loads. Screenshot: `BENCH_servo.png`.

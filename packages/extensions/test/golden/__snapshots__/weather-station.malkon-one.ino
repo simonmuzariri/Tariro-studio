@@ -10,6 +10,12 @@
 LiquidCrystal_I2C lcd(0x27, 16, 2);
 DHT dht11_2(2, DHT11);
 
+// A number as text: whole numbers without decimals ("3", not "3.00").
+String tariroText(double v) {
+  if (v == (double)(long)v && fabs(v) < 2000000000.0) return String((long)v);
+  return String(v);
+}
+
 void setup() {
   dht11_2.begin();
   lcd.init();
@@ -19,8 +25,8 @@ void setup() {
 void loop() {
   lcd.clear();
   lcd.setCursor(constrain((int)(1) - 1, 0, 15), 0);
-  lcd.print(String("Temp: ") + String(dht11_2.readTemperature()) + String(" C"));
+  lcd.print(String("Temp: ") + tariroText(dht11_2.readTemperature()) + String(" C"));
   lcd.setCursor(constrain((int)(1) - 1, 0, 15), 1);
-  lcd.print(String("Humidity: ") + String(dht11_2.readHumidity()) + String(" %"));
+  lcd.print(String("Humidity: ") + tariroText(dht11_2.readHumidity()) + String(" %"));
   delay(2000);
 }

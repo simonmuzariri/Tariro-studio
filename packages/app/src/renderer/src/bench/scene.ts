@@ -54,6 +54,7 @@ import { buildChassis, WHEEL_DIAMETER, WHEEL_TRACK, WHEEL_TURNS_PER_SECOND, type
 import { buildMalkonOneBoard } from './malkonOneModel';
 import { buildMalkonEsp32Board } from './malkonEsp32Model';
 import { buildMotor } from './motorModel';
+import { buildServoModel } from './servoModel';
 import { buildArduinoBoard } from './arduinoModel';
 import { buildSmrsBoard } from './smrsModel';
 
@@ -344,8 +345,9 @@ export class BenchScene {
     if (this.mode.kind === 'place') this.setMode(this.mode);
   }
 
+  /** A motor or a servo stands in front of the breadboard: the view takes it in. */
   private hasMotor(layout = this.layout): boolean {
-    return layout.parts.some((p) => p.kind === 'dc-motor');
+    return layout.parts.some((p) => p.kind === 'dc-motor' || p.kind === 'servo');
   }
 
   setLayout(layout: CircuitLayout, force = false): void {
@@ -949,9 +951,12 @@ export class BenchScene {
         const cableLen = Math.max(Math.abs(dz) - 6, 2);
         add(new THREE.BoxGeometry(span + 1.5, 0.8, cableLen), mat(0x6d4c41), span / 2, BB_H + 1.2, sz * (1.3 + cableLen / 2));
         const bodyY = Math.abs(dz) > 15 ? 11 - BB_H : 11; // off the breadboard it stands on the table
-        add(new THREE.BoxGeometry(22.5, 22, 12), mat(0x2f6fd6, { roughness: 0.45 }), span / 2, BB_H + bodyY, dz);
-        add(new THREE.BoxGeometry(32, 2.4, 12), mat(0x2f6fd6, { roughness: 0.45 }), span / 2, BB_H + bodyY + 7, dz);
-        add(new THREE.CylinderGeometry(2.4, 2.4, 3, 20), mat(0xf5f5f5), span / 2 + 5.5, BB_H + bodyY + 12.5, dz);
+        // A plain servo shape until the MG90S model has loaded (and if it cannot).
+        const plain = [
+          add(new THREE.BoxGeometry(22.5, 22, 12), mat(0x2f6fd6, { roughness: 0.45 }), span / 2, BB_H + bodyY, dz),
+          add(new THREE.BoxGeometry(32, 2.4, 12), mat(0x2f6fd6, { roughness: 0.45 }), span / 2, BB_H + bodyY + 7, dz),
+          add(new THREE.CylinderGeometry(2.4, 2.4, 3, 20), mat(0xf5f5f5), span / 2 + 5.5, BB_H + bodyY + 12.5, dz),
+        ];
         const horn = new THREE.Group();
         horn.position.set(span / 2 + 5.5, BB_H + bodyY + 14.4, dz);
         const arm = new THREE.Mesh(new THREE.BoxGeometry(16, 1.4, 3.2), mat(0xfafafa));
@@ -960,9 +965,29 @@ export class BenchScene {
         arm.userData['partId'] = p.id;
         horn.add(arm);
         group.add(horn);
+        // The MG90S, its lead end towards the plug, standing where the plain shape's bottom is.
+        const servo = buildServoModel(
+          (root) => {
+            root.traverse((o) => (o.userData['partId'] = p.id));
+            if (p.id === 'ghost')
+              root.traverse((o) => {
+                const m = o as THREE.Mesh;
+                if (m.isMesh) m.material = Object.assign((m.material as THREE.Material).clone(), { transparent: true, opacity: 0.55, depthWrite: false });
+              });
+            for (const o of [...plain, horn]) o.visible = false;
+            this.applySelection();
+            this.requestRender();
+          },
+          (e) => console.warn('The servo model did not load:', e),
+        );
+        servo.group.rotation.y = (-sz * Math.PI) / 2;
+        servo.group.position.set(span / 2, BB_H + bodyY - 11, sz * (Math.abs(dz) + 7.7));
+        group.add(servo.group);
         update = (st) => {
           // 0° points one way, 180° the other; 90° straight out from the servo.
-          horn.rotation.y = THREE.MathUtils.degToRad((st?.angle ?? 90) - 90) + Math.PI / 2;
+          const angle = st?.angle ?? 90;
+          horn.rotation.y = THREE.MathUtils.degToRad(angle - 90) + Math.PI / 2;
+          servo.setAngle(angle);
         };
         break;
       }
