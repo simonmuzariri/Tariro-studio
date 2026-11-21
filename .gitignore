@@ -10,5 +10,7 @@ playwright-report/
 # arduino-cli binaries are fetched/bundled at packaging time, not committed
 resources/arduino-cli/
 resources/arduino-data/
+resources/arduino-data-win32-x64/
+resources/toolchain-win32-x64.json
 resources/arduino-libraries/
 resources/toolchain.json

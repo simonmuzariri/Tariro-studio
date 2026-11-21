@@ -8,19 +8,18 @@ directories:
 files:
   - out/**
   - package.json
+  # serialport ships ready-made builds for every platform (N-API, prebuilds/); a local build/ from
+  # an earlier rebuild is for one OS only and would be loaded first.
+  - '!**/node_modules/@serialport/bindings-cpp/build{,/**/*}'
 asar: true
+# No native rebuild: serialport's prebuilds already match Electron (N-API), on every platform, and
+# node-gyp cannot cross-compile (the Windows installer is built on Linux).
+npmRebuild: false
 # The offline Arduino toolchain (cli-path.ts finds it under process.resourcesPath): arduino-cli for
-# this platform, the AVR core and its tools, and the libraries the blocks use. Each platform's
-# installer takes only its own arduino-cli.
-extraResources:
-  - from: ../../resources/arduino-cli/${platform}-${arch}
-    to: arduino-cli/${platform}-${arch}
-  - from: ../../resources/arduino-data
-    to: arduino-data
-  - from: ../../resources/arduino-libraries
-    to: arduino-libraries
-  - from: ../../resources/toolchain.json
-    to: toolchain.json
+# the platform, the AVR core with that platform's tools, and the libraries the blocks use. Linux
+# and macOS take the bundle made on them (scripts/bundle-toolchain.mjs); Windows takes the one made
+# by scripts/bundle-toolchain-windows.mjs. arduino-cli's own install id (inventory.yaml) is left
+# out, so every copy makes its own.
 # Hardened Electron fuses (IDE_DESIGN.md §11) — contrast with REA evidence ev_33815109 for PictoBlox.
 electronFuses:
   runAsNode: false
@@ -37,8 +36,24 @@ fileAssociations:
     mimeType: application/x-tariro-studio-project
 # D4: Windows and Linux are equal-priority targets.
 win:
-  target: [nsis]
+  target:
+    - target: nsis
+      arch: [x64]
+  # Setting the .exe's icon and version details runs rcedit, which needs Wine on Linux. Built on
+  # Windows (or with Wine) this can be true.
+  signAndEditExecutable: false
+  extraResources:
+    - from: ../../resources/arduino-cli/win32-x64
+      to: arduino-cli/win32-x64
+      filter: ['**/*', '!.from']
+    - from: ../../resources/arduino-data-win32-x64
+      to: arduino-data
+    - from: ../../resources/arduino-libraries
+      to: arduino-libraries
+    - from: ../../resources/toolchain-win32-x64.json
+      to: toolchain.json
 nsis:
+  artifactName: Tariro-Studio-Setup-${version}-${arch}.${ext}
   oneClick: false
   allowToChangeInstallationDirectory: true
   perMachine: false
@@ -48,6 +63,17 @@ linux:
   maintainer: Omorfo Tech Labs
   synopsis: Visual programming for the Tariro robot and Arduino-type boards
   syncDesktopName: true
+  extraResources:
+    - from: ../../resources/arduino-cli/${platform}-${arch}
+      to: arduino-cli/${platform}-${arch}
+      filter: ['**/*', '!.from']
+    - from: ../../resources/arduino-data
+      to: arduino-data
+      filter: ['**/*', '!inventory.yaml']
+    - from: ../../resources/arduino-libraries
+      to: arduino-libraries
+    - from: ../../resources/toolchain.json
+      to: toolchain.json
 deb:
   artifactName: tariro-studio_${version}_${arch}.${ext}
 appImage:
@@ -55,3 +81,14 @@ appImage:
 mac:
   target: [dmg]
   category: public.app-category.education
+  extraResources:
+    - from: ../../resources/arduino-cli/${platform}-${arch}
+      to: arduino-cli/${platform}-${arch}
+      filter: ['**/*', '!.from']
+    - from: ../../resources/arduino-data
+      to: arduino-data
+      filter: ['**/*', '!inventory.yaml']
+    - from: ../../resources/arduino-libraries
+      to: arduino-libraries
+    - from: ../../resources/toolchain.json
+      to: toolchain.json

@@ -446,3 +446,12 @@ Details in `docs/EXPANSION_PLAN.md` ("Simulation Lab record, slice 7e").
 - Checked: the unpacked app and the AppImage start, compile Blink with the bundled arduino-cli (no development toolchain on the path) and run the Malkon ESP32 on the workbench. The .deb's contents and metadata were checked, but it was not installed (that needs an administrator password).
 - Packaging tools downloaded with approval: electron-builder's appimage 12.0.1, 7zip and fpm 1.17.0 (cached in `~/.cache/electron-builder`).
 - Not yet: the Windows installer (build on Windows, or with Wine here), code signing, the ESP32 core in the bundle (ESP32 programs need the esp32 core installed once, online), a licence in the package metadata (shows "unknown").
+
+## 2026-11-21: Windows package, built on Linux
+
+- `scripts/bundle-toolchain-windows.mjs` makes the Windows toolchain on another OS: arduino-cli 1.3.1 for Windows (SHA-256 checked) and the Windows build of every tool in the AVR bundle (avr-gcc, avrdude, arduinoOTA, ctags, serial/mDNS/DFU discovery, serial-monitor), each from the URL in Arduino's package index and checked against its SHA-256, laid out as arduino-cli installs them (`resources/arduino-data-win32-x64`, 322 MB with the libraries).
+- `electron-builder.yml`: each platform takes its own toolchain; arduino-cli's install id (`inventory.yaml`) is no longer shipped (the Linux packages had it, so every copy shared one id). No native rebuild (`npmRebuild: false`): serialport's own N-API builds are used on every platform, and a local `build/` is left out.
+- Built: `Tariro-Studio-0.1.0-win-x64.zip` (269 MB): unzip and run `tariro-studio.exe`. Its contents were checked (Windows executables, toolchain, serialport's win32-x64 build), but it has not been run on Windows.
+- Not built: the NSIS `Setup.exe` (and the portable `.exe`). On Linux electron-builder runs Wine to make the uninstaller, and Wine is not installed. Without Wine the `.exe` also keeps Electron's icon and version details (`signAndEditExecutable: false`). With Wine installed (or on Windows), `npx electron-builder --win nsis --x64` in `packages/app` makes the Setup.
+- Downloaded with approval: Electron 44.10.1 for Windows, NSIS 3.0.4.1 and its resources, the Windows arduino-cli and AVR tools.
+- The Linux packages are not rebuilt since `npmRebuild: false`; the next Linux build uses serialport's prebuilt linux-x64 module instead of a local rebuild.
