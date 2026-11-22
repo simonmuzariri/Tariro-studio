@@ -47,7 +47,7 @@ export const DEBUG_EXAMPLES: ExampleProject[] = [
     title: 'Find the wiring mistakes',
     description: 'The LED should light while the button is pressed, but the circuit on the workbench has two mistakes. The circuit check points them out: can you fix them?',
     kit: 'Starter',
-    boards: ['arduino-uno'],
+    boards: ['malkon-one', 'arduino-uno'],
     workspace: workspace([
       program(
         forever(
@@ -66,7 +66,7 @@ export const DEBUG_EXAMPLES: ExampleProject[] = [
     title: 'Find the fault',
     description: 'This LED circuit is wired right and the program is right, but the LED stays dark. Something is faulty. Use the multimeter (Instruments) to find what, then fix it.',
     kit: 'Starter',
-    boards: ['arduino-uno'],
+    boards: ['malkon-one', 'arduino-uno'],
     workspace: workspace([program(forever(block('io_digital_write', { fields: { PIN: '13', STATE: 'HIGH' } }), wait(1), block('io_digital_write', { fields: { PIN: '13', STATE: 'LOW' } }), wait(1)))]),
     layout: faultLayout,
   },

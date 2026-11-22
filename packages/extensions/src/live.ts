@@ -240,8 +240,18 @@ export const basicLive: Record<string, LiveHandler> = {
 export const sensorsLive: Record<string, LiveHandler> = {
   sensor_button_pressed: value(async (ctx) => !(await ctx.io.digitalRead(await ctx.pin(), true))),
   // Arduino's map() works in whole numbers; do the same so both modes print the same values.
-  sensor_analog_level: value(async (ctx) => Math.trunc(((await ctx.io.analogRead(analogChannel(ctx))) * 100) / (ctx.board.family === 'esp32' ? 4095 : 1023))),
+  sensor_analog_level: value(async (ctx) => Math.trunc(((await ctx.io.analogRead(analogChannel(ctx))) * 100) / (ctx.board.family === 'avr' ? 1023 : 4095))),
   sensor_detect: value(async (ctx) => (await ctx.io.digitalRead(await ctx.pin(), false)) === ((DETECTOR_ACTIVE[ctx.field('SENSOR')] ?? 'HIGH') === 'HIGH')),
+  // An HC-SR04 on TRIG and ECHO: the simulator's sensor measures (as the uploaded program's pulseIn would); 0 = no echo.
+  sensor_ultrasonic_cm: value(async (ctx) => {
+    const trig = await ctx.pin('TRIG');
+    const echo = await ctx.pin('ECHO');
+    if (!ctx.io.distanceCm) ctx.fail('Live mode cannot read an ultrasonic sensor (Firmata cannot time its echo). Use Upload, or the simulator.');
+    // The trigger pulse leaves TRIG LOW; ECHO is an input.
+    await ctx.io.digitalWrite(trig, false);
+    await ctx.io.digitalRead(echo, false);
+    return ctx.io.distanceCm!(trig, echo);
+  }),
 };
 
 export const outputsLive: Record<string, LiveHandler> = {

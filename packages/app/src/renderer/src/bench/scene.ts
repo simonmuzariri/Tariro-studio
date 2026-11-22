@@ -55,6 +55,8 @@ import { buildMalkonOneBoard } from './malkonOneModel';
 import { buildMalkonEsp32Board } from './malkonEsp32Model';
 import { buildMotor } from './motorModel';
 import { buildServoModel } from './servoModel';
+import { buildBattery, buildModule, encoderDisc } from './moduleModels';
+import { buildBoardModel } from './boardModels';
 import { buildArduinoBoard } from './arduinoModel';
 import { buildSmrsBoard } from './smrsModel';
 
@@ -347,7 +349,7 @@ export class BenchScene {
 
   /** A motor or a servo stands in front of the breadboard: the view takes it in. */
   private hasMotor(layout = this.layout): boolean {
-    return layout.parts.some((p) => p.kind === 'dc-motor' || p.kind === 'servo');
+    return layout.parts.some((p) => p.kind === 'dc-motor' || p.kind === 'servo' || p.kind === 'battery');
   }
 
   setLayout(layout: CircuitLayout, force = false): void {
@@ -357,8 +359,8 @@ export class BenchScene {
     const frame = (l: CircuitLayout) => (l.parts.some((p) => p.kind === 'chassis') ? 3 : l.parts.some((p) => p.terminal) ? 2 : this.hasMotor(l) ? 1 : 0);
     const wider = frame(layout) > frame(this.layout);
     this.layout = layout;
-    // The board stands on the table, or on the robot car's deck when there is a chassis.
-    const place = boardPlacement(layout);
+    // The board stands on the table, on the robot car's deck when there is a chassis, or in the breadboard.
+    const place = boardPlacement(layout, this.board);
     const bb = breadboardPlacement(layout);
     if (bb.cols !== this.bb.cols) {
       this.bb = bb;
@@ -730,10 +732,42 @@ export class BenchScene {
     }
     const model = benchModel(this.board);
     if (model === 'uno' || model === 'nano' || model === 'mega') {
+      // The drawn board shows at once; Omorfo Tech Labs' model replaces it once it has loaded.
       const m = buildArduinoBoard(model as ArduinoModel, this.board.name);
       m.position.set(0, PCB_Y, BOARD_Z);
       this.boardRoot.add(m);
+      if (!this.modelFailed) {
+        const glb = buildBoardModel(
+          model,
+          (root) => {
+            root.traverse((o) => (o.userData['label'] = o.userData['label'] ?? this.board.name));
+            m.visible = false;
+            this.requestRender();
+          },
+          (e) => {
+            console.warn(`The ${this.board.name} model did not load:`, e);
+            this.modelFailed = true;
+          },
+        );
+        glb.position.set(0, PCB_Y, BOARD_Z);
+        this.boardRoot.add(glb);
+      }
       this.requestRender();
+      return;
+    }
+    if ((model === 'pico' || model === 'devkitc') && !this.modelFailed) {
+      const glb = buildBoardModel(
+        model,
+        () => this.requestRender(),
+        (e) => {
+          // Without the model file the generic board still shows the pins in the right places.
+          console.warn(`The ${this.board.name} model did not load:`, e);
+          this.modelFailed = true;
+          this.rebuildBoard();
+        },
+      );
+      glb.position.set(0, PCB_Y, BOARD_Z);
+      this.boardRoot.add(glb);
       return;
     }
     if ((model === 'malkon-one' || model === 'malkon-esp32') && !this.modelFailed) {
@@ -842,6 +876,20 @@ export class BenchScene {
     const span = legs[legs.length - 1]!;
     const leg = (x: number, height: number) => add(new THREE.CylinderGeometry(0.25, 0.25, height, 8), this.legMaterial, x, BB_H + height / 2, 0);
     let update: PartView['update'] = () => {};
+    let tick: PartView['tick'];
+    /** A loaded model: tagged as this part (for picking), see-through as the placement preview. */
+    const tagModel = (root: THREE.Object3D) => {
+      root.traverse((o) => {
+        o.userData['partId'] = p.id;
+        const m = o as THREE.Mesh;
+        if (p.id === 'ghost' && m.isMesh) {
+          m.material = (m.material as THREE.MeshStandardMaterial).clone();
+          Object.assign(m.material, { transparent: true, opacity: 0.55, depthWrite: false });
+        }
+      });
+      this.applySelection();
+      this.requestRender();
+    };
 
     switch (p.kind) {
       case 'led': {
@@ -991,6 +1039,40 @@ export class BenchScene {
         };
         break;
       }
+      case 'ir-obstacle':
+      case 'ultrasonic':
+      case 'speed-sensor': {
+        const kind = p.kind;
+        const view = buildModule(kind, BB_H, tagModel, (e) => console.warn(`The ${kind} model did not load:`, e));
+        group.add(view.group);
+        const minVolts = kind === 'ultrasonic' ? 4.5 : 3;
+        // What the sensor sees, at the distance set: a card above the IR sensor's eyes, in front of the ultrasonic one.
+        const card =
+          kind === 'speed-sensor'
+            ? undefined
+            : add(new THREE.BoxGeometry(kind === 'ultrasonic' ? 46 : 30, kind === 'ultrasonic' ? 30 : 1, kind === 'ultrasonic' ? 1 : 22), mat(0xf3efe6, { transparent: true, opacity: 0.85 }), 0, 0, 0);
+        const disc = kind === 'speed-sensor' ? encoderDisc(p.slots ?? 20) : undefined;
+        if (disc && view.slotCentre) {
+          // The disc's slotted rim passes through the light gate; its centre is 10.5 mm out of the slot, towards the learner.
+          disc.position.copy(view.slotCentre).add(new THREE.Vector3(0, 0, 10.5));
+          disc.traverse((o) => (o.userData['partId'] = p.id));
+          group.add(disc);
+        }
+        let rpm = 0;
+        update = (s) => {
+          const on = (s?.volts ?? 0) >= minVolts;
+          view.setLeds(on, kind === 'ir-obstacle' && (s?.level ?? 0) > 0);
+          const cm = s?.amount ?? (kind === 'ultrasonic' ? 100 : 60);
+          if (card) {
+            card.visible = cm * 10 <= 300; // nearer than 30 cm: on the bench; further: out of view
+            if (kind === 'ultrasonic') card.position.set(3.81, BB_H + 13.3, 11 + cm * 10);
+            else card.position.set(span / 2, BB_H + 41 + cm * 10, 3);
+          }
+          rpm = s?.amount ?? 0;
+        };
+        if (disc) tick = (dt) => (disc.rotation.x += ((rpm / 60) * Math.PI * 2 * dt) % (Math.PI * 2));
+        break;
+      }
       case 'ldr': {
         for (const x of legs) leg(x, 4);
         const disc = add(new THREE.CylinderGeometry(2.6, 2.6, 1.6, 32), mat(0xe8d9b5, { roughness: 0.4 }), span / 2, BB_H + 4.8, 0);
@@ -1027,9 +1109,27 @@ export class BenchScene {
         break;
       }
     }
-    let tick: PartView['tick'];
     let turns: PartView['turns'];
-    if (p.kind === 'dc-motor') {
+    if (p.kind === 'battery') {
+      // The battery stands on the table in front of the breadboard; its snap's leads go to the two holes.
+      const legs = legHoles(p) ?? [`bb:${ROWS[p.row]}${p.col}`, `bb:${ROWS[p.row]}${p.col + 1}`];
+      const ends = legs.map((h) => {
+        const at = this.basePos(h) ?? { x: 0, z: 0 };
+        return new THREE.Vector3(at.x, BB_H, at.z);
+      });
+      const first = new THREE.Vector3(ends[0]!.x, 0, ends[0]!.z);
+      const rel = ends.map((e) => e.clone().sub(first));
+      group.position.copy(first);
+      const bat = buildBattery(rel[0]!.x - 22, BB_D / 2 + 40 + this.bb.z - first.z, tagModel, (e) => console.warn('The battery model did not load:', e));
+      group.add(bat.group);
+      const lead = (dz: number, to: THREE.Vector3, colour: number) => {
+        const from = bat.leadStart.clone().add(new THREE.Vector3(0, 0, dz));
+        const pts = [from, new THREE.Vector3(from.x + 6, from.y + 3, from.z), new THREE.Vector3((from.x + to.x) / 2, Math.max(from.y, BB_H) + 10, (from.z + to.z) / 2), new THREE.Vector3(to.x, BB_H + 6, to.z), new THREE.Vector3(to.x, BB_H - 1.5, to.z)];
+        add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'centripetal'), 40, 0.6, 8, false), mat(colour, { roughness: 0.45 }), 0, 0, 0);
+      };
+      lead(-1.2, rel[0]!, 0xd32f2f);
+      lead(1.2, rel[1]!, 0x222222);
+    } else if (p.kind === 'dc-motor') {
       // On the breadboard: the motor lies in front of it and its wires run to the two holes, drawn
       // relative to the first hole so dragging the part moves it like any other. On a screw
       // terminal: it lies beside the board, its wires going into the side of the terminal block.
@@ -1299,6 +1399,7 @@ export class BenchScene {
       v.update(s, this.running);
       const kind = this.layout.parts.find((p) => p.id === id)?.kind;
       if ((kind === 'buzzer' || kind === 'dc-motor') && (s?.level ?? 0) !== 0) anim = true;
+      if (kind === 'speed-sensor' && (s?.amount ?? 0) > 0) anim = true; // the disc turns
     }
     this.animating = anim;
     this.requestRender();

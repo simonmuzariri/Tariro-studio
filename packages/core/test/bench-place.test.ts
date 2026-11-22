@@ -5,7 +5,7 @@ import { benchOverlap, separateBoard, type CircuitLayout, allHoles, analyseLayou
 const uno = getBoard('arduino-uno');
 
 describe('boards on the bench', () => {
-  it('every board has a bench model, with real layouts for the Tariro, Malkon One, Malkon ESP32, Uno, Nano and Mega', () => {
+  it('every board has a bench model, with real layouts for the Tariro, Malkon One, Malkon ESP32, Uno, Nano, Mega, DevKitC and Pico', () => {
     expect(BOARDS.map((b) => [b.id, benchModel(b)])).toEqual([
       ['tariro', 'smrs'],
       ['malkon-one', 'malkon-one'],
@@ -13,6 +13,8 @@ describe('boards on the bench', () => {
       ['arduino-uno', 'uno'],
       ['arduino-nano', 'nano'],
       ['arduino-mega', 'mega'],
+      ['esp32-s3-devkitc', 'devkitc'],
+      ['pico', 'pico'],
     ]);
   });
 

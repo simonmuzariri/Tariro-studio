@@ -117,7 +117,7 @@ export const iotExtension: ExtensionManifest = {
   category: 'iot',
   kits: ['IoT'],
   description: 'Connect an ESP32 board to Wi-Fi and fetch data from the web.',
-  boards: ['malkon-esp32s3'],
+  boards: ['malkon-esp32s3', 'esp32-s3-devkitc'],
   blocks,
   emitters: { arduino: emitters, micropython: iotMicroPython },
   toolbox: [

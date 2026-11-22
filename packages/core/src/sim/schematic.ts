@@ -60,12 +60,14 @@ function twoLegs(p: Part): [string, string] | undefined {
       return [p.pos, p.neg];
     case 'ldr':
       return [p.a, p.b];
+    case 'battery':
+      return [p.pos, p.neg];
     default:
       return undefined;
   }
 }
 
-const POLARISED = new Set<Part['kind']>(['led', 'buzzer', 'dc-motor']);
+const POLARISED = new Set<Part['kind']>(['led', 'buzzer', 'dc-motor', 'battery']);
 
 function legsOf(p: Part): Array<[string, string]> {
   switch (p.kind) {
@@ -104,9 +106,23 @@ function legsOf(p: Part): Array<[string, string]> {
       ];
     case 'signal':
       return [['output', p.output]];
+    case 'ir-obstacle':
+    case 'speed-sensor':
+      return [
+        ['VCC', p.vcc],
+        ['GND', p.gnd],
+        ['OUT', p.out],
+      ];
+    case 'ultrasonic':
+      return [
+        ['VCC', p.vcc],
+        ['TRIG', p.trig],
+        ['ECHO', p.echo],
+        ['GND', p.gnd],
+      ];
     default: {
       const two = twoLegs(p);
-      const names: Record<string, [string, string]> = { led: ['+', '−'], buzzer: ['+', '−'], 'dc-motor': ['+', '−'] };
+      const names: Record<string, [string, string]> = { led: ['+', '−'], buzzer: ['+', '−'], 'dc-motor': ['+', '−'], battery: ['+', '−'] };
       const [a, b] = names[p.kind] ?? ['1', '2'];
       return two ? [[a, two[0]], [b, two[1]]] : [];
     }

@@ -210,6 +210,14 @@ function PartCard({ part, state, onInput }: { part: Part; state: PartState | und
         )}
         {part.kind === 'servo' && <span className="sim-servo" style={{ transform: `rotate(${(state?.angle ?? 90) - 90}deg)` }} />}
         {part.kind === 'ldr' && <span className="sim-ldr" style={{ '--light': input } as React.CSSProperties} />}
+        {part.kind === 'ir-obstacle' && <span className={`sim-relay ${level > 0 ? 'on' : ''}`}>{level > 0 ? 'SEEN' : 'CLEAR'}</span>}
+        {part.kind === 'ultrasonic' && <span className="sim-relay">{Math.round(state?.amount ?? 0)} cm</span>}
+        {part.kind === 'speed-sensor' && (
+          <span className="sim-wheel" style={{ animationDuration: (state?.amount ?? 0) > 0 ? `${(60 / (state?.amount ?? 1)).toFixed(2)}s` : '0s' }}>
+            <i />
+          </span>
+        )}
+        {part.kind === 'battery' && <span className="sim-relay on">{fmt(state?.volts ?? 0, 1)} V</span>}
       </div>
       <div className="sim-info">
         <strong>{part.label}</strong>
@@ -226,10 +234,14 @@ function PartCard({ part, state, onInput }: { part: Part; state: PartState | und
           {part.kind === 'rgb-led' && `red ${Math.round((state?.rgb?.[0] ?? 0) * 100)} % · green ${Math.round((state?.rgb?.[1] ?? 0) * 100)} % · blue ${Math.round((state?.rgb?.[2] ?? 0) * 100)} %`}
           {part.kind === 'servo' && `${Math.round(state?.angle ?? 90)}°`}
           {part.kind === 'ldr' && `light ${Math.round(input * 100)} % · ${fmt(state?.volts ?? 0, 2)} V across`}
+          {part.kind === 'ir-obstacle' && ((state?.volts ?? 0) < 3 ? 'no power' : `something ${Math.round(state?.amount ?? 0)} cm away · OUT ${level > 0 ? 'LOW (sees it)' : 'HIGH'}`)}
+          {part.kind === 'ultrasonic' && ((state?.volts ?? 0) < 4.5 ? 'needs 5 V' : `something ${Math.round(state?.amount ?? 0)} cm away`)}
+          {part.kind === 'speed-sensor' && ((state?.amount ?? 0) > 0 ? `disc at ${Math.round(state?.amount ?? 0)} RPM` : `slot ${level > 0 ? 'blocked · OUT HIGH' : 'open · OUT LOW'}`)}
+          {part.kind === 'battery' && `${fmt(state?.volts ?? 0, 2)} V · ${fmt(Math.abs(state?.milliamps ?? 0))} mA`}
         </span>
         {state?.problem && (
           <span className="sim-part-problem">
-            <TriangleAlert className="icon sm" aria-hidden="true" /> {part.kind === 'servo' ? 'no power' : 'too much current'}
+            <TriangleAlert className="icon sm" aria-hidden="true" /> {part.kind === 'servo' ? 'no power' : part.kind === 'ir-obstacle' || part.kind === 'ultrasonic' || part.kind === 'speed-sensor' ? 'check its wiring' : 'too much current'}
           </span>
         )}
       </div>
@@ -256,6 +268,17 @@ function PartCard({ part, state, onInput }: { part: Part; state: PartState | und
             <input type="checkbox" checked={input >= 0.5} onChange={(e) => onInput(e.target.checked ? 1 : 0)} data-testid={`sim-input-${part.id}`} />
             {part.kind === 'switch' ? 'on' : 'detects something'}
           </label>
+        )}
+        {(part.kind === 'ir-obstacle' || part.kind === 'ultrasonic' || part.kind === 'speed-sensor') && (
+          <input
+            type="range"
+            min={0}
+            max={100}
+            value={Math.round(input * 100)}
+            onChange={(e) => onInput(Number(e.target.value) / 100)}
+            aria-label={part.kind === 'speed-sensor' ? `Speed of the disc in ${part.label}` : `Distance in front of ${part.label}`}
+            data-testid={`sim-input-${part.id}`}
+          />
         )}
         {(part.kind === 'potentiometer' || part.kind === 'ldr') && (
           <input type="range" min={0} max={100} value={Math.round(input * 100)} onChange={(e) => onInput(Number(e.target.value) / 100)} aria-label={part.kind === 'ldr' ? `Light on ${part.label}` : `${part.label} position`} data-testid={`sim-input-${part.id}`} />

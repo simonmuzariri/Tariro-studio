@@ -1135,7 +1135,7 @@ test('BENCH: any board on the bench; wires bend and re-plug, and the board and b
   };
 
   // Choose the board from the workbench: any of the boards, here the Arduino Uno, with its own layout.
-  await expect(page.getByTestId('bench-board-choice').locator('option')).toHaveCount(6);
+  await expect(page.getByTestId('bench-board-choice').locator('option')).toHaveCount(8);
   await page.getByTestId('bench-board-choice').selectOption('arduino-uno');
   await expect(page.getByTestId('bench-props')).toContainText('Arduino Uno');
   expect(await page.evaluate(`window.__tariroBench.screenOf('pin:A4x2')`)).toBeTruthy(); // SDA, on the real Uno layout
@@ -1370,6 +1370,105 @@ test('BENCH: a servo and an RGB LED on the workbench do what the blocks say; the
   await page.waitForTimeout(1500); // the model loads from its file
   expect(warnings.filter((m) => /servo model/.test(m))).toEqual([]);
   rmSync(dir, { recursive: true, force: true });
+});
+
+test('BENCH: an FC-51 IR sensor on the workbench sees a hand within its range, and the program lights the LED', async () => {
+  const ws = {
+    blocks: {
+      languageVersion: 0,
+      blocks: [
+        {
+          type: 'tariro_on_start',
+          id: 'start',
+          x: 20,
+          y: 20,
+          inputs: {
+            DO: {
+              block: {
+                type: 'tariro_forever',
+                id: 'loop',
+                inputs: {
+                  DO: {
+                    block: {
+                      type: 'controls_if',
+                      id: 'if',
+                      extraState: { hasElse: true },
+                      inputs: {
+                        IF0: { block: { type: 'sensor_detect', id: 'ir', fields: { SENSOR: 'IR', PIN: '2' } } },
+                        DO0: { block: { type: 'basic_led', id: 'on', fields: { PIN: '9', STATE: 'ON' } } },
+                        ELSE: { block: { type: 'basic_led', id: 'off', fields: { PIN: '9', STATE: 'OFF' } } },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      ],
+    },
+  };
+  const w = (id: string, from: string, to: string) => ({ id, from, to, colour: '#212121' });
+  const circuit = {
+    version: 1 as const,
+    board: true,
+    breadboard: true,
+    parts: [
+      // FC-51 pins OUT, GND, VCC in a3, a4, a5.
+      { id: 'ir-1', kind: 'ir-obstacle' as const, row: 0, col: 3, rotation: 0 as const, rangeCm: 15 },
+      { id: 'r-1', kind: 'resistor' as const, row: 1, col: 10, rotation: 0 as const, ohms: 220 },
+      { id: 'led-1', kind: 'led' as const, row: 2, col: 14, rotation: 0 as const, colour: 'red' as const },
+    ],
+    wires: [w('w1', 'pin:2', 'bb:b3'), w('w2', 'pin:GND', 'bb:b4'), w('w3', 'pin:5V', 'bb:b5'), w('w4', 'pin:9', 'bb:a10'), w('w5', 'bb:d15', 'pin:GND')],
+  };
+  const dir = mkdtempSync(join(tmpdir(), 'tariro-ir-'));
+  const file = join(dir, 'IR.tsp');
+  writeFileSync(file, encodeProject({ ...newProject({ board: 'arduino-uno', workspace: ws, appVersion: pkg.version, name: 'IR sensor' }), circuit }));
+  await stubDialog('open', file);
+  await page.getByTestId('file-menu').click();
+  await page.getByTestId('menu-open').click();
+  await expect(page.getByTestId('project-name')).toHaveValue('IR sensor');
+  await page.getByTestId('bench-toggle').click();
+  await expect(page.getByTestId('bench-canvas')).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId('bench-run').click();
+  // Nothing in front of it: OUT stays HIGH, the LED stays off.
+  await page.waitForTimeout(1000);
+  expect(Number(await benchItem('led').getAttribute('data-level'))).toBeLessThan(0.05);
+  // A hand 8 cm away, inside its 15 cm range: OUT goes LOW and the program lights the LED.
+  await benchItem('ir-obstacle').getByRole('button').click();
+  await page.getByTestId('bench-distance').fill('8');
+  await expect(page.getByTestId('bench-props')).toContainText('Something 8 cm in front of it');
+  // Back to the list of parts (it is hidden while a part is selected).
+  await page.evaluate('document.activeElement?.blur()');
+  await page.keyboard.press('Escape');
+  await expect(benchItem('ir-obstacle')).toContainText('sees something');
+  await expect.poll(async () => Number(await benchItem('led').getAttribute('data-level')), { timeout: 5000 }).toBeGreaterThan(0.5);
+  await page.getByTestId('bench-stop').click();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('BENCH: a Nano, a Pico and an ESP32 DevKitC plug into the breadboard across the centre gap, as in real life', async () => {
+  await page.getByTestId('bench-toggle').click();
+  await expect(page.getByTestId('bench-canvas')).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId('bench-breadboard').click();
+  for (const [id, cols] of [['arduino-nano', 'columns 8–22'], ['pico', 'columns 6–25'], ['esp32-s3-devkitc', 'columns 5–26']] as const) {
+    await page.getByTestId('bench-board-choice').selectOption(id);
+    if ((await page.getByTestId('bench-add-board').getAttribute('aria-pressed')) !== 'true') await page.getByTestId('bench-add-board').click();
+    const plug = page.getByTestId('bench-board-plug');
+    if (await plug.isChecked()) await plug.uncheck();
+    await plug.check();
+    // Centred along the breadboard; no part shares a hole with it.
+    await expect(page.getByTestId('bench-board-col')).toHaveText(cols);
+    await expect(page.getByTestId('bench-problem')).toHaveCount(0);
+    // Its pin 13 is over a breadboard hole: the same spot on the screen.
+    const holes = { 'arduino-nano': 'bb:h8', pico: 'bb:d9', 'esp32-s3-devkitc': 'bb:i23' } as const;
+    const pin = await page.evaluate<{ x: number; y: number }>(`window.__tariroBench.screenOf('pin:13')`);
+    const hole = await page.evaluate<{ x: number; y: number }>(`window.__tariroBench.screenOf('${holes[id]}')`);
+    expect(Math.abs(pin.x - hole.x), id).toBeLessThan(6);
+  }
+  await page.getByTestId('bench-board-right').click();
+  await expect(page.getByTestId('bench-board-col')).toHaveText('columns 6–27');
+  await expect(page.getByTestId('bench-board-help')).toContainText('plugged into the breadboard');
 });
 
 test('FAULT: a practice fault keeps the LED dark until it is found and fixed', async () => {
@@ -1830,7 +1929,7 @@ test('UI: Board and Connect sit on the left and the coding modes on the far righ
   // The button says "Board", not the board's name; the menu lists every board with the current one ticked.
   await expect(page.getByTestId('board-button')).toHaveText('Board');
   await page.getByTestId('board-button').click();
-  await expect(page.getByTestId('board-menu').getByRole('menuitemradio')).toHaveCount(6);
+  await expect(page.getByTestId('board-menu').getByRole('menuitemradio')).toHaveCount(8);
   await expect(page.getByTestId('board-tariro')).toHaveAttribute('aria-checked', 'true');
   await page.keyboard.press('Escape');
   expect(order.at(-1)).toContain('mode-switch');

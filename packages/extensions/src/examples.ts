@@ -33,7 +33,7 @@ const blink: ExampleProject = {
   title: 'Blink an LED',
   description: 'Turn the LED on pin 13 on and off every second.',
   kit: 'Starter',
-  boards: ['tariro', 'malkon-one', 'arduino-uno', 'arduino-nano', 'arduino-mega'],
+  boards: ['malkon-one', 'tariro', 'arduino-uno', 'arduino-nano', 'arduino-mega'],
   workspace: workspace([
     program(
       forever(
@@ -80,7 +80,7 @@ const nightLight: ExampleProject = {
   title: 'Night light',
   description: 'Read a light sensor on A0, dim an LED with PWM, and report the level over Serial.',
   kit: 'Starter',
-  boards: ['tariro', 'malkon-one', 'arduino-uno', 'arduino-mega'],
+  boards: ['malkon-one', 'tariro', 'arduino-uno', 'arduino-mega'],
   workspace: workspace(
     [
       program(

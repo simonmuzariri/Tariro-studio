@@ -71,6 +71,13 @@ export function wiringGuide(layout: CircuitLayout, board: BoardDefinition): Wiri
   if (has('dc-motor') || has('chassis')) differences.push('Real motors take a burst of current to start and turn at a speed that depends on the load and the battery; the simulator’s motor speed follows the voltage only.');
   if (has('servo')) differences.push('A real servo takes time to reach its angle and may jitter; the simulated one is there at once.');
   if (has('button')) differences.push('A real button bounces for a few milliseconds when pressed; the simulated one switches cleanly.');
+  if (has('ir-obstacle'))
+    differences.push('A real IR obstacle sensor sees light-coloured things further away than dark ones (black absorbs infrared), and sunlight can blind it. Turn its trimmer to set the range, and test with the real object.');
+  if (has('ultrasonic'))
+    differences.push('A real ultrasonic sensor hears echoes in a cone of about 15°: soft or angled surfaces can send no echo back (it then reads 0), and it needs about 60 ms between measurements.');
+  if (has('speed-sensor')) differences.push('A real slot sensor may count a slot edge twice if the disc wobbles; count on one edge (RISING) and keep the disc centred in the slot.');
+  if (has('battery'))
+    before.push('A 9 V battery goes to the board through the power jack or VIN (7–12 V), never to a pin or to the 5V pin. On the breadboard, give every LED its own resistor: 9 V needs about 470 Ω.');
   if (has('ldr')) differences.push('A real light sensor’s reading depends on the room’s light; set the simulated light to what you expect, then check on the bench.');
   return { before, steps, differences };
 }

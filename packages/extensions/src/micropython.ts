@@ -176,9 +176,24 @@ export function pinObject(ctx: EmitContext, n: string, mode: 'OUT' | 'IN' | 'IN_
   return name;
 }
 
+// ───────────────────────── board dialects ─────────────────────────
+// Blocks are written for the ESP32's MicroPython (PWM duty 0–1023, ADC read() 0–4095 with the
+// 11 dB attenuation). The Raspberry Pi Pico's MicroPython has duty_u16 (0–65535) and read_u16 and
+// no attenuation: the same numbers are scaled, so a block does the same on both boards.
+
+const rp2 = (ctx: EmitContext) => ctx.board.family === 'rp2040';
+/** Set a PWM's duty from a whole number 0–1023 (`duty` is an int expression). */
+export const setDuty = (ctx: EmitContext, obj: string, duty: string): string => (rp2(ctx) ? `${obj}.duty_u16((${duty}) * 64)` : `${obj}.duty(${duty})`);
+/** A new PWM output, starting off. */
+export const newPwm = (ctx: EmitContext, pin: string, freq: string): string => (rp2(ctx) ? `PWM(Pin(${pin}), freq=${freq}, duty_u16=0)` : `PWM(Pin(${pin}), freq=${freq}, duty=0)`);
+/** An ADC on a pin, reading the full 0–3.3 V. */
+export const newAdc = (ctx: EmitContext, name: string, pin: string): string => (rp2(ctx) ? `${name} = ADC(Pin(${pin}))` : `${name} = ADC(Pin(${pin}))\n${name}.atten(ADC.ATTN_11DB)`);
+/** An ADC reading, 0–4095. */
+export const adcRead = (ctx: EmitContext, name: string): string => (rp2(ctx) ? `(${name}.read_u16() >> 4)` : `${name}.read()`);
+
 export function pwmObject(ctx: EmitContext, n: string): string {
   imp(ctx, 'from machine import Pin, PWM');
-  ctx.contribute({ section: 'globals', key: `pwm:${n}`, code: `pwm${n} = PWM(Pin(${n}), freq=1000, duty=0)`, priority: 20 });
+  ctx.contribute({ section: 'globals', key: `pwm:${n}`, code: `pwm${n} = ${newPwm(ctx, n, '1000')}`, priority: 20 });
   return `pwm${n}`;
 }
 
@@ -194,20 +209,20 @@ export const ioMicroPython: Record<string, Emitter> = {
   io_analog_read: value('number', (ctx) => {
     imp(ctx, 'from machine import Pin, ADC');
     const n = gpio(ctx);
-    ctx.contribute({ section: 'globals', key: `adc:${n}`, code: `adc${n} = ADC(Pin(${n}))\nadc${n}.atten(ADC.ATTN_11DB)`, priority: 20 });
-    return [`adc${n}.read()`, PY.POSTFIX];
+    ctx.contribute({ section: 'globals', key: `adc:${n}`, code: newAdc(ctx, `adc${n}`, n), priority: 20 });
+    return [adcRead(ctx, `adc${n}`), PY.POSTFIX];
   }),
   io_pwm_write: statement((ctx) => {
     const level = ctx.value('VALUE', PY.NONE, '0');
     const lit = num(level);
     // Blocks use 0–255 like Arduino; ESP32 MicroPython duty is 0–1023.
     const duty = lit !== undefined ? String(Math.round((Math.min(Math.max(lit, 0), 255) * 1023) / 255)) : `int(min(max(${level}, 0), 255) * 1023 / 255)`;
-    return `${pwmObject(ctx, gpio(ctx))}.duty(${duty})`;
+    return setDuty(ctx, pwmObject(ctx, gpio(ctx)), duty);
   }),
   io_tone: statement((ctx) => {
     imp(ctx, 'import time');
     imp(ctx, 'from machine import Pin, PWM');
-    helper(ctx, 'io:tone', 'def tariro_tone(pin, frequency, duration_ms):\n    # Play a note on a buzzer, then stop.\n    buzzer = PWM(Pin(pin), freq=int(frequency), duty=512)\n    time.sleep_ms(int(duration_ms))\n    buzzer.deinit()');
+    helper(ctx, 'io:tone', `def tariro_tone(pin, frequency, duration_ms):\n    # Play a note on a buzzer, then stop.\n    buzzer = PWM(Pin(pin), freq=int(frequency), ${rp2(ctx) ? 'duty_u16=32768' : 'duty=512'})\n    time.sleep_ms(int(duration_ms))\n    buzzer.deinit()`);
     return `tariro_tone(${gpio(ctx)}, ${ctx.value('FREQUENCY', PY.NONE, '440')}, ${ctx.value('DURATION', PY.NONE, '500')})`;
   }),
   io_no_tone: statement((ctx) => {

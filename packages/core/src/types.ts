@@ -8,7 +8,7 @@ import type { ExperienceLevel } from './levels.js';
 
 // ───────────────────────────── Boards ─────────────────────────────
 
-export type BoardFamily = 'avr' | 'esp32';
+export type BoardFamily = 'avr' | 'esp32' | 'rp2040';
 export type Language = 'arduino' | 'micropython';
 export type PinKind = 'digital' | 'pwm' | 'analog';
 
@@ -124,6 +124,8 @@ export interface ExtensionManifest {
   live?: Record<string, LiveHandler>;
   /** Blocks that run live but need hardware the simulator does not model, with what is missing ("servo motors"). */
   notSimulated?: Record<string, string>;
+  /** Blocks that run in the simulator but not live on a real board, with why ("Firmata cannot time an echo"). */
+  simulatorOnly?: Record<string, string>;
 }
 
 // ───────────────────────── Code generation ─────────────────────────

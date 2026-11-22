@@ -147,9 +147,9 @@ export function checkLive(workspace: WorkspaceJson, board: BoardDefinition, regi
   const problems: LiveProblem[] = [];
   const sim = target === 'simulation';
   const drone = target === 'drone';
-  // The simulator models 5 V AVR boards and the 3.3 V ESP32; live mode needs Firmata, so AVR only.
-  if (!drone && board.family !== 'avr' && !(sim && board.family === 'esp32'))
-    return [{ message: sim ? `The simulator does not model ${board.name} yet. It supports Arduino-type and ESP32 boards.` : `Live mode is not available for ${board.name} yet. Use Upload instead.` }];
+  // The simulator models 5 V AVR boards and the 3.3 V ESP32 and RP2040; live mode needs Firmata, so AVR only.
+  if (!drone && board.family !== 'avr' && !sim)
+    return [{ message: sim ? `The simulator does not model ${board.name} yet.` : `Live mode is not available for ${board.name} yet. Use Upload instead.` }];
   const tops = (workspace.blocks?.blocks ?? []).filter((b) => !isDisabled(b));
   const used = tops.filter((b) => rootInput(registry, b.type, target) !== undefined || PROCEDURE_DEFS.has(b.type));
   if (!tops.some((b) => rootInput(registry, b.type, target) !== undefined))
@@ -164,6 +164,7 @@ export function checkLive(workspace: WorkspaceJson, board: BoardDefinition, regi
     const notSimulated = sim ? registry.ownerOf(b.type)?.notSimulated?.[b.type] : undefined;
     if (!registry.liveHandler(b.type)) problems.push({ ...(b.id ? { blockId: b.id } : {}), message: sim ? 'This block cannot run in the simulator yet.' : 'This block cannot run in live mode. Use Upload for this program.' });
     else if (notSimulated) problems.push({ ...(b.id ? { blockId: b.id } : {}), message: `The simulator does not model ${notSimulated} yet. Run it live or upload it.` });
+    else if (!sim && registry.ownerOf(b.type)?.simulatorOnly?.[b.type]) problems.push({ ...(b.id ? { blockId: b.id } : {}), message: `${registry.ownerOf(b.type)!.simulatorOnly![b.type]} Use Upload for this program, or run it in the simulator.` });
     else if (!registry.blockSupported(b.type, board)) problems.push({ ...(b.id ? { blockId: b.id } : {}), message: `This block is not available on ${board.name}.` });
   }
   return problems;
@@ -238,6 +239,7 @@ export class LiveRun {
         return v;
       },
       analogPin: (channel) => io.analogPin(channel),
+      ...(io.distanceCm ? { distanceCm: (trig: number, echo: number) => io.distanceCm!(trig, echo) } : {}),
     };
   }
 

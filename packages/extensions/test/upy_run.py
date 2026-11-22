@@ -62,13 +62,21 @@ pins_with_irq = []
 
 
 class PWM:
-    def __init__(self, pin, freq=None, duty=None):
+    def __init__(self, pin, freq=None, duty=None, duty_u16=None):
         self.n = pin.n
         if duty is not None:
             self.duty(duty)
+        if duty_u16 is not None:
+            self.duty_u16(duty_u16)
 
     def duty(self, d):
+        # ESP32 MicroPython: 0-1023.
         log.append(f"{self.n}~{round(d * 255 / 1023)}")
+
+    def duty_u16(self, d):
+        # Raspberry Pi Pico (and newer ports): 0-65535; logged on the same 0-255 scale.
+        assert isinstance(d, int) and 0 <= d <= 65535, d
+        log.append(f"{self.n}~{round(d * 255 / 65472)}")
 
     def duty_ns(self, ns):
         log.append(f"{self.n}^{round((ns / 1000 - 544) * 180 / (2400 - 544))}")
@@ -88,6 +96,10 @@ class ADC:
 
     def read(self):
         return int(inputs.get("analog", {}).get(str(self.n), 0))
+
+    def read_u16(self):
+        # The same reading on the Pico's 16-bit scale.
+        return self.read() << 4
 
 
 class I2C:

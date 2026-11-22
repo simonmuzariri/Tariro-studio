@@ -295,6 +295,7 @@ export const sensorsExtension: ExtensionManifest = {
   blocks,
   emitters: { arduino: emitters, micropython: sensorsMicroPython },
   live: sensorsLive,
+  simulatorOnly: { sensor_ultrasonic_cm: 'Live mode cannot read an ultrasonic sensor: Firmata cannot time its echo.' },
   // Listed in the Basic Components category (basic.ts); this pack only owns the blocks.
   toolbox: [],
 };

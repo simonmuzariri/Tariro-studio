@@ -147,7 +147,27 @@ export function deriveCircuit(workspace: WorkspaceJson, board: BoardDefinition):
         if (!p) break;
         const kind = field(b, 'SENSOR');
         const name = DETECTOR_NAMES[kind] ?? 'Sensor';
+        // The IR obstacle sensor is modelled as itself (the FC-51: a distance and the range on its trimmer).
+        if (kind === 'IR') {
+          add(
+            { kind: 'ir-obstacle', id: `ir:${p[0]}`, label: `IR obstacle sensor on pin ${p[1]}`, vcc: rail, gnd: 'GND', out: p[0], rangeCm: 15 },
+            `IR obstacle sensor (FC-51) on pin ${p[1]}`,
+            `VCC → ${railText}, GND → GND, OUT → pin ${p[1]}. OUT goes LOW while something is nearer than the range set on its trimmer.`,
+          );
+          break;
+        }
         add({ kind: 'signal', id: `signal:${p[0]}`, label: `${name} on pin ${p[1]}`, output: p[0], activeHigh: (DETECTOR_ACTIVE[kind] ?? 'HIGH') === 'HIGH' }, `${name} on pin ${p[1]}`, `Module VCC → ${railText}, GND → GND, OUT → pin ${p[1]}.`);
+        break;
+      }
+      case 'sensor_ultrasonic_cm': {
+        const trig = pin(b, 'TRIG');
+        const echo = pin(b, 'ECHO');
+        if (!trig || !echo) break;
+        add(
+          { kind: 'ultrasonic', id: `sonar:${trig[0]}`, label: `Ultrasonic sensor on pins ${trig[1]} and ${echo[1]}`, vcc: '5V', trig: trig[0], echo: echo[0], gnd: 'GND' },
+          `Ultrasonic sensor (HC-SR04) on pins ${trig[1]} and ${echo[1]}`,
+          `VCC → 5V, TRIG → pin ${trig[1]}, ECHO → pin ${echo[1]}${rail === '3V3' ? ' through a voltage divider (1 kΩ from ECHO, 2 kΩ to GND: ECHO gives 5 V)' : ''}, GND → GND.`,
+        );
         break;
       }
       case 'act_relay': {

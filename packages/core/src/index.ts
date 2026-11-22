@@ -29,6 +29,7 @@ export * from './diagnose.js';
 export * from './sim/smrs.js';
 export * from './sim/malkon-one.js';
 export * from './sim/malkon-esp32.js';
+export * from './sim/devboards.js';
 export * from './sim/arduino-boards.js';
 export * from './drone/sim.js';
 export * from './drone/tello.js';

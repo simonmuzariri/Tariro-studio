@@ -64,7 +64,22 @@ export interface WheelEncoder {
 }
 
 /** The circuit side, as the simulator offers it (`CircuitSimulator` is one). */
-export type AvrCircuit = Pick<LiveBoard, 'digitalWrite' | 'analogWrite' | 'digitalRead' | 'analogRead'>;
+export type AvrCircuit = Pick<LiveBoard, 'digitalWrite' | 'analogWrite' | 'digitalRead' | 'analogRead'> & {
+  /** HC-SR04s wired to two pins, and what each measures now (cm; 0 = no echo). */
+  ultrasonics?(): Array<{ trig: number; echo: number }>;
+  distanceCm?(trig: number, echo: number): number;
+  /** Slot speed sensors wired to a pin: the disc's speed, its slots, and whether something is held in the slot. */
+  slotSensors?(): Array<{ pin: number; rpm: number; slots: number; blocked: boolean }>;
+};
+
+/**
+ * HC-SR04 timing (datasheet): 8 cycles of 40 kHz are sent after TRIG falls (about 0.45 ms before
+ * ECHO rises), ECHO lasts as long as the sound takes there and back (the datasheet's "58 µs a
+ * centimetre": 2 cm ÷ 343 m/s = 58.3 µs), and 38 ms when no echo comes back.
+ */
+const ECHO_DELAY_US = 450;
+const ECHO_US_PER_CM = 58.3;
+const NO_ECHO_US = 38_000;
 
 export class AvrBoard {
   readonly cpu: CPU;
@@ -80,6 +95,12 @@ export class AvrBoard {
   private encoders: WheelEncoder[] = [];
   /** How far each encoder's wheel has turned (turns, either way). */
   private readonly encTurns: number[] = [];
+  /** Pins the circuit's modules drive themselves (an ECHO, a slot sensor's OUT): not read from the circuit. */
+  private ultrasonics: Array<{ trig: number; echo: number }> = [];
+  private slotSensors: Array<{ pin: number; rpm: number; slots: number; blocked: boolean }> = [];
+  private readonly slotTurns = new Map<number, number>();
+  /** When each TRIG pin went high (cycles). */
+  private readonly trigSince = new Map<number, number>();
 
   constructor(
     program: Uint16Array,
@@ -103,8 +124,40 @@ export class AvrBoard {
           if (this.level[pin]) this.high[pin] = this.high[pin]! + now - this.since[pin]!;
           this.level[pin] = v;
           this.since[pin] = now;
+          this.onTrig(pin, v, now);
         });
       });
+  }
+
+  /** A TRIG pulse of 10 µs or more that ends starts a measurement: ECHO goes HIGH for the distance's time. */
+  private onTrig(pin: number, v: number, now: number): void {
+    const sensor = this.ultrasonics.find((u) => u.trig === pin);
+    if (!sensor) return;
+    if (v) {
+      this.trigSince.set(pin, now);
+      return;
+    }
+    const since = this.trigSince.get(pin);
+    this.trigSince.delete(pin);
+    if (since === undefined || now - since < (8 / 1e6) * AVR_FREQ) return;
+    const cm = this.circuit.distanceCm?.(sensor.trig, sensor.echo) ?? 0;
+    const width = cm > 0 ? cm * ECHO_US_PER_CM : NO_ECHO_US;
+    const [p, bit] = PINS[sensor.echo] ?? [];
+    if (p === undefined) return;
+    const us = (n: number) => Math.round((n / 1e6) * AVR_FREQ);
+    this.cpu.addClockEvent(() => this.ports[p].setPin(bit!, true), us(ECHO_DELAY_US));
+    this.cpu.addClockEvent(() => this.ports[p].setPin(bit!, false), us(ECHO_DELAY_US + width));
+  }
+
+  /** Slot sensors: OUT HIGH while a slot's dark part is in the light gate (or something is held there). */
+  private stepSlotSensors(ms: number): void {
+    for (const s of this.slotSensors) {
+      const turns = (this.slotTurns.get(s.pin) ?? 0) + (s.rpm * ms) / 60_000;
+      this.slotTurns.set(s.pin, turns);
+      const [p, bit] = PINS[s.pin] ?? [];
+      if (p === undefined) continue;
+      this.ports[p].setPin(bit!, s.blocked || (s.rpm > 0 && Math.floor(turns * s.slots * 2) % 2 === 1));
+    }
   }
 
   /** Wheel encoders driving input pins (the robot car's, 7g). */
@@ -139,6 +192,7 @@ export class AvrBoard {
       const m = this.mode(pin);
       if (m !== PinState.Input && m !== PinState.InputPullUp) continue;
       if (this.encoders.some((enc) => enc.pin === pin)) continue; // driven by its encoder
+      if (this.ultrasonics.some((u) => u.echo === pin) || this.slotSensors.some((s) => s.pin === pin)) continue; // driven by its module
       const [p, bit] = PINS[pin]!;
       this.ports[p].setPin(bit, await this.circuit.digitalRead(pin, m === PinState.InputPullUp));
     }
@@ -177,6 +231,8 @@ export class AvrBoard {
     const end = this.cpu.cycles + (ms / 1000) * AVR_FREQ;
     const cpu = this.cpu;
     while (cpu.cycles < end) {
+      this.ultrasonics = this.circuit.ultrasonics?.() ?? [];
+      this.slotSensors = this.circuit.slotSensors?.() ?? [];
       await this.readInputs();
       this.sliceStart = cpu.cycles;
       const sliceEnd = Math.min(end, cpu.cycles + (SLICE_MS / 1000) * AVR_FREQ);
@@ -188,6 +244,7 @@ export class AvrBoard {
           cpu.tick();
         }
         if (this.encoders.length) this.stepEncoders(1);
+        if (this.slotSensors.length) this.stepSlotSensors(1);
       }
       await this.writeOutputs(cpu.cycles - this.sliceStart);
     }

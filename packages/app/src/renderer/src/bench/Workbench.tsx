@@ -23,6 +23,10 @@ import {
   CircuitBoard,
   Palette,
   Sun,
+  ScanEye,
+  Radar,
+  Activity,
+  Zap,
   PanelLeftOpen,
   Undo2,
   Redo2,
@@ -30,6 +34,11 @@ import {
 } from '../ui/icons';
 import {
   ON_TABLE,
+  boardPlacement,
+  boardSpan,
+  breadboardFootprint,
+  breadboardPlacement,
+  plugsIntoBreadboard,
   separateBoard,
   turnAboutMiddle,
   nextTurn,
@@ -94,6 +103,10 @@ const PALETTE: Array<[PlaceableKind, IconType, string]> = [
   ['rgb-led', Palette, 'RGB LED'],
   ['servo', Gauge, 'Servo'],
   ['ldr', Sun, 'Light sensor'],
+  ['ir-obstacle', ScanEye, 'IR obstacle sensor'],
+  ['ultrasonic', Radar, 'Ultrasonic sensor'],
+  ['speed-sensor', Activity, 'Slot speed sensor'],
+  ['battery', Zap, '9 V battery'],
   ['chassis', Bot, 'Robot car'],
 ];
 const OHMS = [100, 220, 330, 470, 1000, 2200, 4700, 10_000, 47_000, 100_000];
@@ -216,6 +229,27 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
           },
           moveBoard: (at) => {
             const l = live.current.layout;
+            const b = live.current.board;
+            if (l.boardInBreadboard) {
+              // Plugged in: dropped over the breadboard it slides to the nearest columns; dropped off it, it is pulled out.
+              const f = breadboardFootprint(breadboardPlacement(l));
+              if (Math.abs(at.x - f.x) <= f.w / 2 && Math.abs(at.z - f.z) <= f.d / 2) {
+                const last = columnsOf(l) - boardSpan(b) + 1;
+                let best = l.boardInBreadboard.col;
+                let bestD = Infinity;
+                for (let col = 1; col <= last; col++) {
+                  const p = boardPlacement({ ...l, boardInBreadboard: { col } }, b);
+                  const d = Math.hypot(p.x - at.x, p.z - at.z);
+                  if (d < bestD) [best, bestD] = [col, d];
+                }
+                update({ ...l, boardInBreadboard: { col: best } });
+                return;
+              }
+              const { boardInBreadboard: _in, ...rest } = l;
+              void _in;
+              update({ ...rest, boardAt: { x: at.x, z: at.z, turn: l.boardAt?.turn ?? 0 } });
+              return;
+            }
             update({ ...l, boardAt: { x: at.x, z: at.z, turn: l.boardAt?.turn ?? 0 } });
           },
           moveBreadboard: (at) => {
@@ -343,7 +377,10 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
     if (id === board.id) return;
     const next = boards.find((b) => b.id === id);
     onBoard(id);
-    update({ ...layout, board: true }, next);
+    // A board that cannot go into the breadboard comes out of it (onto the table).
+    const { boardInBreadboard: _plugged, ...rest } = layout;
+    void _plugged;
+    update({ ...(next && plugsIntoBreadboard(next) ? layout : rest), board: true }, next);
     setSelected(BOARD_ID);
     setNotice(`${next?.name.replace(/\s*\(.*\)$/, '') ?? 'Board'} on the bench. Your program is now for this board; wires to pins it does not have are shown as problems.`);
   };
@@ -692,6 +729,24 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
                 </select>
               </label>
             )}
+            {part.kind === 'ir-obstacle' && (
+              <label className="bench-field">
+                Range (its trimmer): {part.rangeCm ?? 15} cm
+                <input type="range" min={2} max={30} value={part.rangeCm ?? 15} onChange={(e) => patchPart(part.id, { rangeCm: Number(e.target.value) })} disabled={sim.running} aria-label="Detection range" data-testid="bench-range" />
+              </label>
+            )}
+            {part.kind === 'speed-sensor' && (
+              <label className="bench-field">
+                Slots in the disc
+                <select value={part.slots ?? 20} onChange={(e) => patchPart(part.id, { slots: Number(e.target.value) })} disabled={sim.running} data-testid="bench-slots">
+                  {[1, 10, 20, 30, 40].map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <Readings id={part.id} sim={sim} />
             {part.kind === 'chassis' && (
               <fieldset className="bench-encoders" data-testid="bench-encoders">
@@ -844,7 +899,11 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
           <>
             <h3>{boardName}</h3>
             <p className="bench-muted" data-testid="bench-board-help">
-              {layout.parts.some((p) => p.kind === 'chassis') ? 'It rides on the robot car’s deck. Take the car away to move the board around the bench.' : 'Drag it to move it anywhere on the bench, and turn it to put its pins where you want them. Wires stay plugged in.'}
+              {layout.parts.some((p) => p.kind === 'chassis')
+                ? 'It rides on the robot car’s deck. Take the car away to move the board around the bench.'
+                : layout.boardInBreadboard
+                  ? 'It is plugged into the breadboard. Drag it along to move it, or drag it off the breadboard to pull it out.'
+                  : 'Drag it to move it anywhere on the bench, and turn it to put its pins where you want them. Wires stay plugged in.'}
             </p>
             <label className="bench-field">
               Board
@@ -856,8 +915,48 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
                 ))}
               </select>
             </label>
+            {plugsIntoBreadboard(board) && breadboardShown && !layout.parts.some((p) => p.kind === 'chassis') && (
+              <fieldset className="bench-plug" data-testid="bench-board-plug-set">
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={!!layout.boardInBreadboard}
+                    disabled={sim.running}
+                    data-testid="bench-board-plug"
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        // Centred along the breadboard, its pins across the centre gap.
+                        const col = Math.max(1, Math.floor((columnsOf(layout) - boardSpan(board)) / 2) + 1);
+                        update({ ...layout, breadboard: true, boardInBreadboard: { col } });
+                      } else {
+                        const { boardInBreadboard: _in, ...rest } = layout;
+                        void _in;
+                        update(rest);
+                      }
+                    }}
+                  />{' '}
+                  Plugged into the breadboard
+                </label>
+                {layout.boardInBreadboard && (
+                  <>
+                    <p className="bench-muted">Its pins straddle the centre gap, as on a real breadboard: each pin joins the holes of its column on its side. Wire to those holes, or to the pins.</p>
+                    <div className="bench-actions">
+                      <button type="button" className="btn small" disabled={sim.running || layout.boardInBreadboard.col <= 1} onClick={() => update({ ...layout, boardInBreadboard: { col: layout.boardInBreadboard!.col - 1 } })} data-testid="bench-board-left" aria-label="Move it one column left">
+                        ◀
+                      </button>
+                      <span data-testid="bench-board-col">
+                        columns {layout.boardInBreadboard.col}–{layout.boardInBreadboard.col + boardSpan(board) - 1}
+                      </span>
+                      <button type="button" className="btn small" disabled={sim.running || layout.boardInBreadboard.col + boardSpan(board) - 1 >= columnsOf(layout)} onClick={() => update({ ...layout, boardInBreadboard: { col: layout.boardInBreadboard!.col + 1 } })} data-testid="bench-board-right" aria-label="Move it one column right">
+                        ▶
+                      </button>
+                    </div>
+                  </>
+                )}
+              </fieldset>
+            )}
             <div className="bench-actions">
-              {!layout.parts.some((p) => p.kind === 'chassis') && <Orientation turn={layout.boardAt?.turn ?? 0} onTurn={(q) => setBoardTurn(q)} disabled={sim.running} turnTestId="bench-board-turn" what="board" />}
+              {!layout.parts.some((p) => p.kind === 'chassis') && !layout.boardInBreadboard && <Orientation turn={layout.boardAt?.turn ?? 0} onTurn={(q) => setBoardTurn(q)} disabled={sim.running} turnTestId="bench-board-turn" what="board" />}
               {layout.boardAt && (
                 <button type="button" className="btn small" onClick={() => update({ ...layout, boardAt: undefined })} disabled={sim.running} data-tip="Put it back where it started" data-testid="bench-board-reset">
                   <RotateCcw className="icon sm" />
@@ -969,8 +1068,12 @@ function useStoredOpen(key: string): [boolean, (open: boolean) => void] {
   return [open, set];
 }
 
-function reading(s: { volts: number; milliamps: number; level: number; input?: number } | undefined, kind: PlaceableKind): string {
+function reading(s: { volts: number; milliamps: number; level: number; input?: number; amount?: number } | undefined, kind: PlaceableKind): string {
   if (!s) return '';
+  if (kind === 'ir-obstacle') return s.volts < 3 ? 'no power' : s.level > 0 ? `sees something · OUT LOW` : 'nothing in range · OUT HIGH';
+  if (kind === 'ultrasonic') return s.volts < 4.5 ? 'needs 5 V' : `${(s.amount ?? 0).toFixed(0)} cm away`;
+  if (kind === 'speed-sensor') return s.volts < 3 ? 'no power' : (s.amount ?? 0) > 0 ? `disc at ${Math.round(s.amount ?? 0)} RPM` : s.level > 0 ? 'slot blocked · OUT HIGH' : 'slot open · OUT LOW';
+  if (kind === 'battery') return `${s.volts.toFixed(2)} V · ${Math.abs(s.milliamps).toFixed(0)} mA`;
   if (kind === 'led') return s.level > 0.01 ? `on · ${s.milliamps.toFixed(1)} mA` : 'off';
   if (kind === 'buzzer') return s.level > 0 ? 'sounding' : 'silent';
   if (kind === 'dc-motor') return s.level === 0 ? 'stopped' : `${s.level > 0 ? 'forward' : 'backwards'} · ${Math.round(Math.abs(s.level) * 100)} % · ${Math.abs(s.milliamps).toFixed(0)} mA`;
@@ -1019,6 +1122,30 @@ function Operate({ part, sim }: { part: PlacedPart; sim: Simulation }) {
     );
   if (part.kind === 'potentiometer')
     return <input type="range" min={0} max={100} value={Math.round(input * 100)} onChange={(e) => sim.sim.setInput(part.id, Number(e.target.value) / 100)} aria-label="Knob position" data-testid="bench-knob" />;
+  if (part.kind === 'ir-obstacle' || part.kind === 'ultrasonic') {
+    const span = part.kind === 'ir-obstacle' ? 60 : 400;
+    const cm = Math.round(input * span);
+    return (
+      <label className="bench-field">
+        Something {cm} cm in front of it
+        <input type="range" min={0} max={span} value={cm} onChange={(e) => sim.sim.setInput(part.id, Number(e.target.value) / span)} aria-label="Distance to the nearest thing" data-testid="bench-distance" />
+      </label>
+    );
+  }
+  if (part.kind === 'speed-sensor') {
+    const rpm = Math.round(input * 600);
+    return (
+      <>
+        <label className="bench-field">
+          Disc speed: {rpm} RPM
+          <input type="range" min={0} max={600} step={10} value={rpm} onChange={(e) => sim.sim.setInput(part.id, Number(e.target.value) / 600)} aria-label="Disc speed" data-testid="bench-rpm" />
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={(sim.state.parts[part.id]?.level ?? 0) > 0 && rpm === 0} disabled={rpm > 0} onChange={(e) => sim.sim.setSlotBlocked(part.id, e.target.checked)} data-testid="bench-slot-block" /> something in the slot
+        </label>
+      </>
+    );
+  }
   if (part.kind === 'ldr')
     return (
       <label className="bench-field">

@@ -113,6 +113,8 @@ export interface LiveBoard {
   analogRead(channel: number): Promise<number>;
   /** Digital pin number of an analog channel (A0 is 14 on an Uno), if the board has it. */
   analogPin(channel: number): Promise<number | undefined>;
+  /** An HC-SR04's reading in cm (0 = no echo). The simulator has it; Firmata cannot time an echo. */
+  distanceCm?(trig: number, echo: number): number;
 }
 
 export interface FirmataTiming {

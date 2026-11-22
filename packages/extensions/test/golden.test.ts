@@ -46,3 +46,11 @@ describe.each(GOLDEN_PROGRAMS)('golden program "$name"', (program) => {
     for (const type of types) expect(Blockly.Blocks[type], type).toBeDefined();
   });
 });
+
+describe('Starter kit examples', () => {
+  it('open on the Malkon One, the board of the basic kit', () => {
+    const starter = GOLDEN_PROGRAMS.filter((e) => e.kit === 'Starter');
+    expect(starter.length).toBeGreaterThan(5);
+    for (const e of starter) expect(e.boards[0], e.name).toBe('malkon-one');
+  });
+});

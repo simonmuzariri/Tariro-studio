@@ -47,6 +47,13 @@ function legsOf(p: Part): Record<string, string> {
       return { red: p.r, green: p.g, blue: p.b, cathode: p.cathode };
     case 'servo':
       return { signal: p.signal, pos: p.pos, neg: p.neg };
+    case 'ir-obstacle':
+    case 'speed-sensor':
+      return { vcc: p.vcc, gnd: p.gnd, out: p.out };
+    case 'ultrasonic':
+      return { vcc: p.vcc, trig: p.trig, echo: p.echo, gnd: p.gnd };
+    case 'battery':
+      return { pos: p.pos, neg: p.neg };
     default:
       // The board's own motor driver, and modules not placed on the workbench.
       return {};
@@ -109,7 +116,7 @@ export function checkWiring(pins: PinUse[], layout: CircuitLayout, board: BoardD
           });
       }
     } else {
-      if (!here.some((p) => isSwitchLike(p) || p.kind === 'potentiometer' || p.kind === 'resistor' || p.kind === 'ldr'))
+      if (!here.some((p) => isSwitchLike(p) || p.kind === 'potentiometer' || p.kind === 'resistor' || p.kind === 'ldr' || p.kind === 'ir-obstacle' || p.kind === 'speed-sensor' || p.kind === 'ultrasonic'))
         problems.push({
           message: `The program reads pin ${label}, but only ${here.map((p) => p.label).join(' and ')} ${here.length > 1 ? 'are' : 'is'} wired there: nothing that could change what the pin reads, like a button.`,
           severity: 'warning',

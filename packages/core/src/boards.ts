@@ -182,7 +182,72 @@ export const ARDUINO_MEGA: BoardDefinition = {
   upload: { speed: 115200 },
 };
 
-export const BOARDS: readonly BoardDefinition[] = [TARIRO, MALKON_ONE, MALKON_ESP32S3, ARDUINO_UNO, ARDUINO_NANO, ARDUINO_MEGA];
+/**
+ * Raspberry Pi Pico / Pico H (RP2040), from Raspberry Pi's pinout: GP0–GP22 on the edge pins, the
+ * onboard LED on GP25, ADC0–ADC2 on GP26–GP28 (offered as A0–A2), I2C0 on GP4/GP5 by default.
+ * Programmed in MicroPython (the Pico flashed with MicroPython's firmware). Arduino C++ needs the
+ * rp2040 core, which is not bundled.
+ */
+const PICO_GPIO = [...range(0, 22), 25];
+export const RASPBERRY_PI_PICO: BoardDefinition = {
+  id: 'pico',
+  name: 'Raspberry Pi Pico (RP2040)',
+  vendor: 'Raspberry Pi',
+  family: 'rp2040',
+  fqbn: 'rp2040:rp2040:rpipico',
+  usb: [{ vid: '2e8a', pid: '0005', label: 'Pico (MicroPython)' }],
+  pins: {
+    digital: PICO_GPIO,
+    analog: ['A0', 'A1', 'A2'],
+    analogGpio: { A0: 26, A1: 27, A2: 28 },
+    pwm: PICO_GPIO,
+    labels: { ...Object.fromEntries(range(0, 22).map((n) => [String(n), `GP${n}`])), '25': 'LED (GP25)' },
+    i2c: { sda: 4, scl: 5 },
+    builtinLed: 25,
+  },
+  languages: ['micropython'],
+  defaultExtensions: ['core', 'io', ...COMPONENT_PACKS],
+  notes: [
+    'Programmed in MicroPython: flash the Pico with MicroPython first (hold BOOTSEL while plugging it in, then copy the MicroPython .uf2 file onto it).',
+    'Its pins work at 3.3 V: 5 V on a pin can damage it. ADC0–ADC2 (GP26–GP28) are A0–A2 in the blocks; the onboard LED is GP25.',
+    'Arduino C++ for the Pico needs the rp2040 board package, which is not bundled yet.',
+  ],
+};
+
+/**
+ * Espressif ESP32-S3-DevKitC-1 (v1.1), from Espressif's user guide: headers J1 and J3 carry the
+ * GPIOs by number. Not offered: GPIO35–37 (used by octal flash/PSRAM on N8R8/N32R8 modules), GPIO0
+ * (the BOOT button), GPIO19/20 (the ESP32-S3 USB port) and GPIO43/44 (UART0, to the USB-to-UART
+ * bridge). The addressable RGB LED is on GPIO38 (GPIO48 on the first version).
+ */
+const DEVKITC_GPIO = [4, 5, 6, 7, 15, 16, 17, 18, 8, 3, 46, 9, 10, 11, 12, 13, 14, 1, 2, 42, 41, 40, 39, 38, 45, 48, 47, 21];
+export const ESP32_S3_DEVKITC: BoardDefinition = {
+  id: 'esp32-s3-devkitc',
+  name: 'ESP32-S3-DevKitC-1',
+  vendor: 'Espressif',
+  family: 'esp32',
+  fqbn: 'esp32:esp32:esp32s3',
+  usb: [{ vid: '303a', pid: '1001', label: 'ESP32-S3 USB' }],
+  pins: {
+    digital: DEVKITC_GPIO,
+    // ADC1 (works while Wi-Fi is on): GPIO1–10, which the ESP32 core names A0–A9.
+    analog: range(0, 9).map((n) => `A${n}`),
+    analogGpio: Object.fromEntries(range(0, 9).map((n) => [`A${n}`, n + 1])),
+    pwm: DEVKITC_GPIO,
+    i2c: { sda: 8, scl: 9 },
+    serial: [{ rx: 44, tx: 43 }],
+  },
+  languages: ['arduino', 'micropython'],
+  defaultExtensions: ['core', 'io', ...COMPONENT_PACKS],
+  upload: { speed: 921600 },
+  notes: [
+    'Pins are the GPIO numbers printed on its headers. Its pins work at 3.3 V: 5 V on a pin can damage it.',
+    'Not offered: GPIO35–37 (used by the memory on octal-PSRAM modules), GPIO0 (BOOT), GPIO19/20 (its USB port) and GPIO43/44 (the USB-to-UART bridge).',
+    'GPIO38 drives its RGB LED (an addressable WS2812; GPIO48 on the first version of the board).',
+  ],
+};
+
+export const BOARDS: readonly BoardDefinition[] = [TARIRO, MALKON_ONE, MALKON_ESP32S3, ARDUINO_UNO, ARDUINO_NANO, ARDUINO_MEGA, ESP32_S3_DEVKITC, RASPBERRY_PI_PICO];
 export const DEFAULT_BOARD_ID = TARIRO.id;
 
 export function getBoard(id: string): BoardDefinition {
@@ -198,7 +263,7 @@ export function pinOptions(board: BoardDefinition, kind: PinKind): Array<[string
   return pins.map((p) => {
     const printed = board.pins.labels?.[p];
     const gpio = board.pins.analogGpio?.[p];
-    const label = printed ? `${printed} · GPIO${p}` : gpio !== undefined ? `${p} · GPIO${gpio}` : kind === 'pwm' ? `~${p}` : p;
+    const label = printed ? (printed.includes(`GP${p}`) ? printed : `${printed} · GPIO${p}`) : gpio !== undefined ? `${p} · GPIO${gpio}` : kind === 'pwm' ? `~${p}` : p;
     return [label, p];
   });
 }

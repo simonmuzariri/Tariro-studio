@@ -98,4 +98,39 @@ describe.skipIf(!cli)('typed C++ runs in the simulator', () => {
     expect(counted).toBeGreaterThan(45);
     expect(counted).toBeLessThan(55);
   });
+
+  it('HC-SR04: pulseIn times the ECHO pulse the sensor gives for the distance set (58 µs a cm)', async () => {
+    const sim = new CircuitSimulator({ parts: [{ kind: 'ultrasonic', id: 's', label: 'sonar', vcc: '5V', trig: 'D12', echo: 'D13', gnd: 'GND' }] }, uno);
+    sim.setInput('s', 42 / 400);
+    let out = '';
+    const avr = new AvrBoard(
+      compile('void setup(){Serial.begin(9600);pinMode(12,OUTPUT);pinMode(13,INPUT);} void loop(){digitalWrite(12,LOW);delayMicroseconds(2);digitalWrite(12,HIGH);delayMicroseconds(10);digitalWrite(12,LOW);unsigned long us=pulseIn(13,HIGH,30000UL);Serial.println(us*0.0343/2.0);delay(60);}'),
+      sim,
+      (t) => (out += t),
+    );
+    await avr.run(400);
+    const readings = out.trim().split(/\r?\n/).map(Number);
+    expect(readings.length).toBeGreaterThan(2);
+    for (const cm of readings.slice(1)) expect(cm).toBeCloseTo(42, 0);
+    // Nothing in range: no echo comes back, pulseIn times out and the program reads 0.
+    sim.setInput('s', 0);
+    out = '';
+    await avr.run(300);
+    expect(out.trim().split(/\r?\n/).slice(1).map(Number)).toEqual(expect.arrayContaining([0]));
+  });
+
+  it('slot speed sensor: an interrupt counts a 20-slot disc at 300 RPM (100 pulses a second)', async () => {
+    const sim = new CircuitSimulator({ parts: [{ kind: 'speed-sensor', id: 'slot', label: 'slot', vcc: '5V', gnd: 'GND', out: 'D2', slots: 20 }] }, uno);
+    sim.setInput('slot', 300 / 600);
+    let out = '';
+    const avr = new AvrBoard(
+      compile('volatile unsigned long n=0; void count(){n++;} void setup(){Serial.begin(9600);pinMode(2,INPUT);attachInterrupt(digitalPinToInterrupt(2),count,RISING);} void loop(){delay(1000);noInterrupts();unsigned long c=n;n=0;interrupts();Serial.println(c);}'),
+      sim,
+      (t) => (out += t),
+    );
+    await avr.run(3050);
+    const perSecond = out.trim().split(/\r?\n/).map(Number);
+    expect(perSecond.length).toBe(3);
+    for (const c of perSecond.slice(1)) expect(Math.abs(c - 100)).toBeLessThanOrEqual(2);
+  });
 });

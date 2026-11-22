@@ -23,8 +23,8 @@ interface PyRun {
   outcome: string;
   ms: number;
 }
-function runPython(ws: WorkspaceJson, inputs: Record<string, unknown> = {}): PyRun & { warnings: string[] } {
-  const g = generateMicroPython(ws, esp, registry);
+function runPython(ws: WorkspaceJson, inputs: Record<string, unknown> = {}, board = esp): PyRun & { warnings: string[] } {
+  const g = generateMicroPython(ws, board, registry);
   const r = spawnSync('python3', ['-I', runner, JSON.stringify(inputs)], { input: g.code, encoding: 'utf8' });
   if (r.status !== 0) throw new Error(`${r.stderr}\n--- program ---\n${g.code}`);
   return { ...(JSON.parse(r.stdout) as PyRun), warnings: g.warnings.map((w) => w.message) };
@@ -205,4 +205,30 @@ describe.skipIf(!python)('MicroPython for the component packs (run against stub 
       expect(py.log.length).toBeGreaterThan(0);
     },
   );
+});
+
+describe.skipIf(!python)('MicroPython on the Raspberry Pi Pico (run against stub hardware)', () => {
+  const pico = getBoard('pico');
+  const print = (value: BlockJson) => block('serial_print', { fields: { MODE: 'println' }, inputs: { VALUE: value } });
+
+  it('uses the Pico’s duty_u16 and read_u16, scaled so the blocks do what they do on an ESP32', () => {
+    const ws = workspace([
+      program(
+        block('basic_led_brightness', { fields: { PIN: '15' }, inputs: { LEVEL: n(50) } }),
+        block('io_pwm_write', { fields: { PIN: '14' }, inputs: { VALUE: n(255) } }),
+        print(block('sensor_analog_level', { fields: { SENSOR: 'POT', PIN: 'A0' } })),
+        print(block('io_analog_read', { fields: { PIN: 'A1' } })),
+      ),
+    ]);
+    const code = generateMicroPython(ws, pico, registry).code;
+    expect(code).toContain('duty_u16');
+    expect(code).toContain('read_u16');
+    expect(code).not.toContain('atten');
+    expect(code).toContain('ADC(Pin(26))');
+    // A0 is GP26, A1 GP27: 2048 of 4095 is 50 %.
+    const py = runPython(ws, { analog: { '26': 2048, '27': 1000 } }, pico);
+    expect(py.warnings).toEqual([]);
+    expect(py.log).toEqual(expect.arrayContaining(['15~127', '14~255']));
+    expect(py.printed.trim().split('\n').map(Number)).toEqual([50, 1000]);
+  });
 });

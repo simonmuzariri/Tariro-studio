@@ -20,6 +20,7 @@ import type { BoardDefinition } from '../types.js';
 import { logicRail, nodeOfPinField, type Circuit, type LedColour, type Part } from './circuit.js';
 import { MALKON_ONE_PINS } from './malkon-one.js';
 import { MALKON_ESP32_OUTLINE, MALKON_ESP32_PINS } from './malkon-esp32.js';
+import { DEVBOARD_OUTLINES, DEVKITC_PINS, PICO_PINS } from './devboards.js';
 import { SMRS_PINS, type BenchPin } from './smrs.js';
 import { BOARD_OUTLINES, MEGA_PINS, NANO_PINS, UNO_PINS } from './arduino-boards.js';
 
@@ -33,7 +34,7 @@ export const ROWS = 'abcdefghij';
 export const RAILS = ['top+', 'top-', 'bot+', 'bot-'] as const;
 export type Rail = (typeof RAILS)[number];
 
-export const PLACEABLE = ['led', 'resistor', 'button', 'switch', 'potentiometer', 'buzzer', 'dc-motor', 'chassis', 'rgb-led', 'servo', 'ldr'] as const;
+export const PLACEABLE = ['led', 'resistor', 'button', 'switch', 'potentiometer', 'buzzer', 'dc-motor', 'chassis', 'rgb-led', 'servo', 'ldr', 'ir-obstacle', 'ultrasonic', 'speed-sensor', 'battery'] as const;
 export type PlaceableKind = (typeof PLACEABLE)[number];
 
 const ConnId = z.string().regex(/^(bb:[a-j]([1-9]|[1-5]\d|6[0-3])|bb:(top|bot)[+-]([1-9]|[1-5]\d|6[0-3])|pin:[A-Za-z0-9]{1,6})$/);
@@ -57,6 +58,10 @@ export const PlacedPartSchema = z.object({
   fault: z.enum(['open', 'short']).optional(),
   /** The robot car's wheel encoders (7g): the board pins their outputs go to, and the slots in each disc. */
   encoders: z.object({ left: z.string().max(4), right: z.string().max(4), slots: z.number().int().min(1).max(200) }).optional(),
+  /** FC-51 IR sensor: the range set on its trimmer, cm. */
+  rangeCm: z.number().min(2).max(30).optional(),
+  /** Slot speed sensor: slots in the disc turning in it. */
+  slots: z.number().int().min(1).max(200).optional(),
 });
 /** A point on the table, millimetres. */
 const TablePoint = z.object({ x: z.number().min(-600).max(600), z: z.number().min(-600).max(600) });
@@ -84,6 +89,8 @@ export const CircuitLayoutSchema = z.object({
   breadboardAt: TablePoint.extend({ turn: z.number().int().min(0).max(3).optional() }).optional(),
   /** Half size (400 holes, 30 columns; the default) or full size (830 holes, 63 columns). */
   breadboardSize: z.enum(['half', 'full']).optional(),
+  /** A board with pins underneath (Nano, Pico, DevKitC) plugged into the breadboard: the column its first pin is in. */
+  boardInBreadboard: z.object({ col: z.number().int().min(1).max(FULL_COLUMNS) }).optional(),
   parts: z.array(PlacedPartSchema).max(200),
   wires: z.array(WireSchema).max(400),
 });
@@ -110,7 +117,17 @@ export const PART_KINDS: Record<PlaceableKind, { name: string; legs: Array<{ nam
   // Its three wires end in a 3-pin plug on the breadboard (orange, red, brown).
   servo: { name: 'Servo', legs: [{ name: 'signal (orange)', offset: 0 }, { name: '+5V (red)', offset: 1 }, { name: 'GND (brown)', offset: 2 }] },
   ldr: { name: 'Light sensor (LDR)', legs: [{ name: 'leg 1', offset: 0 }, { name: 'leg 2', offset: 2 }] },
+  // Modules plug into three or four neighbouring holes, in the order printed on their pins.
+  // The FC-51 stands on its right-angle pins, its components towards the learner: OUT, GND, VCC from the left.
+  'ir-obstacle': { name: 'IR obstacle sensor (FC-51)', legs: [{ name: 'OUT', offset: 0 }, { name: 'GND', offset: 1 }, { name: 'VCC', offset: 2 }] },
+  ultrasonic: { name: 'Ultrasonic sensor (HC-SR04)', legs: [{ name: 'VCC', offset: 0 }, { name: 'TRIG', offset: 1 }, { name: 'ECHO', offset: 2 }, { name: 'GND', offset: 3 }] },
+  'speed-sensor': { name: 'Slot speed sensor', legs: [{ name: 'VCC', offset: 0 }, { name: 'GND', offset: 1 }, { name: 'OUT', offset: 2 }] },
+  // The battery stands on the table; its snap's leads plug into two neighbouring holes.
+  battery: { name: '9 V battery', legs: [{ name: 'red lead (+)', offset: 0 }, { name: 'black lead (−)', offset: 1 }] },
 };
+/** Default settings of the new modules (the FC-51's trimmer as it usually ships; a 20-slot encoder disc). */
+export const DEFAULT_RANGE_CM = 15;
+export const DEFAULT_SLOTS = 20;
 
 export const WIRE_COLOURS = ['#e53935', '#212121', '#1e88e5', '#43a047', '#fdd835', '#fb8c00', '#8e24aa', '#f5f5f5'] as const;
 
@@ -160,7 +177,7 @@ export function legHoles(p: Pick<PlacedPart, 'kind' | 'row' | 'col' | 'rotation'
 }
 
 /** Which 3D model the workbench draws for a board: a real board's model, or a generic board. */
-export function benchModel(board: BoardDefinition): 'smrs' | 'malkon-one' | 'malkon-esp32' | 'uno' | 'nano' | 'mega' | 'generic' {
+export function benchModel(board: BoardDefinition): 'smrs' | 'malkon-one' | 'malkon-esp32' | 'pico' | 'devkitc' | 'uno' | 'nano' | 'mega' | 'generic' {
   switch (board.id) {
     case 'tariro':
       return 'smrs';
@@ -168,6 +185,10 @@ export function benchModel(board: BoardDefinition): 'smrs' | 'malkon-one' | 'mal
       return 'malkon-one';
     case 'malkon-esp32s3':
       return 'malkon-esp32';
+    case 'pico':
+      return 'pico';
+    case 'esp32-s3-devkitc':
+      return 'devkitc';
     case 'arduino-uno':
       return 'uno';
     case 'arduino-nano':
@@ -183,7 +204,7 @@ export function benchModel(board: BoardDefinition): 'smrs' | 'malkon-one' | 'mal
 /** The pins of a board drawn as its real model (bench orientation, mm from its centre). */
 export function benchPins(board: BoardDefinition): readonly BenchPin[] | undefined {
   const model = benchModel(board);
-  return { smrs: SMRS_PINS, 'malkon-one': MALKON_ONE_PINS, 'malkon-esp32': MALKON_ESP32_PINS, uno: UNO_PINS, nano: NANO_PINS, mega: MEGA_PINS, generic: undefined }[model];
+  return { smrs: SMRS_PINS, 'malkon-one': MALKON_ONE_PINS, 'malkon-esp32': MALKON_ESP32_PINS, pico: PICO_PINS, devkitc: DEVKITC_PINS, uno: UNO_PINS, nano: NANO_PINS, mega: MEGA_PINS, generic: undefined }[model];
 }
 
 /** A motor screw terminal of an onboard driver ('MA1' = A01 … 'MB2' = B02). */
@@ -270,9 +291,55 @@ export const ON_TABLE: BoardPlacement = { x: 0, z: BOARD_Z, lift: 0, turn: 0 };
  */
 export const CHASSIS = { z: -105, deckHeight: 48.2, boardZ: -115 } as const;
 export const ON_CHASSIS: BoardPlacement = { x: 0, z: CHASSIS.boardZ, lift: CHASSIS.deckHeight, turn: 0 };
-/** Where the board is for this layout: on the table, or on the robot car's deck. */
-export function boardPlacement(layout: CircuitLayout): BoardPlacement {
+/**
+ * Boards with their pins underneath, as on a real breadboard: which rows their two pin rows go in,
+ * so they straddle the centre gap (rows e and f are 0.3" apart). The Nano's rows are 0.6" apart
+ * (d and h), the Pico's 0.7" (d and i), the DevKitC's 0.9" (b and i: one free hole on one side,
+ * as on a real breadboard).
+ */
+export const BREADBOARD_ROWS: Partial<Record<ReturnType<typeof benchModel>, { top: number; bottom: number }>> = {
+  nano: { top: 3, bottom: 7 },
+  pico: { top: 3, bottom: 8 },
+  devkitc: { top: 1, bottom: 8 },
+};
+
+/** Can this board be plugged into the breadboard? */
+export const plugsIntoBreadboard = (board: BoardDefinition): boolean => BREADBOARD_ROWS[benchModel(board)] !== undefined;
+
+/** The board's pins in the breadboard: pin id → hole (the pins are 2.54 mm apart, a column each). */
+export function boardHoles(layout: CircuitLayout, board: BoardDefinition): Map<string, string> | undefined {
+  const rows = BREADBOARD_ROWS[benchModel(board)];
+  const pins = benchPins(board);
+  if (!layout.boardInBreadboard || !rows || !pins) return undefined;
+  const minX = Math.min(...pins.map((p) => p.x));
+  const out = new Map<string, string>();
+  for (const p of pins) out.set(p.id, `bb:${ROWS[p.z < 0 ? rows.top : rows.bottom]}${layout.boardInBreadboard.col + Math.round((p.x - minX) / PITCH)}`);
+  return out;
+}
+
+/** Columns a plugged-in board's pins take. */
+export function boardSpan(board: BoardDefinition): number {
+  const pins = benchPins(board) ?? [];
+  const xs = pins.map((p) => p.x);
+  return xs.length ? Math.round((Math.max(...xs) - Math.min(...xs)) / PITCH) + 1 : 0;
+}
+
+/** Where the board is for this layout: on the table, on the robot car's deck, or plugged into the breadboard. */
+export function boardPlacement(layout: CircuitLayout, board?: BoardDefinition): BoardPlacement {
   if (layout.parts.some((p) => p.kind === 'chassis')) return ON_CHASSIS;
+  const holes = board ? boardHoles(layout, board) : undefined;
+  if (board && holes) {
+    // Its pins' middle over the middle of the holes they are in, turned with the breadboard.
+    const pins = benchPins(board)!;
+    const bb = breadboardPlacement(layout);
+    const at = (h: string) => placeOnBreadboard(bb, holePosition(h)!.x, holePosition(h)!.z);
+    const hs = [...holes.values()].map(at);
+    const mid = { x: (Math.min(...hs.map((h) => h.x)) + Math.max(...hs.map((h) => h.x))) / 2, z: (Math.min(...hs.map((h) => h.z)) + Math.max(...hs.map((h) => h.z))) / 2 };
+    const xs = pins.map((p) => p.x);
+    const zs = pins.map((p) => p.z);
+    const local = placeOnBoard({ x: 0, z: 0, lift: 0, turn: bb.turn }, (Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...zs) + Math.max(...zs)) / 2);
+    return { x: mid.x - local.x, z: mid.z - local.z, lift: 0, turn: bb.turn };
+  }
   const at = layout.boardAt;
   return at ? { x: at.x, z: at.z, lift: 0, turn: at.turn } : ON_TABLE;
 }
@@ -455,6 +522,22 @@ export function analyseLayout(layout: CircuitLayout, board: BoardDefinition): La
     placed.push({ part, holes });
   }
   if (layout.parts.filter((p) => p.kind === 'chassis').length > 1) problems.push({ message: 'There are two robot car chassis on the bench; one is enough.', severity: 'error' });
+  // A board plugged into the breadboard: each pin joins the strip it is in.
+  const inBreadboard = boardHoles(layout, board);
+  if (inBreadboard) {
+    const offEdge = [...inBreadboard.values()].some((h) => Number(/\d+$/.exec(h)![0]) > cols);
+    if (offEdge) problems.push({ message: `${board.name} hangs off the end of the breadboard. Move it along, or use the full-size breadboard.`, severity: 'error' });
+    else
+      for (const [pin, h] of inBreadboard) {
+        const other = holeOwner.get(h);
+        if (other) problems.push({ id: other, message: `A leg is pushed into the hole ${h.slice(3)}, where a pin of ${board.name} already is.`, severity: 'error' });
+        holeOwner.set(h, 'board');
+        used.add(h);
+        used.add(`pin:${pin}`);
+        uf.union(h, stripOf(h));
+        uf.union(`pin:${pin}`, h);
+      }
+  }
   const validPins = new Set(benchConnectors(board).map((p) => `pin:${p}`));
   for (const w of layout.wires) {
     for (const end of [w.from, w.to]) {
@@ -523,6 +606,18 @@ export function analyseLayout(layout: CircuitLayout, board: BoardDefinition): La
         break;
       case 'ldr':
         parts.push({ ...(part.fault ? { fault: part.fault } : {}), kind: 'ldr', id: part.id, label, a: n[0]!, b: n[1]! });
+        break;
+      case 'ir-obstacle':
+        parts.push({ ...(part.fault ? { fault: part.fault } : {}), kind: 'ir-obstacle', id: part.id, label, out: n[0]!, gnd: n[1]!, vcc: n[2]!, rangeCm: part.rangeCm ?? DEFAULT_RANGE_CM });
+        break;
+      case 'ultrasonic':
+        parts.push({ ...(part.fault ? { fault: part.fault } : {}), kind: 'ultrasonic', id: part.id, label, vcc: n[0]!, trig: n[1]!, echo: n[2]!, gnd: n[3]! });
+        break;
+      case 'speed-sensor':
+        parts.push({ ...(part.fault ? { fault: part.fault } : {}), kind: 'speed-sensor', id: part.id, label, vcc: n[0]!, gnd: n[1]!, out: n[2]!, slots: part.slots ?? DEFAULT_SLOTS });
+        break;
+      case 'battery':
+        parts.push({ ...(part.fault ? { fault: part.fault } : {}), kind: 'battery', id: part.id, label, pos: n[0]!, neg: n[1]! });
         break;
     }
   }
@@ -740,6 +835,7 @@ export function boardFootprint(board: BoardDefinition, place: BoardPlacement): R
   let local: Rect;
   if (model === 'smrs') local = { x: -1.4, z: 0.4, w: 106, d: 70.6 };
   else if (model === 'malkon-esp32') local = { x: 0, z: 0, ...MALKON_ESP32_OUTLINE };
+  else if (model === 'pico' || model === 'devkitc') local = { x: DEVBOARD_OUTLINES[model].x, z: 0, w: DEVBOARD_OUTLINES[model].w, d: DEVBOARD_OUTLINES[model].d };
   else if (model === 'uno' || model === 'nano' || model === 'mega') {
     const o = BOARD_OUTLINES[model];
     local = { x: 0, z: 0, w: o.width, d: o.depth };
@@ -769,6 +865,8 @@ const overlaps = (a: Rect, b: Rect, gap = 0) => Math.abs(a.x - b.x) < (a.w + b.w
 /** Do the board and the breadboard, both on the bench, overlap? (On the robot car the board is lifted above it.) */
 export function benchOverlap(layout: CircuitLayout, board: BoardDefinition): boolean {
   if (!showsBoard(layout) || !showsBreadboard(layout) || layout.parts.some((p) => p.kind === 'chassis')) return false;
+  // Plugged into the breadboard, it is meant to be on it.
+  if (boardHoles(layout, board)) return false;
   // Edges touching is fine (the outlines are a millimetre or two generous): only a real overlap counts.
   return overlaps(boardFootprint(board, boardPlacement(layout)), breadboardFootprint(breadboardPlacement(layout)), -2);
 }

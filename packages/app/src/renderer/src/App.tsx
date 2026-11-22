@@ -201,7 +201,8 @@ export function App() {
   }, [simulation.sim]);
 
   // MicroPython only where the board supports it; anything else falls back to Arduino C++.
-  const language = project.language === 'micropython' && board.languages.includes('micropython') ? 'micropython' : 'arduino';
+  // The project's language if the board has it, else the board's own (the Pico is MicroPython only).
+  const language = board.languages.includes(project.language === 'micropython' ? 'micropython' : 'arduino') ? (project.language === 'micropython' ? 'micropython' : 'arduino') : board.languages[0]!;
   const program: GeneratedProgram = useMemo(
     () => (language === 'micropython' ? generateMicroPython : generateArduino)(workspace, board, registry, { serialBaud: project.serial.baud }),
     [language, workspace, board, project.serial.baud],

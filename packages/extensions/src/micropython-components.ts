@@ -6,7 +6,7 @@
  * Not here (the IDE says "not available in MicroPython yet"): colour sensor, MPU-6050.
  */
 import { PY, type EmitContext, type Emitter } from '@tariro-studio/core';
-import { gpio, helper, imp, pinObject, pwmObject } from './micropython.js';
+import { adcRead, gpio, helper, imp, newAdc, newPwm, pinObject, pwmObject, setDuty } from './micropython.js';
 import { DETECTOR_ACTIVE, TRAFFIC_LIGHTS } from './live.js';
 
 type V = Extract<Emitter, { kind: 'value' }>;
@@ -20,7 +20,7 @@ const global = (ctx: EmitContext, key: string, code: string) => ctx.contribute({
 function adc(ctx: EmitContext, field = 'PIN'): string {
   imp(ctx, 'from machine import Pin, ADC');
   const n = gpio(ctx, field);
-  global(ctx, `adc:${n}`, `adc${n} = ADC(Pin(${n}))\nadc${n}.atten(ADC.ATTN_11DB)`);
+  global(ctx, `adc:${n}`, newAdc(ctx, `adc${n}`, n));
   return `adc${n}`;
 }
 
@@ -126,7 +126,7 @@ function reading(ctx: EmitContext, i: number, what: string): [string, number] {
 
 export const basicMicroPython: Record<string, Emitter> = {
   basic_led: statement((ctx) => `${pinObject(ctx, gpio(ctx), 'OUT')}.value(${ctx.field('STATE') === 'OFF' ? 0 : 1})`),
-  basic_led_brightness: statement((ctx) => `${pwmObject(ctx, gpio(ctx))}.duty(${percentDuty(ctx, 'LEVEL')})`),
+  basic_led_brightness: statement((ctx) => setDuty(ctx, pwmObject(ctx, gpio(ctx)), percentDuty(ctx, 'LEVEL'))),
   basic_buzzer: statement((ctx) => `${pinObject(ctx, gpio(ctx), 'OUT')}.value(${ctx.field('STATE') === 'OFF' ? 0 : 1})`),
   // Wired to GND with the pull-up on: closed reads 0.
   basic_switch: value('boolean', (ctx) => [`${pinObject(ctx, gpio(ctx), 'IN_PULLUP')}.value() == ${ctx.field('STATE') === 'OPEN' ? 1 : 0}`, PY.COMPARISON]),
@@ -155,7 +155,7 @@ export const basicMicroPython: Record<string, Emitter> = {
     const [b] = reading(ctx, encoderIndex(ctx, 'B'), what);
     return [`(${a}) - (${b})`, PY.ADDITIVE];
   }),
-  enc_absolute_analog: value('number', (ctx) => [`${adc(ctx)}.read() * 360 / 4095`, PY.MULTIPLICATIVE]),
+  enc_absolute_analog: value('number', (ctx) => [`${adcRead(ctx, adc(ctx))} * 360 / 4095`, PY.MULTIPLICATIVE]),
   enc_as5600: value('number', (ctx) => {
     imp(ctx, 'from machine import Pin, I2C');
     const bus = ctx.board.pins.i2c;
@@ -211,7 +211,7 @@ export const basicMicroPython: Record<string, Emitter> = {
 export const sensorsMicroPython: Record<string, Emitter> = {
   sensor_button_pressed: value('boolean', (ctx) => [`${pinObject(ctx, gpio(ctx), 'IN_PULLUP')}.value() == 0`, PY.COMPARISON]),
   // Whole-number percent, like Arduino's map(); the ESP32 ADC reads 0–4095.
-  sensor_analog_level: value('number', (ctx) => [`${adc(ctx)}.read() * 100 // 4095`, PY.MULTIPLICATIVE]),
+  sensor_analog_level: value('number', (ctx) => [`${adcRead(ctx, adc(ctx))} * 100 // 4095`, PY.MULTIPLICATIVE]),
   sensor_detect: value('boolean', (ctx) => [
     `${pinObject(ctx, gpio(ctx), 'IN')}.value() == ${(DETECTOR_ACTIVE[ctx.field('SENSOR')] ?? 'HIGH') === 'HIGH' ? 1 : 0}`,
     PY.COMPARISON,
@@ -316,7 +316,7 @@ function dcRuntime(ctx: EmitContext): void {
     'act:dc:fn',
     lines(
       'def tariro_dc_begin(i, in1, in2, en):',
-      '    tariro_dc[i] = (Pin(in1, Pin.OUT, value=0), Pin(in2, Pin.OUT, value=0), PWM(Pin(en), freq=1000, duty=0))',
+      `    tariro_dc[i] = (Pin(in1, Pin.OUT, value=0), Pin(in2, Pin.OUT, value=0), ${newPwm(ctx, 'en', '1000')})`,
       '',
       'def tariro_dc_run(i, forward, speed_percent):',
       '    # speed_percent 0-100. A motor that was not set up is left alone.',
@@ -325,7 +325,7 @@ function dcRuntime(ctx: EmitContext): void {
       '        return',
       '    m[0].value(1 if forward else 0)',
       '    m[1].value(0 if forward else 1)',
-      '    m[2].duty(int(min(max(speed_percent, 0), 100) * 1023 / 100))',
+      `    ${setDuty(ctx, 'm[2]', 'int(min(max(speed_percent, 0), 100) * 1023 / 100)')}`,
       '',
       'def tariro_dc_stop(i, brake):',
       '    # Brake: both inputs high with the driver enabled shorts the motor. Coast: driver disabled.',
@@ -334,7 +334,7 @@ function dcRuntime(ctx: EmitContext): void {
       '        return',
       '    m[0].value(1 if brake else 0)',
       '    m[1].value(1 if brake else 0)',
-      '    m[2].duty(1023 if brake else 0)',
+      `    ${setDuty(ctx, 'm[2]', '1023 if brake else 0')}`,
     ),
   );
 }
@@ -508,7 +508,7 @@ export const actuatorsMicroPython: Record<string, Emitter> = {
   }),
   act_rgb_led: statement((ctx) =>
     (['R', 'G', 'B'] as const)
-      .map((k, i) => `${pwmObject(ctx, gpio(ctx, k))}.duty(int(min(max(${ctx.value(['RV', 'GV', 'BV'][i]!, PY.NONE, '0')}, 0), 255) * 1023 / 255))`)
+      .map((k, i) => setDuty(ctx, pwmObject(ctx, gpio(ctx, k)), `int(min(max(${ctx.value(['RV', 'GV', 'BV'][i]!, PY.NONE, '0')}, 0), 255) * 1023 / 255)`))
       .join('\n'),
   ),
   act_seven_segment_setup: statement((ctx) => {
