@@ -49,6 +49,10 @@ import {
   type PlaceableKind,
   type PlacedPart,
   type SimState,
+  plugsIntoBreadboard,
+  breadboardFootprint,
+  nearestBoardColumn,
+  COLUMNS,
 } from '@tariro-studio/core';
 import { buildChassis, WHEEL_DIAMETER, WHEEL_TRACK, WHEEL_TURNS_PER_SECOND, type ChassisView } from './chassisModel';
 import { buildMalkonOneBoard } from './malkonOneModel';
@@ -356,7 +360,7 @@ export class BenchScene {
     if (force) this.place = { ...this.place, x: Number.NaN };
     // A motor stands outside the usual view (in front of the breadboard, or beside the board on
     // its screw terminals): when the first one appears there, widen the view to show it.
-    const frame = (l: CircuitLayout) => (l.parts.some((p) => p.kind === 'chassis') ? 3 : l.parts.some((p) => p.terminal) ? 2 : this.hasMotor(l) ? 1 : 0);
+    const frame = (l: CircuitLayout) => (l.parts.some((p) => p.kind === 'chassis') ? 3 : l.parts.some((p) => p.terminal) ? 2 : this.hasMotor(l) ? 1 : 0) + (l.breadboardSize === 'full' ? 0.5 : 0);
     const wider = frame(layout) > frame(this.layout);
     this.layout = layout;
     // The board stands on the table, on the robot car's deck when there is a chassis, or in the breadboard.
@@ -445,12 +449,18 @@ export class BenchScene {
       // Motors beside the board, on its screw terminals.
       this.camera.position.set(62, 390, 245);
       this.controls.target.set(62, 0, -42);
-    } else if (this.hasMotor()) {
-      this.camera.position.set(0, 260, 235);
-      this.controls.target.set(0, 0, 5);
     } else {
-      this.camera.position.set(0, 205, 165);
-      this.controls.target.set(0, 0, -30);
+      // Centred on the breadboard, further back for a full-size one; a board plugged into it needs no room behind.
+      const f = breadboardFootprint(this.bb);
+      const wide = this.bb.cols > COLUMNS ? 1.75 : 1;
+      const behind = this.layout.boardInBreadboard ? 25 : 0;
+      if (this.hasMotor()) {
+        this.camera.position.set(f.x * (wide > 1 ? 1 : 0), 260 * wide, 235 * wide);
+        this.controls.target.set(f.x * (wide > 1 ? 1 : 0), 0, 5);
+      } else {
+        this.camera.position.set(f.x * (wide > 1 ? 1 : 0), 205 * wide, 165 * wide + behind);
+        this.controls.target.set(f.x * (wide > 1 ? 1 : 0), 0, -30 + behind);
+      }
     }
     this.controls.update();
     this.requestRender();
@@ -1620,10 +1630,25 @@ export class BenchScene {
       this.wiresRoot.visible = false;
       this.selectionBox?.position.add(shift);
       d.at = at;
-      // The same rule the workbench keeps to: the board never sits on the breadboard.
-      d.ok = !benchOverlap(d.what === 'board' ? { ...this.layout, boardAt: { x: at.x, z: at.z, turn: this.place.turn } } : { ...this.layout, breadboardAt: { ...this.layout.breadboardAt, x: at.x, z: at.z } }, this.board);
+      // A board with its pins underneath (Nano, Pico, DevKitC) plugs into the breadboard where it is dropped on it.
+      const plugs = d.what === 'board' && plugsIntoBreadboard(this.board) && !this.layout.parts.some((p) => p.kind === 'chassis');
+      const f = breadboardFootprint(breadboardPlacement(this.layout));
+      const overBreadboard = showsBreadboard(this.layout) && Math.abs(at.x - f.x) <= f.w / 2 && Math.abs(at.z - f.z) <= f.d / 2;
+      const plugIn = plugs && overBreadboard && nearestBoardColumn(this.layout, this.board, at) !== undefined;
+      // Otherwise the rule the workbench keeps to: the board never sits on the breadboard.
+      d.ok = plugIn || (!(plugs && overBreadboard) && !benchOverlap(d.what === 'board' ? { ...this.layout, boardInBreadboard: undefined, boardAt: { x: at.x, z: at.z, turn: this.place.turn } } : { ...this.layout, breadboardAt: { ...this.layout.breadboardAt, x: at.x, z: at.z } }, this.board));
       (this.selectionBox?.material as THREE.LineBasicMaterial | undefined)?.color.setHex(d.ok ? 0xe50914 : 0xff9800);
-      this.events.hover(d.ok ? 'Let go to put it here.' : 'The board and the breadboard would overlap here.');
+      this.events.hover(
+        plugIn
+          ? 'Let go to plug it into the breadboard here.'
+          : d.ok
+            ? this.layout.boardInBreadboard && d.what === 'board'
+              ? 'Let go to pull it out of the breadboard and put it here.'
+              : 'Let go to put it here.'
+            : plugs && overBreadboard
+              ? 'There is no room for its pins here: parts or wires are in the way.'
+              : 'The board and the breadboard would overlap here.',
+      );
       this.requestRender();
       return;
     }

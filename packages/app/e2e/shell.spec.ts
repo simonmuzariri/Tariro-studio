@@ -15,7 +15,7 @@ let profile: string;
 
 const fakeCli = fakeCliPath();
 
-async function launch(env: Record<string, string> = {}, reuseProfile = false) {
+async function launch(env: Record<string, string> = {}, reuseProfile = false, keepStart = false) {
   // Fresh profile per launch so autosaves never leak between tests (unless a test reuses it to
   // simulate a restart). Hardware is mocked: a virtual Tariro on /dev/ttyMOCK0 and a fake
   // arduino-cli (unless a test overrides it).
@@ -26,12 +26,15 @@ async function launch(env: Record<string, string> = {}, reuseProfile = false) {
   });
   page = await app.firstWindow();
   await expect(page).toHaveTitle(/Tariro Studio$/);
+  // The start screen: most tests carry on with the project and mode the app opened with. (After a crash,
+  // the work to recover is offered first and the start screen waits.)
+  if (!keepStart && (await page.getByTestId('start-screen').waitFor({ timeout: 5000 }).then(() => true, () => false))) await page.getByTestId('start-continue').click();
 }
 
 // eslint-disable-next-line no-empty-pattern -- Playwright passes fixtures first; none are needed here.
 test.beforeEach(async ({}, info) => {
   // "M…b" and "PY:" tests launch the app themselves (with a different mock board).
-  if (!/^(M\d+b|PY:|STAGE:|AI:|SAFETY:|TELLO:)/.test(info.title)) await launch();
+  if (!/^(M\d+b|PY:|STAGE:|AI:|SAFETY:|TELLO:|START:)/.test(info.title)) await launch();
 });
 
 test.afterEach(async () => {
@@ -45,6 +48,11 @@ test.afterEach(async () => {
 });
 
 const code = () => page.getByTestId('code-view').locator('.view-lines');
+/** Switch environment the way a learner does: Home, then the card. */
+async function goTo(env: 'blocks' | 'stage' | 'cpp' | 'python' | 'drone') {
+  await page.getByTestId('home-button').click();
+  await page.getByTestId(`start-${env}`).click();
+}
 
 /** Connect: choose the (mock) board's USB port, as a learner does before using the board. */
 /** Board: open the board menu and choose one. */
@@ -204,6 +212,46 @@ test('ENCODER: the robot car’s wheel encoders feed the speed-holding program o
   expect(await levels()).toEqual([expect.any(Number), expect.any(Number)]);
   expect(await settled()).toBe(true);
   await page.getByTestId('sim-stop').click();
+});
+
+test('START: the start screen opens each environment: Blocks, C++, Python and Drones', async () => {
+  const relaunch = async () => {
+    await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((w) => w.destroy())).catch(() => {});
+    await app!.close().catch(() => {});
+    await launch({}, false, true);
+  };
+  await launch({}, false, true);
+  const start = page.getByTestId('start-screen');
+  await expect(start).toBeVisible();
+  await expect(start).toContainText('What would you like to do?');
+  await expect(start).toContainText('Block coding');
+  await expect(start).toContainText('Text coding');
+  // Blocks: the block editor.
+  await page.getByTestId('start-blocks').click();
+  await expect(start).toHaveCount(0);
+  await expect(page.getByTestId('block-workspace')).toBeVisible();
+  await expect(page.getByTestId('mode-upload')).toHaveAttribute('aria-selected', 'true');
+
+  // C++: a new project in Arduino C++, edited as code.
+  await relaunch();
+  await page.getByTestId('start-cpp').click();
+  await expect(page.getByTestId('block-workspace')).toHaveCount(0);
+  await expect(page.locator('.editor.code-mode')).toBeVisible();
+  await expect(code()).toContainText('void setup()');
+
+  // Python, and Drones.
+  await relaunch();
+  await page.getByTestId('start-python').click();
+  await expect(page.getByTestId('env-badge')).toHaveAttribute('data-env', 'python');
+  await relaunch();
+  await page.getByTestId('start-drone').click();
+  await expect(page.getByTestId('env-badge')).toHaveAttribute('data-env', 'drone');
+  // Drones has its own space: no Stage / Upload / Drone switch. Home leads back to Blocks, which shows Stage and Upload only.
+  await expect(page.getByTestId('mode-upload')).toHaveCount(0);
+  await goTo('blocks');
+  await expect(page.getByTestId('mode-stage')).toBeVisible();
+  await expect(page.getByTestId('mode-drone')).toHaveCount(0);
+  await expect(page.getByTestId('mode-python')).toHaveCount(0);
 });
 
 // ───────────────────────── M3: projects ─────────────────────────
@@ -457,6 +505,7 @@ test('UI: light is the default theme, the toggle switches it and the choice is r
   await page.getByTestId('theme-toggle').click();
   await expect.poll(theme).toBe('dark');
   await page.reload();
+  await page.getByTestId('start-continue').click(); // a reload starts the window afresh
   await expect(page.getByTestId('theme-toggle')).toBeVisible();
   await expect.poll(theme).toBe('dark');
   await page.getByTestId('theme-toggle').click();
@@ -1469,6 +1518,25 @@ test('BENCH: a Nano, a Pico and an ESP32 DevKitC plug into the breadboard across
   await page.getByTestId('bench-board-right').click();
   await expect(page.getByTestId('bench-board-col')).toHaveText('columns 6–27');
   await expect(page.getByTestId('bench-board-help')).toContainText('plugged into the breadboard');
+
+  // Choosing a Nano with the breadboard out puts it straight into the breadboard, at the free right end.
+  await page.getByTestId('bench-board-choice').selectOption('arduino-nano');
+  await expect(page.getByTestId('bench-board-plug')).toBeChecked();
+  await expect(page.getByTestId('bench-board-col')).toHaveText('columns 16–30');
+
+  // Build from blocks lays Blink out as on a real bench: a full breadboard, the Nano at its end, wires from the pins' strips.
+  await page.getByTestId('file-menu').click();
+  await page.getByTestId('example-blink').click();
+  await page.getByTestId('confirm-discard').click(); // the bench work above is not kept
+  await page.getByTestId('board-button').click();
+  await page.getByTestId('board-arduino-nano').click();
+  if (!(await page.getByTestId('bench-canvas').isVisible())) await page.getByTestId('bench-toggle').click();
+  await page.getByTestId('bench-build').click();
+  await expect(page.getByTestId('bench-hint')).toContainText('Built 2 parts');
+  await expect(page.getByTestId('bench-breadboard-size')).toHaveValue('full');
+  await page.getByTestId('bench-run').click();
+  await expect.poll(async () => Number(await benchItem('led').getAttribute('data-level')), { timeout: 5000 }).toBeGreaterThan(0.5);
+  await page.getByTestId('bench-stop').click();
 });
 
 test('FAULT: a practice fault keeps the LED dark until it is found and fixed', async () => {
@@ -1718,7 +1786,7 @@ const pyConsole = () => page.getByTestId('python-console');
 
 test('PY: Python runs on this computer, prints, reports errors on their line and is saved with the project', async () => {
   await launch();
-  await page.getByTestId('mode-python').click();
+  await goTo('python');
   await expect(page.getByTestId('python-workspace')).toBeVisible();
   // The blocks and the code column make way for the Python editor.
   await expect(page.locator('.code-column')).toBeHidden();
@@ -1761,7 +1829,7 @@ test('PY: Python runs on this computer, prints, reports errors on their line and
 test('PY: the tariro module drives the board, and Stop ends a busy loop', async () => {
   await launch({ TARIRO_SERIAL_MOCK: 'firmata' });
   await connect();
-  await page.getByTestId('mode-python').click();
+  await goTo('python');
   await page.getByTestId('python-examples').selectOption('blink');
   await page.getByTestId('python-run').click();
   await expect(pyConsole()).toContainText('Connected to StandardFirmata', { timeout: 60_000 });
@@ -1770,12 +1838,12 @@ test('PY: the tariro module drives the board, and Stop ends a busy loop', async 
   await expect(pyConsole()).toContainText('Stopped.');
   await expect(page.getByTestId('python-run')).toBeVisible();
   // The board saw the pin change (the mock board reports to the Output log).
-  await page.getByTestId('mode-upload').click();
+  await goTo('blocks');
   await page.locator('.dock-tab.tab-output').click();
   await expect(page.getByTestId('output-log')).toContainText('[simulated board] 13=1');
 
   // A loop that never waits cannot hear Stop: the app restarts Python instead.
-  await page.getByTestId('mode-python').click();
+  await goTo('python');
   await page.getByTestId('python-editor').click();
   await page.keyboard.press('Control+a');
   await page.keyboard.type('n = 0\nwhile True:\n    n += 1\n');
@@ -1925,16 +1993,22 @@ test('UI: Board and Connect sit on the left and the coding modes on the far righ
   await expect(page.getByTestId('connect-button')).toBeVisible();
   const order = await page.evaluate<string[]>('[...document.querySelector(".toolbar").children].map((e) => e.dataset.testid || e.className)');
   const at = (part: string) => order.findIndex((x) => x.includes(part));
-  expect(order.findIndex((x) => x.includes('tb-menu'))).toBeLessThan(at('connect'));
-  // The button says "Board", not the board's name; the menu lists every board with the current one ticked.
+  expect(at('board-button')).toBeGreaterThanOrEqual(0);
+  expect(at('board-button')).toBeLessThan(at('connect'));
+  // The button says "Board", not the board's name; the Select Board window shows every board, the current one marked.
   await expect(page.getByTestId('board-button')).toHaveText('Board');
   await page.getByTestId('board-button').click();
-  await expect(page.getByTestId('board-menu').getByRole('menuitemradio')).toHaveCount(8);
+  await expect(page.getByTestId('board-menu').getByRole('radio')).toHaveCount(8);
+  // Each board has its picture, for telling them apart at a glance.
+  await expect(page.getByTestId('board-menu').locator('img.board-pic')).toHaveCount(8);
+  expect(await page.getByTestId('board-menu').locator('img.board-pic').evaluateAll((imgs) => imgs.every((i) => (i as unknown as { naturalWidth: number }).naturalWidth > 0))).toBe(true);
   await expect(page.getByTestId('board-tariro')).toHaveAttribute('aria-checked', 'true');
   await page.keyboard.press('Escape');
   expect(order.at(-1)).toContain('mode-switch');
   await connect();
   await page.reload();
+  // A reload starts the window afresh: past the start screen again.
+  await page.getByTestId('start-continue').click();
   await expect(page.getByTestId('connect-button')).toContainText('ttyMOCK0');
   await page.getByTestId('connect-button').click();
   await page.getByTestId('disconnect').click();
@@ -2156,7 +2230,7 @@ test('AI: the colour-following car steers the Tariro motors towards the red card
 
 test('DRONE: Drone Studio flies the starter square in the simulator and Esc lands the drone', async () => {
   test.setTimeout(90_000);
-  await page.getByTestId('mode-drone').click();
+  await goTo('drone');
   await expect(page.getByTestId('drone-studio')).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('drone-canvas')).toBeVisible();
   // The starter program: take off, a 1 m square, land.
@@ -2185,7 +2259,7 @@ test('DRONE: Drone Studio flies the starter square in the simulator and Esc land
   // The safety limits are part of the project.
   await page.getByTestId('drone-limit-height').fill('150');
   await expect(page.getByTestId('dirty')).toBeVisible();
-  await page.getByTestId('mode-upload').click();
+  await goTo('blocks');
 });
 
 test('TELLO: a real-drone flight through the safety guard, against a pretend Tello on this computer', async () => {
@@ -2236,7 +2310,7 @@ test('TELLO: a real-drone flight through the safety guard, against a pretend Tel
   await page.getByTestId('file-menu').click();
   await page.getByTestId('menu-open').click();
   await expect(page.getByTestId('project-name')).toHaveValue('Tello demo');
-  await page.getByTestId('mode-drone').click();
+  await goTo('drone');
   await expect(page.getByTestId('drone-studio')).toBeVisible({ timeout: 20_000 });
 
   await page.getByTestId('drone-target-tello').click();
@@ -2263,12 +2337,12 @@ test('TELLO: a real-drone flight through the safety guard, against a pretend Tel
   await page.getByTestId('drone-disconnect').click();
   await expect(page.getByTestId('drone-connect')).toBeVisible();
   await page.getByTestId('drone-target-sim').click();
-  await page.getByTestId('mode-upload').click();
+  await goTo('blocks');
 });
 
 test('DRONE: a flight flown with the pilot pad is recorded, saved, replayed, and turned into blocks to fly again', async () => {
   test.setTimeout(90_000);
-  await page.getByTestId('mode-drone').click();
+  await goTo('drone');
   await expect(page.getByTestId('drone-canvas')).toBeVisible({ timeout: 20_000 });
   type S = { x: number; y: number; z: number; flying: boolean; phase: string };
   const state = () => page.evaluate<S>(`window.__tariroDrone.state()`);
@@ -2320,5 +2394,5 @@ test('DRONE: a flight flown with the pilot pad is recorded, saved, replayed, and
   await expect(page.getByTestId('drone-message')).toHaveText('Flight finished.', { timeout: 30_000 });
   const again = await state();
   expect(again.y).toBeCloseTo(50, 0);
-  await page.getByTestId('mode-upload').click();
+  await goTo('blocks');
 });

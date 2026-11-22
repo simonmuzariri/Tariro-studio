@@ -1,6 +1,6 @@
 /** The Raspberry Pi Pico and the ESP32-S3-DevKitC-1: pins from the makers' pinouts, 3.3 V logic. */
 import { describe, expect, it } from 'vitest';
-import { analyseLayout, benchConnectors, boardHoles, boardLogic, boardPlacement, boardSpan, breadboardPlacement, CircuitSimulator, getBoard, holePosition, pinOptions, pinPosition, placeOnBreadboard, ROWS, type CircuitLayout } from '../src/index.js';
+import { analyseLayout, benchConnectors, boardHoles, freeBoardColumn, layoutFromCircuit, nearestBoardColumn, boardLogic, boardPlacement, boardSpan, breadboardPlacement, CircuitSimulator, getBoard, holePosition, pinOptions, pinPosition, placeOnBreadboard, ROWS, type CircuitLayout } from '../src/index.js';
 
 const pico = getBoard('pico');
 const devkit = getBoard('esp32-s3-devkitc');
@@ -110,5 +110,41 @@ describe('boards plugged into the breadboard, as in real life', () => {
     const moved = { ...l, breadboardAt: { x: 40, z: 10 } };
     const p13b = pinPosition(pico, 'pin:13', boardPlacement(moved, pico))!;
     expect(p13b.x - p13.x).toBeCloseTo(40, 5);
+  });
+});
+
+describe('putting the boards in and out of the breadboard', () => {
+  const nano = getBoard('arduino-nano');
+  const empty: CircuitLayout = { version: 1, breadboard: true, board: true, parts: [], wires: [] };
+
+  it('goes in at the free columns nearest the right end, and not where parts are', () => {
+    expect(freeBoardColumn(empty, nano)).toBe(16); // columns 16–30
+    const busy: CircuitLayout = { ...empty, parts: [{ id: 'led', kind: 'led', row: 7, col: 25, rotation: 0 }] }; // h25: a Nano pin hole
+    const col = freeBoardColumn(busy, nano)!;
+    expect(col + 14).toBeLessThan(25);
+    expect(freeBoardColumn(empty, getBoard('arduino-uno'))).toBeUndefined(); // an Uno has sockets on top
+  });
+
+  it('dropped on the breadboard, it plugs in at the columns nearest the drop', () => {
+    const where = boardPlacement({ ...empty, boardInBreadboard: { col: 4 } }, nano);
+    expect(nearestBoardColumn(empty, nano, { x: where.x + 1, z: where.z })).toBe(4);
+  });
+
+  it('Build from blocks puts a Nano in a full breadboard and wires from the pins’ strips, and Blink lights the LED', async () => {
+    const circuit = { parts: [
+      { kind: 'resistor' as const, id: 'r', label: 'R', a: 'D13', b: 'm', ohms: 220 },
+      { kind: 'led' as const, id: 'led:D13', label: 'LED', anode: 'm', cathode: 'GND', colour: 'red' as const },
+    ] };
+    const { layout } = layoutFromCircuit(circuit, nano);
+    expect(layout.breadboardSize).toBe('full');
+    expect(layout.boardInBreadboard).toEqual({ col: 49 }); // columns 49–63
+    // No wire goes to the board's pins themselves: they start in a free hole of the pin's strip.
+    expect(layout.wires.every((w) => !w.from.startsWith('pin:') && !w.to.startsWith('pin:'))).toBe(true);
+    const a = analyseLayout(layout, nano);
+    expect(a.problems).toEqual([]);
+    const sim = new CircuitSimulator(a.circuit, nano);
+    await sim.digitalWrite(13, true);
+    const led = a.circuit.parts.find((p) => p.kind === 'led')!;
+    expect(sim.getState().parts[led.id]!.level).toBeGreaterThan(0.5);
   });
 });

@@ -34,10 +34,11 @@ import {
 } from '../ui/icons';
 import {
   ON_TABLE,
-  boardPlacement,
   boardSpan,
   breadboardFootprint,
   breadboardPlacement,
+  freeBoardColumn,
+  nearestBoardColumn,
   plugsIntoBreadboard,
   separateBoard,
   turnAboutMiddle,
@@ -230,24 +231,21 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
           moveBoard: (at) => {
             const l = live.current.layout;
             const b = live.current.board;
+            // Dropped on the breadboard, a Nano, Pico or DevKitC plugs in at the nearest free columns (or slides along to them).
+            const f = breadboardFootprint(breadboardPlacement(l));
+            const over = showsBreadboard(l) && Math.abs(at.x - f.x) <= f.w / 2 && Math.abs(at.z - f.z) <= f.d / 2;
+            const col = over && plugsIntoBreadboard(b) ? nearestBoardColumn(l, b, at) : undefined;
+            if (col !== undefined) {
+              update({ ...l, breadboard: true, boardInBreadboard: { col } });
+              setNotice(`${b.name.replace(/\s*\(.*\)$/, '')} plugged into the breadboard: each pin now joins the holes of its column on its side.`);
+              return;
+            }
             if (l.boardInBreadboard) {
-              // Plugged in: dropped over the breadboard it slides to the nearest columns; dropped off it, it is pulled out.
-              const f = breadboardFootprint(breadboardPlacement(l));
-              if (Math.abs(at.x - f.x) <= f.w / 2 && Math.abs(at.z - f.z) <= f.d / 2) {
-                const last = columnsOf(l) - boardSpan(b) + 1;
-                let best = l.boardInBreadboard.col;
-                let bestD = Infinity;
-                for (let col = 1; col <= last; col++) {
-                  const p = boardPlacement({ ...l, boardInBreadboard: { col } }, b);
-                  const d = Math.hypot(p.x - at.x, p.z - at.z);
-                  if (d < bestD) [best, bestD] = [col, d];
-                }
-                update({ ...l, boardInBreadboard: { col: best } });
-                return;
-              }
+              // Dropped off the breadboard: pulled out, onto the table.
               const { boardInBreadboard: _in, ...rest } = l;
               void _in;
               update({ ...rest, boardAt: { x: at.x, z: at.z, turn: l.boardAt?.turn ?? 0 } });
+              setNotice(`${b.name.replace(/\s*\(.*\)$/, '')} pulled out of the breadboard.`);
               return;
             }
             update({ ...l, boardAt: { x: at.x, z: at.z, turn: l.boardAt?.turn ?? 0 } });
@@ -354,8 +352,18 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
   };
   const toggleBreadboard = () => {
     if (breadboardShown && breadboardInUse(layout)) return setNotice('Take the parts and wires off the breadboard first, then put it away.');
-    update({ ...layout, breadboard: !breadboardShown });
-    setNotice(breadboardShown ? 'Breadboard put away.' : 'Breadboard on the bench. Add parts to it from the list.');
+    const car = layout.parts.some((p) => p.kind === 'chassis');
+    if (breadboardShown) {
+      // A board plugged into it comes out first, onto the table.
+      const { boardInBreadboard: _in, ...rest } = layout;
+      void _in;
+      update({ ...rest, breadboard: false });
+      return setNotice(layout.boardInBreadboard ? `${boardName} pulled out, and the breadboard put away.` : 'Breadboard put away.');
+    }
+    // A Nano, Pico or DevKitC on the bench goes into it, as it would on a real bench.
+    const col = boardShown && !car && !layout.boardInBreadboard ? freeBoardColumn({ ...layout, breadboard: true }, board) : undefined;
+    update({ ...layout, breadboard: true, ...(col !== undefined ? { boardInBreadboard: { col } } : {}) });
+    setNotice(col !== undefined ? `Breadboard on the bench, with ${boardName} plugged into it. Drag the board off it to pull it out.` : 'Breadboard on the bench. Add parts to it from the list.');
   };
   const boardName = board.name.replace(/\s*\(.*\)$/, '');
   const toggleBoard = () => {
@@ -363,7 +371,12 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
     const car = layout.parts.some((p) => p.kind === 'chassis');
     // Put on the robot car, the board gets the car's two motors on its terminals (left = Motor A, right = Motor B).
     const motors = !boardShown && car ? motorTerminals(board).filter((m) => !layout.parts.some((p) => p.terminal === m)).map((terminal) => ({ id: newId('dc-motor'), kind: 'dc-motor' as const, row: 0, col: 1, rotation: 0 as const, terminal })) : [];
-    update({ ...layout, board: !boardShown, parts: [...layout.parts, ...motors] });
+    // A Nano, Pico or DevKitC put on the bench goes into the breadboard (when there is one), as it would on a real bench.
+    const col = !boardShown && !car && breadboardShown ? freeBoardColumn(layout, board) : undefined;
+    const { boardInBreadboard: _in, ...unplugged } = layout;
+    void _in;
+    update({ ...(boardShown ? unplugged : layout), board: !boardShown, parts: [...layout.parts, ...motors], ...(col !== undefined ? { boardInBreadboard: { col } } : {}) });
+    if (col !== undefined) return setNotice(`${boardName} plugged into the breadboard. Drag it off the breadboard to pull it out, or along it to move it.`);
     setNotice(
       boardShown
         ? `${boardName} put away.`
@@ -380,7 +393,9 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
     // A board that cannot go into the breadboard comes out of it (onto the table).
     const { boardInBreadboard: _plugged, ...rest } = layout;
     void _plugged;
-    update({ ...(next && plugsIntoBreadboard(next) ? layout : rest), board: true }, next);
+    // A Nano, Pico or DevKitC goes into the breadboard (where there is room), as on a real bench; another board onto the table.
+    const col = next && breadboardShown && !layout.parts.some((p) => p.kind === 'chassis') ? freeBoardColumn(rest, next) : undefined;
+    update({ ...rest, board: true, ...(col !== undefined ? { boardInBreadboard: { col } } : {}) }, next);
     setSelected(BOARD_ID);
     setNotice(`${next?.name.replace(/\s*\(.*\)$/, '') ?? 'Board'} on the bench. Your program is now for this board; wires to pins it does not have are shown as problems.`);
   };

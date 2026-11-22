@@ -23,6 +23,7 @@ import {
 } from '@tariro-studio/core';
 import { buildToolbox, DRONE_STARTER, droneToolbox, flightToWorkspace } from '@tariro-studio/extensions';
 import { blocklyTheme } from '../blockly/theme';
+import { keepPaletteOpen } from '../blockly/palette';
 import { registry } from '../registry';
 import type { ThemeName } from '../ui/theme';
 import { Octagon, Play, RotateCcw, Square, TriangleAlert } from '../ui/icons';
@@ -181,6 +182,7 @@ export default function DroneStudio({ drone, onChange, theme, level, board }: Pr
       grid: { spacing: 24, length: 2, colour: theme === 'light' ? '#d9dce2' : '#2c3039', snap: false },
     });
     ws.current = w;
+    const stopPalette = keepPaletteOpen(w);
     Blockly.Events.disable();
     try {
       Blockly.serialization.workspaces.load((latest.current.drone?.workspace ?? DRONE_STARTER) as object, w);
@@ -195,6 +197,7 @@ export default function DroneStudio({ drone, onChange, theme, level, board }: Pr
     resize.observe(blocksHost.current);
     return () => {
       resize.disconnect();
+      stopPalette();
       w.dispose();
       ws.current = null;
     };

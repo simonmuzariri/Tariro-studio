@@ -317,11 +317,56 @@ export function boardHoles(layout: CircuitLayout, board: BoardDefinition): Map<s
   return out;
 }
 
+/**
+ * Every hole a plugged-in board's pins fill: both rows, every column it spans (these boards have a
+ * pin in each; pins with nothing wireable, such as VIN or RUN, fill their holes too).
+ */
+export function boardFilledHoles(layout: CircuitLayout, board: BoardDefinition): string[] {
+  const rows = BREADBOARD_ROWS[benchModel(board)];
+  if (!layout.boardInBreadboard || !rows) return [];
+  const out: string[] = [];
+  for (let i = 0; i < boardSpan(board); i++) for (const r of [rows.top, rows.bottom]) out.push(`bb:${ROWS[r]}${layout.boardInBreadboard.col + i}`);
+  return out;
+}
+
 /** Columns a plugged-in board's pins take. */
 export function boardSpan(board: BoardDefinition): number {
   const pins = benchPins(board) ?? [];
   const xs = pins.map((p) => p.x);
   return xs.length ? Math.round((Math.max(...xs) - Math.min(...xs)) / PITCH) + 1 : 0;
+}
+
+/** Holes a board in the breadboard at `col` would take, if none of them is used by a part or a wire (and it fits); else undefined. */
+function boardFitsAt(layout: CircuitLayout, board: BoardDefinition, col: number): boolean {
+  const holes = boardFilledHoles({ ...layout, boardInBreadboard: { col } }, board);
+  if (!holes.length || col < 1 || col + boardSpan(board) - 1 > columnsOf(layout)) return false;
+  const busy = occupiedHoles(layout);
+  for (const w of layout.wires) for (const end of [w.from, w.to]) busy.add(end);
+  return holes.every((h) => !busy.has(h));
+}
+
+/**
+ * Where to plug the board in when it is put on the breadboard: the free columns nearest the right
+ * end (as you would leave the rest of the breadboard for the circuit), or undefined if no place fits.
+ */
+export function freeBoardColumn(layout: CircuitLayout, board: BoardDefinition): number | undefined {
+  if (!plugsIntoBreadboard(board)) return undefined;
+  for (let col = columnsOf(layout) - boardSpan(board) + 1; col >= 1; col--) if (boardFitsAt(layout, board, col)) return col;
+  return undefined;
+}
+
+/** The free columns whose position is nearest to where the board was dropped (bench millimetres), if any fit. */
+export function nearestBoardColumn(layout: CircuitLayout, board: BoardDefinition, at: { x: number; z: number }): number | undefined {
+  let best: number | undefined;
+  let bestD = Infinity;
+  const others = { ...layout, boardInBreadboard: undefined };
+  for (let col = 1; col <= columnsOf(layout) - boardSpan(board) + 1; col++) {
+    if (!boardFitsAt(others, board, col)) continue;
+    const p = boardPlacement({ ...layout, boardInBreadboard: { col } }, board);
+    const d = Math.hypot(p.x - at.x, p.z - at.z);
+    if (d < bestD) [best, bestD] = [col, d];
+  }
+  return best;
 }
 
 /** Where the board is for this layout: on the table, on the robot car's deck, or plugged into the breadboard. */
@@ -527,16 +572,20 @@ export function analyseLayout(layout: CircuitLayout, board: BoardDefinition): La
   if (inBreadboard) {
     const offEdge = [...inBreadboard.values()].some((h) => Number(/\d+$/.exec(h)![0]) > cols);
     if (offEdge) problems.push({ message: `${board.name} hangs off the end of the breadboard. Move it along, or use the full-size breadboard.`, severity: 'error' });
-    else
-      for (const [pin, h] of inBreadboard) {
+    else {
+      // Every hole it fills (pins with nothing wireable too): a leg cannot go in there as well.
+      for (const h of boardFilledHoles(layout, board)) {
         const other = holeOwner.get(h);
         if (other) problems.push({ id: other, message: `A leg is pushed into the hole ${h.slice(3)}, where a pin of ${board.name} already is.`, severity: 'error' });
         holeOwner.set(h, 'board');
+      }
+      for (const [pin, h] of inBreadboard) {
         used.add(h);
         used.add(`pin:${pin}`);
         uf.union(h, stripOf(h));
         uf.union(`pin:${pin}`, h);
       }
+    }
   }
   const validPins = new Set(benchConnectors(board).map((p) => `pin:${p}`));
   for (const w of layout.wires) {
@@ -731,6 +780,14 @@ export function layoutFromCircuit(circuit: Circuit, board: BoardDefinition): Bui
   let col = 1;
   let n = 0;
   const id = (k: string) => `${k}-${++n}`;
+  // A board with its pins underneath goes into the breadboard, as on a real bench: a full-size one,
+  // the board at the right end and the circuit to its left.
+  const plugged = plugsIntoBreadboard(board);
+  if (plugged) {
+    layout.breadboardSize = 'full';
+    layout.boardInBreadboard = { col: FULL_COLUMNS - boardSpan(board) + 1 };
+  }
+  const lastCol = plugged ? FULL_COLUMNS - boardSpan(board) - 1 : COLUMNS;
   const pinOf = (node: string) => {
     if (node === '5V' || node === 'GND' || node === '3V3') return node;
     const d = Number(node.slice(1));
@@ -755,7 +812,7 @@ export function layoutFromCircuit(circuit: Circuit, board: BoardDefinition): Bui
     }
     wire(hole, `bb:top+${parseHole(hole)!.col}`, WIRE_COLOURS[0]);
   };
-  const fits = (width: number) => col + width - 1 <= COLUMNS;
+  const fits = (width: number) => col + width - 1 <= lastCol;
   const onBoard = new Set(boardPinOrder(board));
   /** A part on a pin this board has no header pin for cannot be wired on the bench. */
   const offBoard = (...nodes: string[]) => nodes.some((nd) => !onBoard.has(pinOf(nd)));
@@ -816,6 +873,32 @@ export function layoutFromCircuit(circuit: Circuit, board: BoardDefinition): Bui
   // Building from the blocks puts the board on the bench, and the breadboard when a part needs it.
   layout.board = true;
   if (breadboardInUse(layout)) layout.breadboard = true;
+  if (plugged) {
+    layout.breadboard = true;
+    // Wires to the board start in a free hole of the pin's strip, as you would wire it.
+    const holes = boardHoles(layout, board)!;
+    const taken = new Set<string>();
+    const freeHole = (pin: string): string | undefined => {
+      const h = holes.get(pin);
+      if (!h) return undefined;
+      const [row, c] = [ROWS.indexOf(h[3]!), h.slice(4)];
+      const side = row < 5 ? [0, 1, 2, 3, 4] : [9, 8, 7, 6, 5];
+      for (const r of side) {
+        const hole = `bb:${ROWS[r]}${c}`;
+        if (r !== row && !taken.has(hole)) {
+          taken.add(hole);
+          return hole;
+        }
+      }
+      return undefined;
+    };
+    for (const w of layout.wires)
+      for (const end of ['from', 'to'] as const)
+        if (w[end].startsWith('pin:')) {
+          const hole = freeHole(w[end].slice(4));
+          if (hole) w[end] = hole;
+        }
+  }
   return { layout, skipped };
 }
 

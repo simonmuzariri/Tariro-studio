@@ -1,7 +1,7 @@
 import * as Blockly from 'blockly';
 
 // Bright, friendly colours; each keeps at least 3:1 contrast with the bold white block text.
-const COLOURS = {
+export const COLOURS = {
   events: '#cc8400',
   loop: '#d4661a',
   logic: '#2f9a5a',

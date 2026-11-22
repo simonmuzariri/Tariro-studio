@@ -1,6 +1,7 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import * as Blockly from 'blockly';
+import { keepPaletteOpen } from './palette';
 import { LocateFixed, Redo2, Search, Undo2, X, ZoomIn, ZoomOut } from '../ui/icons';
 import { debug } from '../debug/debugger';
 import type { BoardDefinition, ExperienceLevel, GeneratedProgram, WorkspaceJson } from '@tariro-studio/core';
@@ -149,6 +150,10 @@ export const BlockWorkspace = forwardRef<BlockWorkspaceHandle, Props>(function B
   currentBoard = board;
   const [scale, setScale] = useState(START_SCALE);
   const [query, setQuery] = useState('');
+  const searchingRef = useRef(false);
+  useLayoutEffect(() => {
+    searchingRef.current = query.trim() !== '';
+  });
   const searchInput = useRef<HTMLInputElement>(null);
   const extensionKey = extensions.join(',');
 
@@ -200,6 +205,8 @@ export const BlockWorkspace = forwardRef<BlockWorkspaceHandle, Props>(function B
       timer = setTimeout(() => alive && callbacks.current.onChange(save(), 'edit'), 120);
     });
     callbacks.current.onChange(save(), 'load');
+    // The palette stays open beside the categories (not while search results are showing).
+    const stopPalette = keepPaletteOpen(workspace, () => searchingRef.current);
 
     const resize = new ResizeObserver(() => Blockly.svgResize(workspace));
     resize.observe(host.current);
@@ -207,6 +214,7 @@ export const BlockWorkspace = forwardRef<BlockWorkspaceHandle, Props>(function B
       alive = false;
       clearTimeout(timer);
       resize.disconnect();
+      stopPalette();
       unsubscribe();
       if (mainWorkspace === workspace) mainWorkspace = null;
       workspace.dispose();
@@ -254,7 +262,9 @@ export const BlockWorkspace = forwardRef<BlockWorkspaceHandle, Props>(function B
 
   const clearSearch = useCallback(() => {
     setQuery('');
-    ws.current?.getFlyout()?.hide();
+    // Back to the palette: the first category's blocks.
+    searchingRef.current = false;
+    (ws.current?.getToolbox() as Blockly.Toolbox | null)?.selectItemByPosition(0);
   }, []);
 
   /** Zoom with a short glide instead of a jump. */

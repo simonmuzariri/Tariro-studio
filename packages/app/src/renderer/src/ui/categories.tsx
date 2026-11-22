@@ -1,7 +1,9 @@
-import { Blocks, Bluetooth, Brain, Eye, Move, Music, ScanEye, Bot, Calculator, CircuitBoard, Cog, Component, Flag, Monitor, Puzzle, Radar, Repeat, Terminal, Type, Variable, Wifi, type IconType } from './icons';
+import { Blocks, Bluetooth, Drone, Brain, Eye, Move, Music, ScanEye, Bot, Calculator, CircuitBoard, Cog, Component, Flag, Monitor, Puzzle, Radar, Repeat, Terminal, Type, Variable, Wifi, type IconType } from './icons';
 
 /** One icon per toolbox category (by category id) and per extension pack (by extension id). */
 const ICONS: Record<string, IconType> = {
+  drone: Drone,
+  'drone-start': Drone,
   events: Flag,
   control: Repeat,
   operators: Calculator,

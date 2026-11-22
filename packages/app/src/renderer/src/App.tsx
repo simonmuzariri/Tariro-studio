@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { Box, Camera, ChevronDown, Drone, Mic, CircleX, Code, Copy, FileCode2, GraduationCap, Languages, Minus, Moon, Octagon, Palette, Pencil, Square, Sun, Upload, TriangleAlert, Usb, X, Zap } from './ui/icons';
+import { Box, Camera, ChevronDown, Drone, Home, Mic, CircleX, Code, Copy, FileCode2, GraduationCap, Languages, Minus, Moon, Octagon, Palette, Pencil, Square, Sun, Upload, TriangleAlert, Usb, X, Zap } from './ui/icons';
 import {
   BOARDS,
   blockForLine,
@@ -18,8 +18,7 @@ import {
   parseHex,
   wiringGuide,
   runsOnAvrSim,
-  type GeneratedProgram,
-} from '@tariro-studio/core';
+  type GeneratedProgram, DEFAULT_BOARD_ID } from '@tariro-studio/core';
 import { BlockWorkspace, type BlockWorkspaceHandle } from './blockly/BlockWorkspace';
 import { CodePane } from './code/CodePane';
 import { BuildBar } from './hardware/BuildBar';
@@ -58,6 +57,7 @@ import { LearnPanel } from './learn/LearnPanel';
 import { learning, useLearning } from './learn/learning';
 import { ReportDialog } from './learn/ReportDialog';
 import { HistoryDialog } from './project/HistoryDialog';
+import { StartScreen, type StartCard, type StartChoice } from './StartScreen';
 import { DiagnoseDialog } from './debug/Diagnose';
 import { debug } from './debug/debugger';
 import { t } from './i18n';
@@ -99,11 +99,22 @@ export function App() {
    * Coding mode, as in other block-based studios: Stage (sprites and the board together, run from
    * this computer), Upload (the program goes onto the board) or Python (on this computer).
    */
-  const [mode, setMode] = useStoredChoice<'stage' | 'upload' | 'python' | 'drone'>('tariro.mode', ['stage', 'upload', 'python', 'drone'], 'upload');
+  const [storedMode, setMode] = useStoredChoice<'stage' | 'upload' | 'python' | 'drone'>('tariro.mode', ['stage', 'upload', 'python', 'drone'], 'upload');
+  /**
+   * The environment chosen on the start page: each shows only its own modes. Blocks: Stage and
+   * Upload; C++: the code for the board (Upload); Python and Drones: their own studio.
+   */
+  const [env, setEnv] = useStoredChoice<StartChoice>('tariro.env', ['blocks', 'cpp', 'python', 'drone'], 'blocks');
+  const ENV_MODES: Record<StartChoice, Array<'stage' | 'upload' | 'python' | 'drone'>> = { blocks: ['stage', 'upload'], cpp: ['upload'], python: ['python'], drone: ['drone'] };
+  const mode = ENV_MODES[env].includes(storedMode) ? storedMode : ENV_MODES[env][0]!;
+  /** The start page opened again from Home. */
+  const [homeOpen, setHomeOpen] = useState(false);
   const [bench, setBench] = useState(false);
   useEffect(() => window.studio.window.onState((s) => setMaximized(s.maximized)), []);
   const proj = useProject(__APP_VERSION__, workspaceArea);
   const { project } = proj;
+  /** The project the app opened with: the start screen shows only for it. */
+  const [startProjectId] = useState(project.id);
   const boardId = project.board;
   const setBoardId = proj.setBoard;
   const workspace = project.workspace ?? EMPTY_WORKSPACE;
@@ -144,6 +155,8 @@ export function App() {
     camera.askConsent = () => new Promise<boolean>((resolve) => setCameraAsk(() => resolve));
   }, []);
   const [askConvert, setAskConvert] = useState(false);
+  /** The start screen, shown when the app opens (not when it was opened with a project file). */
+  const [showStart, setShowStart] = useState(true);
   /** The lessons panel (9a) and the report dialog (9c). */
   const learn = useLearning();
   const [reporting, setReporting] = useState(false);
@@ -207,6 +220,34 @@ export function App() {
     () => (language === 'micropython' ? generateMicroPython : generateArduino)(workspace, board, registry, { serialBaud: project.serial.baud }),
     [language, workspace, board, project.serial.baud],
   );
+
+  const chooseStart = (card: StartCard) => {
+    setShowStart(false);
+    setHomeOpen(false);
+    // Stage is Blocks, straight into Stage mode.
+    const choice: StartChoice = card === 'stage' ? 'blocks' : card;
+    setEnv(choice);
+    if (card === 'stage') {
+      if (codeMode) proj.actions.newProject();
+      return setMode('stage');
+    }
+    if (choice === 'python') return setMode('python');
+    if (choice === 'drone') return setMode('drone');
+    setMode('upload');
+    setBench(false);
+    // Blocks on a project written as code: a fresh project with blocks (the code project stays as it was saved).
+    if (choice === 'blocks' && codeMode) proj.actions.newProject();
+    if (choice === 'cpp' && !codeMode)
+      // A fresh project in Arduino C++ (on a board that has it), starting from the code an empty program makes.
+      proj.actions.newCodeProject((fresh) => {
+        const b = getBoard(fresh.board).languages.includes('arduino') ? getBoard(fresh.board) : getBoard(DEFAULT_BOARD_ID);
+        const g = generateArduino(fresh.workspace ?? {}, b, registry, { serialBaud: fresh.serial.baud });
+        return { board: b.id, code: g.code.replace(/^ \* Edit the blocks:.*$/m, ' * Write your program here.'), extensions: g.extensions };
+      });
+  };
+  // Shown when the app opens; not once a project has been opened (a .tsp file opened with the app, a recent one, or
+  // work recovered after a crash). Work to recover is offered first: the start screen waits until that is answered.
+  const startVisible = showStart && project.id === startProjectId && !proj.path && proj.recoveryChecked && proj.recoverable.length === 0 && !proj.confirm;
   // A loaded project may use blocks from an extension it did not list; keep those in the toolbox too.
   const activeExtensions = useMemo(
     () => [...new Set([...project.extensions, ...program.extensions])].sort(),
@@ -449,6 +490,9 @@ export function App() {
         </div>
       </header>
       <div className="toolbar" role="toolbar" aria-label="Project">
+        <button type="button" className="btn tb-btn home-btn" onClick={() => setHomeOpen(true)} data-tip="Home: choose Blocks, C++, Python or Drones" aria-label="Home" data-testid="home-button">
+          <Home className="icon" aria-hidden="true" />
+        </button>
         <FileMenu
           recent={proj.recent}
           onNew={proj.actions.newProject}
@@ -456,6 +500,7 @@ export function App() {
           onOpenRecent={proj.actions.openPath}
           onExample={(ex) => {
             proj.actions.openExample(ex);
+            setEnv('blocks'); // examples are block projects
             if (ex.opensIn) setMode(ex.opensIn);
           }}
           onSave={proj.actions.save}
@@ -544,7 +589,9 @@ export function App() {
           </button>
         )}
         <span className="tb-sep" />
+        {ENV_MODES[env].length > 1 ? (
         <div className="segmented mode-switch" role="tablist" aria-label="Coding mode">
+          <span className="mode-label">Mode</span>
           <button type="button" role="tab" aria-selected={mode === 'stage'} className={mode === 'stage' ? 'on stage' : ''} onClick={() => setMode('stage')} data-tip="Stage: sprites, sounds and the board together, run from this computer" data-testid="mode-stage">
             <Palette className="icon" aria-hidden="true" />
             Stage
@@ -564,15 +611,13 @@ export function App() {
             <Upload className="icon" aria-hidden="true" />
             Upload
           </button>
-          <button type="button" role="tab" aria-selected={mode === 'python'} className={mode === 'python' ? 'on' : ''} onClick={() => setMode('python')} data-tip="Python on this computer, with the board through the tariro module" data-testid="mode-python">
-            <FileCode2 className="icon" aria-hidden="true" />
-            Python
-          </button>
-          <button type="button" role="tab" aria-selected={mode === 'drone'} className={mode === 'drone' ? 'on' : ''} onClick={() => setMode('drone')} data-tip="Drone: program a drone with blocks and fly it in the simulator" data-testid="mode-drone">
-            <Drone className="icon" aria-hidden="true" />
-            Drone
-          </button>
         </div>
+        ) : (
+          <span className="env-badge" data-testid="env-badge" data-env={env}>
+            {env === 'cpp' ? <Code className="icon" aria-hidden="true" /> : env === 'python' ? <FileCode2 className="icon" aria-hidden="true" /> : <Drone className="icon" aria-hidden="true" />}
+            {env === 'cpp' ? 'C++' : env === 'python' ? 'Python' : 'Drones'}
+          </span>
+        )}
       </div>
       {estop && (
         <div className="estop-banner" role="alert" data-testid="estop-banner">
@@ -825,6 +870,21 @@ export function App() {
           circuit={simulation.sim.circuit.parts}
           onClose={() => setReporting(false)}
           onSaved={(message, ok) => setReportNote({ message, ok })}
+        />
+      )}
+      {(startVisible || homeOpen) && (
+        <StartScreen
+          onChoose={chooseStart}
+          fromHome={homeOpen}
+          onContinue={() => {
+            setShowStart(false);
+            setHomeOpen(false);
+          }}
+          onOpen={() => {
+            setShowStart(false);
+            setHomeOpen(false);
+            proj.actions.open();
+          }}
         />
       )}
       {historyOpen && <HistoryDialog projectId={project.id} projectName={project.name} dirty={proj.dirty} onRestore={(at) => void proj.actions.restoreVersion(at)} onClose={() => setHistoryOpen(false)} />}

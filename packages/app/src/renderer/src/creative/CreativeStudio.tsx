@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as Blockly from 'blockly';
-import { Brain, Flag, ImagePlus, Octagon, Plus, Trash2, X } from '../ui/icons';
+import { Blocks as BlocksIcon, Brain, Flag, ImagePlus, Music, Octagon, Palette, Play, Plus, Trash2, X } from '../ui/icons';
 import {
   BACKDROPS,
   CHARACTERS,
+  SOUNDS,
   COSTUMES,
   CreativeRuntime,
   STAGE_HEIGHT,
@@ -19,6 +20,7 @@ import {
 } from '@tariro-studio/core';
 import { buildToolbox, stageBoardHandlers, stageBoardToolbox } from '@tariro-studio/extensions';
 import { blocklyTheme } from '../blockly/theme';
+import { keepPaletteOpen } from '../blockly/palette';
 import { registry } from '../registry';
 import { AddExtensionButton } from '../ui/AddExtensionButton';
 import type { ThemeName } from '../ui/theme';
@@ -92,6 +94,8 @@ function randomSpot() {
 /** Creative Studio: sprites, costumes, backdrops and sounds, programmed with event blocks. */
 export default function CreativeStudio({ stage, onChange, theme, board, extensions, level, port, blocked, onAddExtension, ai, onOpenAi, gesture, sound, onOpenTrainer }: Props) {
   const [selected, setSelected] = useState<string | null>(stage.sprites[0]?.id ?? null);
+  /** The tab above the editor: the sprite's blocks, its costumes, or the sounds. */
+  const [tab, setTab] = useState<'blocks' | 'costumes' | 'sounds'>('blocks');
   const sprite = stage.sprites.find((s) => s.id === selected) ?? stage.sprites[0];
   const [running, setRunning] = useState(false);
   const [problems, setProblems] = useState<CreativeProblem[]>([]);
@@ -171,6 +175,7 @@ export default function CreativeStudio({ stage, onChange, theme, board, extensio
       grid: { spacing: 24, length: 2, colour: theme === 'light' ? '#d9dce2' : '#2c3039', snap: false },
     });
     ws.current = w;
+    const stopPalette = keepPaletteOpen(w);
     w.registerButtonCallback('tariro-ai-train', () => settings.current.onOpenAi?.());
     w.registerButtonCallback('tariro-ai-gestures', () => settings.current.onOpenTrainer?.('gesture'));
     w.registerButtonCallback('tariro-ai-sounds', () => settings.current.onOpenTrainer?.('sound'));
@@ -184,6 +189,7 @@ export default function CreativeStudio({ stage, onChange, theme, board, extensio
     resize.observe(blocksHost.current);
     return () => {
       resize.disconnect();
+      stopPalette();
       w.dispose();
       ws.current = null;
       wsSprite.current = null;
@@ -440,9 +446,89 @@ export default function CreativeStudio({ stage, onChange, theme, board, extensio
 
   return (
     <section className="cs" data-testid="creative-studio" aria-label="Creative Studio">
-      <div className="cs-blocks-wrap">
-        <div className="cs-blocks" ref={blocksHost} data-testid="cs-blocks" />
-        {onAddExtension && <AddExtensionButton onClick={onAddExtension} />}
+      <div className="cs-main">
+        <div className="cs-tabs" role="tablist" aria-label="Sprite">
+          {(
+            [
+              ['blocks', BlocksIcon, 'Blocks'],
+              ['costumes', Palette, 'Costumes'],
+              ['sounds', Music, 'Sounds'],
+            ] as const
+          ).map(([id, Icon, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              className={tab === id ? 'on' : ''}
+              onClick={() => {
+                setTab(id);
+                // Blockly measures itself again once it is showing.
+                if (id === 'blocks') requestAnimationFrame(() => ws.current && Blockly.svgResize(ws.current));
+              }}
+              data-testid={`cs-tab-${id}`}
+            >
+              <Icon className="icon" aria-hidden="true" />
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="cs-blocks-wrap" hidden={tab !== 'blocks'}>
+          <div className="cs-blocks" ref={blocksHost} data-testid="cs-blocks" />
+          {onAddExtension && <AddExtensionButton onClick={onAddExtension} />}
+        </div>
+        {tab === 'costumes' && (
+          <div className="cs-pane" data-testid="cs-costumes">
+            {sprite ? (
+              <>
+                <p className="cs-pane-note">
+                  {sprite.name}’s costumes. Click one to wear it now; the <b>switch costume</b> and <b>next costume</b> blocks change it while the program runs.
+                </p>
+                <ul className="cs-costumes">
+                  {sprite.costumes.map((id, i) => {
+                    const c = costumeById(id);
+                    if (!c) return null;
+                    const on = i === Math.min(sprite.costume, sprite.costumes.length - 1);
+                    return (
+                      <li key={id}>
+                        <button type="button" className={`cs-costume${on ? ' on' : ''}`} onClick={() => updateSprite(sprite.id, { costume: i })} aria-pressed={on} data-testid={`cs-costume-${id}`}>
+                          <span className="cs-costume-n">{i + 1}</span>
+                          <img src={artSrc(c)} alt="" draggable={false} />
+                          <span>{c.name}</span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
+            ) : (
+              <p className="cs-pane-note">Add a sprite first: its costumes show here.</p>
+            )}
+          </div>
+        )}
+        {tab === 'sounds' && (
+          <div className="cs-pane" data-testid="cs-sounds">
+            <p className="cs-pane-note">
+              Sounds every sprite can play. Listen to one here; the <b>play sound</b> blocks play it in your program.
+            </p>
+            <ul className="cs-sounds">
+              {SOUNDS.map((snd) => (
+                <li key={snd.id} className="cs-sound">
+                  <span className="cs-sound-icon" aria-hidden="true">
+                    <Music className="icon" />
+                  </span>
+                  <span className="cs-sound-name">
+                    <b>{snd.name}</b>
+                    <small>{snd.seconds.toFixed(2)} s</small>
+                  </span>
+                  <button type="button" className="btn small" onClick={() => playSound(snd.id)} aria-label={`Play ${snd.name}`} data-testid={`cs-play-${snd.id}`}>
+                    <Play className="icon sm" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
       <aside className="cs-side">
         <div className="cs-stage-bar">

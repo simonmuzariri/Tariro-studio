@@ -50,6 +50,8 @@ export function useProject(appVersion: string, thumbnailArea: () => ThumbnailAre
   });
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [recoverable, setRecoverable] = useState<RecoverableProject[]>([]);
+  /** Whether the check for work to recover (after a crash) has come back. */
+  const [recoveryChecked, setRecoveryChecked] = useState(false);
   const [recent, setRecent] = useState<RecentProject[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -92,7 +94,16 @@ export function useProject(appVersion: string, thumbnailArea: () => ThumbnailAre
 
   useEffect(() => {
     refreshRecent();
-    window.studio.project.recoverable().then(setRecoverable, () => setRecoverable([]));
+    window.studio.project.recoverable().then(
+      (r) => {
+        setRecoverable(r);
+        setRecoveryChecked(true);
+      },
+      () => {
+        setRecoverable([]);
+        setRecoveryChecked(true);
+      },
+    );
   }, [refreshRecent]);
 
   // Autosave for crash recovery: every 30 s while there are unsaved changes, and when the window loses focus.
@@ -236,6 +247,18 @@ export function useProject(appVersion: string, thumbnailArea: () => ThumbnailAre
 
   const actions = {
     newProject: () => guard(() => load(starter(docRef.current.project.board, appVersion), null), 'starting a new project'),
+    /**
+     * A new project written in Arduino C++ from the start (the start screen's C++): `program` gives
+     * the code (and the packs it uses) for a fresh project on the board it chooses.
+     */
+    newCodeProject: (program: (fresh: Project) => { board: string; code: string; extensions: string[] }) =>
+      guard(() => {
+        const fresh = starter(docRef.current.project.board, appVersion);
+        const { board, code, extensions } = program(fresh);
+        const { workspace: _w, ...rest } = { ...fresh, board };
+        void _w;
+        load({ ...rest, language: 'arduino', mode: 'code', code, extensions: [...new Set([...rest.extensions, ...extensions])].sort() }, null);
+      }, 'starting a new project'),
     open: () => guard(() => void window.studio.project.openDialog().then(openResult), 'opening another project'),
     openPath: (path: string) => guard(() => void window.studio.project.open(path).then(openResult), 'opening another project'),
     openExample: (ex: ExampleProject) =>
@@ -319,6 +342,7 @@ export function useProject(appVersion: string, thumbnailArea: () => ThumbnailAre
     confirm,
     cancelConfirm: () => setConfirm(null),
     recoverable,
+    recoveryChecked,
     recent,
     error,
     clearError: () => setError(null),
