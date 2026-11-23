@@ -9,6 +9,7 @@
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
   allHoles,
   benchConnectors,
@@ -60,6 +61,7 @@ import { buildMalkonEsp32Board } from './malkonEsp32Model';
 import { buildMotor } from './motorModel';
 import { buildServoModel } from './servoModel';
 import { buildBattery, buildModule, encoderDisc } from './moduleModels';
+import { buildColourSensor, buildLcd, buildPump, buildSoilPot } from './tableModels';
 import { buildBoardModel } from './boardModels';
 import { buildArduinoBoard } from './arduinoModel';
 import { buildSmrsBoard } from './smrsModel';
@@ -232,8 +234,15 @@ export class BenchScene {
     this.controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
     this.controls.addEventListener('change', () => this.requestRender());
 
+    // Reflections: a neutral studio room for metal to mirror, so tinned header pins, nickel USB shells,
+    // screw terminals and gold contacts look like metal (with nothing to reflect, metal renders nearly black).
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.6;
+    pmrem.dispose();
+
     // Light: soft sky fill and one key light with shadows, like a desk lamp.
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x404858, 1.6));
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x404858, 1.2));
     const key = new THREE.DirectionalLight(0xffffff, 2.2);
     key.position.set(-80, 220, 140);
     key.castShadow = true;
@@ -242,7 +251,8 @@ export class BenchScene {
     key.shadow.bias = -0.0005;
     this.scene.add(key);
 
-    this.table = new THREE.Mesh(new THREE.PlaneGeometry(2400, 2400), new THREE.MeshStandardMaterial({ roughness: 0.92 }));
+    // The table is matte: it takes only a little of the room's reflection (metal parts take all of it).
+    this.table = new THREE.Mesh(new THREE.PlaneGeometry(2400, 2400), new THREE.MeshStandardMaterial({ roughness: 0.92, envMapIntensity: 0.15 }));
     this.table.rotation.x = -Math.PI / 2;
     this.table.receiveShadow = true;
     this.scene.add(this.table);
@@ -713,13 +723,14 @@ export class BenchScene {
     );
     const body = new THREE.Mesh(
       new THREE.BoxGeometry(BB_W, BB_H, BB_D),
+      // White ABS plastic: a soft sheen from the room, no more.
       [
-        new THREE.MeshStandardMaterial({ color: 0xe9e6dd, roughness: 0.7 }),
-        new THREE.MeshStandardMaterial({ color: 0xe9e6dd, roughness: 0.7 }),
-        new THREE.MeshStandardMaterial({ map: top, roughness: 0.65 }),
-        new THREE.MeshStandardMaterial({ color: 0xe9e6dd }),
-        new THREE.MeshStandardMaterial({ color: 0xe9e6dd, roughness: 0.7 }),
-        new THREE.MeshStandardMaterial({ color: 0xe9e6dd, roughness: 0.7 }),
+        new THREE.MeshStandardMaterial({ color: 0xe9e6dd, roughness: 0.7, envMapIntensity: 0.35 }),
+        new THREE.MeshStandardMaterial({ color: 0xe9e6dd, roughness: 0.7, envMapIntensity: 0.35 }),
+        new THREE.MeshStandardMaterial({ map: top, roughness: 0.65, envMapIntensity: 0.35 }),
+        new THREE.MeshStandardMaterial({ color: 0xe9e6dd, envMapIntensity: 0.35 }),
+        new THREE.MeshStandardMaterial({ color: 0xe9e6dd, roughness: 0.7, envMapIntensity: 0.35 }),
+        new THREE.MeshStandardMaterial({ color: 0xe9e6dd, roughness: 0.7, envMapIntensity: 0.35 }),
       ],
     );
     body.position.set(cx, BB_H / 2, 0);
@@ -850,8 +861,8 @@ export class BenchScene {
     box(34, 3.2, 8.5, cx + 6, PCB_Y + PCB_T + 1.6, BOARD_Z + 6, 0x161616);
     box(12, 11, 16, cx - w / 2 + 5, PCB_Y + PCB_T + 5.5, BOARD_Z - d / 2 + 9, 0xc8ccd2, 0.85);
     box(9, 11, 13, cx - w / 2 + 5, PCB_Y + PCB_T + 5.5, BOARD_Z + d / 2 - 12, 0x1a1a1a);
-    // Header strips with gold pins (one strip per group of pins).
-    const gold = new THREE.MeshStandardMaterial({ color: 0xd4af37, metalness: 0.9, roughness: 0.3 });
+    // Header strips with tinned pins (one strip per group of pins).
+    const gold = new THREE.MeshStandardMaterial({ color: 0xd6d7d3, metalness: 1, roughness: 0.22 });
     const pinGeo = new THREE.BoxGeometry(0.64, 0.4, 0.64);
     for (const p of order) {
       const pos = pinPosition(this.board, `pin:${p}`)!;
@@ -864,7 +875,8 @@ export class BenchScene {
     this.requestRender();
   }
 
-  private legMaterial = new THREE.MeshStandardMaterial({ color: 0xc8c8c8, metalness: 0.9, roughness: 0.3 });
+  // Component legs: tinned copper wire.
+  private legMaterial = new THREE.MeshStandardMaterial({ color: 0xd2d3cf, metalness: 1, roughness: 0.25 });
 
   private makePart(p: PlacedPart): PartView {
     const group = new THREE.Group();
@@ -1049,6 +1061,32 @@ export class BenchScene {
         };
         break;
       }
+      case 'traffic-light': {
+        const view = buildModule('traffic-light', BB_H, tagModel, (e) => console.warn('The traffic light model did not load:', e));
+        group.add(view.group);
+        update = (s) => view.setLights?.(s?.lights ?? [0, 0, 0]);
+        break;
+      }
+      case 'soil-moisture': {
+        const view = buildModule('soil-moisture', BB_H, tagModel, (e) => console.warn('The soil sensor model did not load:', e));
+        group.add(view.group);
+        // Its probe stands in a pot of soil in front of the breadboard; two jumper wires join it to the board.
+        const pot = buildSoilPot(new THREE.Vector3(span / 2, 0, 72), tagModel, (e) => console.warn('The soil probe model did not load:', e));
+        pot.group.traverse((o) => (o.userData['partId'] = p.id));
+        group.add(pot.group);
+        [20.73, 23.27].forEach((z, i) => {
+          const from = view.toGroup(new THREE.Vector3(-3, 2.87, z));
+          const to = pot.pins[i]!;
+          const pts = [from, from.clone().add(new THREE.Vector3(0, 10, 0)), new THREE.Vector3((from.x + to.x) / 2, Math.max(from.y, to.y) + 16, (from.z + to.z) / 2), to.clone().add(new THREE.Vector3(0, 10, 0)), to];
+          add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'centripetal'), 40, 0.6, 8, false), mat(i ? 0xd8c7a0 : 0xd32f2f, { roughness: 0.45 }), 0, 0, 0);
+        });
+        update = (s) => {
+          const on = (s?.volts ?? 0) >= 3;
+          view.setLeds(on, on && (s?.level ?? 0) > 0);
+          pot.setMoisture(s?.input ?? 0.3);
+        };
+        break;
+      }
       case 'ir-obstacle':
       case 'ultrasonic':
       case 'speed-sensor': {
@@ -1206,6 +1244,48 @@ export class BenchScene {
       };
       tick = (dt) => motor.spin(speed, dt);
       turns = () => motor.turns();
+    } else if (p.kind === 'lcd' || p.kind === 'water-pump' || p.kind === 'colour-sensor') {
+      // On the table in front of the breadboard; jumper wires from its pins to the holes its legs are in.
+      const kind = p.kind;
+      const holes = legHoles(p) ?? PART_KINDS[kind].legs.map((_, i) => `bb:${ROWS[p.row]}${p.col + i}`);
+      const ends = holes.map((h) => {
+        const at = this.basePos(h) ?? { x: 0, z: 0 };
+        return new THREE.Vector3(at.x, BB_H, at.z);
+      });
+      const first = new THREE.Vector3(ends[0]!.x, 0, ends[0]!.z);
+      const rel = ends.map((e) => e.clone().sub(first));
+      group.position.copy(first);
+      const midX = (rel[0]!.x + rel[rel.length - 1]!.x) / 2;
+      const front = BB_D / 2 + this.bb.z - first.z;
+      const warn = (e: unknown) => console.warn(`The ${kind} model did not load:`, e);
+      const mod =
+        kind === 'lcd'
+          ? buildLcd(new THREE.Vector3(midX + 44, 0, front + 28), tagModel, warn)
+          : kind === 'water-pump'
+            ? buildPump(new THREE.Vector3(midX, 0, front + 44), tagModel, warn)
+            : buildColourSensor(new THREE.Vector3(midX, 0, front + 30), tagModel, warn);
+      mod.group.traverse((o) => (o.userData['partId'] = p.id));
+      group.add(mod.group);
+      const colours: Record<typeof kind, number[]> = {
+        lcd: [0x222222, 0xd32f2f, 0x1e88e5, 0xfdd835],
+        'water-pump': [0xd32f2f, 0x222222],
+        'colour-sensor': [0xfb8c00, 0xfdd835, 0x8d6e63, 0x222222, 0x8e24aa, 0x1e88e5, 0x43a047, 0xd32f2f],
+      };
+      mod.leads.forEach((lead, i) => {
+        const to = rel[i];
+        if (!to) return;
+        const from = lead.from;
+        const pts = [
+          from,
+          ...(lead.via ? [lead.via] : [from.clone().add(new THREE.Vector3(kind === 'lcd' ? -6 : 0, kind === 'lcd' ? 0 : -1, kind === 'lcd' ? 0 : -4))]),
+          new THREE.Vector3((from.x + to.x) / 2, Math.max(from.y, BB_H) + 14, (from.z + to.z) / 2),
+          new THREE.Vector3(to.x, BB_H + 6, to.z),
+          new THREE.Vector3(to.x, BB_H - 1.5, to.z),
+        ];
+        add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'centripetal'), 40, 0.6, 8, false), mat(colours[kind][i] ?? 0x888888, { roughness: 0.45 }), 0, 0, 0);
+      });
+      update = (s) => mod.update(s);
+      if (mod.tick) tick = (dt) => void mod.tick!(dt);
     } else if (p.kind === 'chassis') {
       const car = buildChassis((root) => {
         root.traverse((o) => (o.userData['partId'] = p.id));
@@ -1410,6 +1490,7 @@ export class BenchScene {
       const kind = this.layout.parts.find((p) => p.id === id)?.kind;
       if ((kind === 'buzzer' || kind === 'dc-motor') && (s?.level ?? 0) !== 0) anim = true;
       if (kind === 'speed-sensor' && (s?.amount ?? 0) > 0) anim = true; // the disc turns
+      if (kind === 'water-pump' && (s?.amount ?? 0) > 0) anim = true; // water pours from its tube
     }
     this.animating = anim;
     this.requestRender();

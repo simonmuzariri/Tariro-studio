@@ -7,7 +7,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { AvrBoard, CircuitSimulator, getBoard, parseHex, type Circuit } from '../src/index.js';
+import { AvrBoard, CircuitSimulator, getBoard, parseHex, SAMPLE_COLOURS, type Circuit } from '../src/index.js';
 
 const cli = (() => {
   const c = process.env['ARDUINO_CLI'] ?? 'arduino-cli';
@@ -19,7 +19,9 @@ function compile(code: string): Uint16Array {
   try {
     mkdirSync(join(dir, 'sketch'));
     writeFileSync(join(dir, 'sketch', 'sketch.ino'), code);
-    execFileSync(cli!, ['compile', '--fqbn', 'arduino:avr:uno', '--build-path', join(dir, 'build'), join(dir, 'sketch')], { stdio: 'ignore', timeout: 180_000 });
+    // The libraries the app ships (LiquidCrystal_I2C…), as the app compiles with them.
+    const libs = join(import.meta.dirname, '..', '..', '..', 'resources', 'arduino-libraries');
+    execFileSync(cli!, ['compile', '--fqbn', 'arduino:avr:uno', '--libraries', libs, '--build-path', join(dir, 'build'), join(dir, 'sketch')], { stdio: 'ignore', timeout: 180_000 });
     return parseHex(readFileSync(join(dir, 'build', 'sketch.ino.hex'), 'utf8'));
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -132,5 +134,50 @@ describe.skipIf(!cli)('typed C++ runs in the simulator', () => {
     const perSecond = out.trim().split(/\r?\n/).map(Number);
     expect(perSecond.length).toBe(3);
     for (const c of perSecond.slice(1)) expect(Math.abs(c - 100)).toBeLessThanOrEqual(2);
+  });
+
+  it('LiquidCrystal_I2C: the library’s own I²C bytes reach the LCD at 0x27 on A4/A5, and it shows the text', async () => {
+    const sim = new CircuitSimulator({ parts: [{ kind: 'lcd', id: 'lcd', label: 'LCD', gnd: 'GND', vcc: '5V', sda: 'D18', scl: 'D19' }] }, uno);
+    const avr = new AvrBoard(
+      compile('#include <Wire.h>\n#include <LiquidCrystal_I2C.h>\nLiquidCrystal_I2C lcd(0x27, 16, 2);\nvoid setup(){lcd.init();lcd.backlight();lcd.setCursor(2,0);lcd.print("Hello!");lcd.setCursor(0,1);lcd.print(millis() < 5000 ? "Tariro" : "late");}\nvoid loop(){}'),
+      sim,
+    );
+    // The library waits a second after power-up before it sets the controller up, as the HD44780 needs.
+    await avr.run(1600);
+    const s = sim.getState().parts['lcd']!;
+    expect(s.lcd!.lines).toEqual(['  Hello!        ', 'Tariro          ']);
+    expect(s.level).toBe(1);
+  });
+
+  it('LiquidCrystal_I2C at the wrong address: nothing answers and the LCD stays blank', async () => {
+    const sim = new CircuitSimulator({ parts: [{ kind: 'lcd', id: 'lcd', label: 'LCD', gnd: 'GND', vcc: '5V', sda: 'D18', scl: 'D19' }] }, uno);
+    const avr = new AvrBoard(compile('#include <Wire.h>\n#include <LiquidCrystal_I2C.h>\nLiquidCrystal_I2C lcd(0x3F, 16, 2);\nvoid setup(){lcd.init();lcd.backlight();lcd.print("Hello!");}\nvoid loop(){}'), sim);
+    await avr.run(1600);
+    expect(sim.getState().parts['lcd']!.lcd!.ready).toBe(false);
+  });
+
+  it('TCS3200: pulseIn times the square wave the filter selects, so a red card reads strongest on red', async () => {
+    const sim = new CircuitSimulator(
+      { parts: [{ kind: 'colour-sensor', id: 'c', label: 'Colour sensor', s0: 'D4', s1: 'D5', oe: 'GND', gnd: 'GND', s3: 'D11', s2: 'D10', out: 'D12', vcc: '5V' }] },
+      uno,
+    );
+    sim.setColour('c', SAMPLE_COLOURS['red']!);
+    let out = '';
+    const avr = new AvrBoard(
+      compile(
+        'long col(int s2,int s3){digitalWrite(10,s2);digitalWrite(11,s3);delay(5);return pulseIn(12,LOW,50000UL);}\n' +
+          'void setup(){Serial.begin(115200);pinMode(4,OUTPUT);pinMode(5,OUTPUT);pinMode(10,OUTPUT);pinMode(11,OUTPUT);pinMode(12,INPUT);digitalWrite(4,HIGH);digitalWrite(5,LOW);}\n' +
+          'void loop(){Serial.print(col(LOW,LOW));Serial.print(" ");Serial.print(col(HIGH,HIGH));Serial.print(" ");Serial.println(col(LOW,HIGH));delay(100);}',
+      ),
+      sim,
+      (t) => (out += t),
+    );
+    await avr.run(400);
+    const [r, g, b] = out.trim().split(/\r?\n/)[0]!.split(' ').map(Number) as [number, number, number];
+    // At 20 % a red card's red channel is about 14 kHz: a LOW half-period of about 35 µs.
+    expect(r).toBeGreaterThan(25);
+    expect(r).toBeLessThan(50);
+    expect(g).toBeGreaterThan(3 * r);
+    expect(b).toBeGreaterThan(3 * r);
   });
 });

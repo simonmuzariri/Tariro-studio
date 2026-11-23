@@ -240,6 +240,8 @@ export class LiveRun {
       },
       analogPin: (channel) => io.analogPin(channel),
       ...(io.distanceCm ? { distanceCm: (trig: number, echo: number) => io.distanceCm!(trig, echo) } : {}),
+      ...(io.i2cWrite ? { i2cWrite: (address: number, bytes: number[]) => io.i2cWrite!(address, bytes) } : {}),
+      ...(io.colourPulseUs ? { colourPulseUs: (pin: number) => io.colourPulseUs!(pin) } : {}),
     };
   }
 

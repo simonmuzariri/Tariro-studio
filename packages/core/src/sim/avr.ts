@@ -9,7 +9,7 @@
  * high. Input pins and the analog inputs read the circuit's voltages between slices. Serial output
  * goes to the Output tab.
  */
-import { AVRADC, AVRIOPort, AVRTimer, AVRUSART, CPU, PinState, adcConfig, avrInstruction, portBConfig, portCConfig, portDConfig, timer0Config, timer1Config, timer2Config, usart0Config } from 'avr8js';
+import { AVRADC, AVRIOPort, AVRTWI, AVRTimer, AVRUSART, CPU, PinState, adcConfig, avrInstruction, portBConfig, portCConfig, portDConfig, timer0Config, timer1Config, timer2Config, twiConfig, usart0Config, type TWIEventHandler } from 'avr8js';
 import type { LiveBoard } from '../live/firmata.js';
 
 export const AVR_FREQ = 16_000_000;
@@ -70,7 +70,43 @@ export type AvrCircuit = Pick<LiveBoard, 'digitalWrite' | 'analogWrite' | 'digit
   distanceCm?(trig: number, echo: number): number;
   /** Slot speed sensors wired to a pin: the disc's speed, its slots, and whether something is held in the slot. */
   slotSensors?(): Array<{ pin: number; rpm: number; slots: number; blocked: boolean }>;
+  /** I²C devices on the board's SDA and SCL (the LCD's backpack): does one answer at an address, and bytes written to it. */
+  i2cStart?(address: number): boolean;
+  i2cWrite?(address: number, bytes: number[]): boolean;
+  /** TCS3200 colour sensors: OUT's pin, the select pins (S0, S1, S2, S3, OE) and the frequency for their levels. */
+  colourSensors?(): Array<{ out: number; select: Array<{ pin: number } | { level: boolean }>; hz(levels: boolean[]): number }>;
 };
+
+/**
+ * The ATmega328P's TWI (I²C) as the bus sees it: the address byte of each transfer is answered by
+ * a device on the circuit or not (NACK, as with nothing there or the wrong address), and the bytes
+ * the program writes go to that device. Reads get 0xFF (no device here sends data yet).
+ */
+class TwiBus implements TWIEventHandler {
+  private address: number | undefined;
+  constructor(
+    private readonly twi: AVRTWI,
+    private readonly circuit: AvrCircuit,
+  ) {}
+  start(): void {
+    this.twi.completeStart();
+  }
+  stop(): void {
+    this.address = undefined;
+    this.twi.completeStop();
+  }
+  connectToSlave(addr: number, write: boolean): void {
+    const ack = write && !!this.circuit.i2cStart?.(addr);
+    this.address = ack ? addr : undefined;
+    this.twi.completeConnect(ack);
+  }
+  writeByte(value: number): void {
+    this.twi.completeWrite(this.address !== undefined && !!this.circuit.i2cWrite?.(this.address, [value]));
+  }
+  readByte(): void {
+    this.twi.completeRead(0xff);
+  }
+}
 
 /**
  * HC-SR04 timing (datasheet): 8 cycles of 40 kHz are sent after TRIG falls (about 0.45 ms before
@@ -101,6 +137,10 @@ export class AvrBoard {
   private readonly slotTurns = new Map<number, number>();
   /** When each TRIG pin went high (cycles). */
   private readonly trigSince = new Map<number, number>();
+  /** Colour sensors' OUT pins, which their square wave drives. */
+  private colourSensors: NonNullable<ReturnType<NonNullable<AvrCircuit['colourSensors']>>> = [];
+  /** OUT pins with a wave already running (its next edge is a clock event). */
+  private readonly waving = new Set<number>();
 
   constructor(
     program: Uint16Array,
@@ -111,6 +151,8 @@ export class AvrBoard {
     for (const cfg of [timer0Config, timer1Config, timer2Config]) new AVRTimer(this.cpu, cfg);
     this.ports = { B: new AVRIOPort(this.cpu, portBConfig), C: new AVRIOPort(this.cpu, portCConfig), D: new AVRIOPort(this.cpu, portDConfig) };
     this.adc = new AVRADC(this.cpu, adcConfig);
+    const twi = new AVRTWI(this.cpu, twiConfig, AVR_FREQ);
+    twi.eventHandler = new TwiBus(twi, circuit);
     const usart = new AVRUSART(this.cpu, usart0Config, AVR_FREQ);
     usart.onByteTransmit = (b) => onSerial(String.fromCharCode(b));
     // Time each pin spends high, for PWM.
@@ -147,6 +189,30 @@ export class AvrBoard {
     const us = (n: number) => Math.round((n / 1e6) * AVR_FREQ);
     this.cpu.addClockEvent(() => this.ports[p].setPin(bit!, true), us(ECHO_DELAY_US));
     this.cpu.addClockEvent(() => this.ports[p].setPin(bit!, false), us(ECHO_DELAY_US + width));
+  }
+
+  /**
+   * A colour sensor's square wave: each half period the pin changes, at the frequency the select
+   * pins ask for at that moment (the chip's own pins count at once, so a program that switches the
+   * filter and then times a pulse sees the new colour). Without a frequency the pin stays LOW.
+   */
+  private wave(out: number, high: boolean): void {
+    const sensor = this.colourSensors.find((c) => c.out === out);
+    const [p, bit] = PINS[out] ?? [];
+    if (!sensor || p === undefined) {
+      this.waving.delete(out);
+      return;
+    }
+    const levels = sensor.select.map((s) => ('pin' in s ? this.level[s.pin] === 1 : s.level));
+    const hz = sensor.hz(levels);
+    if (hz <= 0) {
+      this.ports[p].setPin(bit!, false);
+      // Look again in 0.1 ms: the program may switch it on.
+      this.cpu.addClockEvent(() => this.wave(out, false), AVR_FREQ / 10_000);
+      return;
+    }
+    this.ports[p].setPin(bit!, high);
+    this.cpu.addClockEvent(() => this.wave(out, !high), Math.max(8, Math.round(AVR_FREQ / (2 * hz))));
   }
 
   /** Slot sensors: OUT HIGH while a slot's dark part is in the light gate (or something is held there). */
@@ -192,7 +258,7 @@ export class AvrBoard {
       const m = this.mode(pin);
       if (m !== PinState.Input && m !== PinState.InputPullUp) continue;
       if (this.encoders.some((enc) => enc.pin === pin)) continue; // driven by its encoder
-      if (this.ultrasonics.some((u) => u.echo === pin) || this.slotSensors.some((s) => s.pin === pin)) continue; // driven by its module
+      if (this.ultrasonics.some((u) => u.echo === pin) || this.slotSensors.some((s) => s.pin === pin) || this.waving.has(pin)) continue; // driven by its module
       const [p, bit] = PINS[pin]!;
       this.ports[p].setPin(bit, await this.circuit.digitalRead(pin, m === PinState.InputPullUp));
     }
@@ -233,6 +299,12 @@ export class AvrBoard {
     while (cpu.cycles < end) {
       this.ultrasonics = this.circuit.ultrasonics?.() ?? [];
       this.slotSensors = this.circuit.slotSensors?.() ?? [];
+      this.colourSensors = this.circuit.colourSensors?.() ?? [];
+      for (const c of this.colourSensors)
+        if (!this.waving.has(c.out)) {
+          this.waving.add(c.out);
+          this.wave(c.out, false);
+        }
       await this.readInputs();
       this.sliceStart = cpu.cycles;
       const sliceEnd = Math.min(end, cpu.cycles + (SLICE_MS / 1000) * AVR_FREQ);

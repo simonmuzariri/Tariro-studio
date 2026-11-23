@@ -78,6 +78,19 @@ export function wiringGuide(layout: CircuitLayout, board: BoardDefinition): Wiri
   if (has('speed-sensor')) differences.push('A real slot sensor may count a slot edge twice if the disc wobbles; count on one edge (RISING) and keep the disc centred in the slot.');
   if (has('battery'))
     before.push('A 9 V battery goes to the board through the power jack or VIN (7–12 V), never to a pin or to the 5V pin. On the breadboard, give every LED its own resistor: 9 V needs about 470 Ω.');
+  if (has('traffic-light')) differences.push('The traffic light module has a resistor for each LED on it already: wire R, Y and G straight to pins, and GND to GND.');
+  if (has('lcd')) {
+    before.push('The LCD’s I²C header: GND → GND, VCC → 5V, SDA → the board’s SDA pin, SCL → SCL. Its backpack is usually at address 0x27 (0x3F on PCF8574A boards).');
+    differences.push('A real LCD’s contrast is set by the blue screw on its backpack: if the screen lights but shows nothing (or only boxes), turn it slowly until the characters appear.');
+  }
+  if (has('soil-moisture'))
+    differences.push('A real soil probe’s reading depends on the soil and how deep the prongs go, and its bare prongs corrode if powered all the time: power it from a pin only while you read it. Turn the trimmer to set when DO switches.');
+  if (has('water-pump')) {
+    before.push('A pump needs more current than a pin can give: switch it with a transistor, a relay module or a motor driver, and keep it under water before switching it on.');
+    differences.push('A real pump’s flow drops as it lifts the water higher and stops if the tube kinks; the simulated one pushes its rated flow whenever it has power.');
+  }
+  if (has('colour-sensor'))
+    differences.push('A real colour sensor’s readings depend on the room’s light and how far the object is (about 1–2 cm is best): measure a white and a black card first and scale your readings between them.');
   if (has('ldr')) differences.push('A real light sensor’s reading depends on the room’s light; set the simulated light to what you expect, then check on the bench.');
   return { before, steps, differences };
 }

@@ -134,6 +134,14 @@ export function deriveCircuit(workspace: WorkspaceJson, board: BoardDefinition):
       case 'enc_absolute_analog': {
         const p = pin(b);
         if (!p) break;
+        if (b.type === 'sensor_analog_level' && field(b, 'SENSOR') === 'SOIL') {
+          add(
+            { kind: 'soil-moisture', id: `soil:${p[0]}`, label: `Soil moisture sensor on pin ${p[1]}`, vcc: rail, gnd: 'GND', dout: `soil:${p[0]}:do`, aout: p[0] },
+            `Soil moisture sensor on pin ${p[1]}`,
+            `Comparator board VCC → ${railText}, GND → GND, AO → pin ${p[1]} (DO is not used). Its probe goes into the soil; two wires join the probe to the board.`,
+          );
+          break;
+        }
         const name = b.type === 'sensor_analog_level' ? (ANALOG_SENSOR_NAMES[field(b, 'SENSOR')] ?? 'Sensor') : b.type === 'enc_absolute_analog' ? 'Absolute encoder' : 'Potentiometer';
         add(
           { kind: 'potentiometer', id: `pot:${p[0]}`, label: `${name} on pin ${p[1]}`, high: rail, wiper: p[0], low: 'GND', ohms: 10_000 },
@@ -167,6 +175,39 @@ export function deriveCircuit(workspace: WorkspaceJson, board: BoardDefinition):
           { kind: 'ultrasonic', id: `sonar:${trig[0]}`, label: `Ultrasonic sensor on pins ${trig[1]} and ${echo[1]}`, vcc: '5V', trig: trig[0], echo: echo[0], gnd: 'GND' },
           `Ultrasonic sensor (HC-SR04) on pins ${trig[1]} and ${echo[1]}`,
           `VCC → 5V, TRIG → pin ${trig[1]}, ECHO → pin ${echo[1]}${rail === '3V3' ? ' through a voltage divider (1 kΩ from ECHO, 2 kΩ to GND: ECHO gives 5 V)' : ''}, GND → GND.`,
+        );
+        break;
+      }
+      case 'lcd_setup':
+      case 'lcd_print':
+      case 'lcd_clear': {
+        const bus = board.pins.i2c;
+        const sda = bus && nodeOfPinField(board, String(bus.sda));
+        const scl = bus && nodeOfPinField(board, String(bus.scl));
+        if (!sda || !scl) break;
+        add(
+          { kind: 'lcd', id: 'lcd', label: 'LCD 16×2', gnd: 'GND', vcc: '5V', sda, scl },
+          'LCD 16×2 (I²C)',
+          `GND → GND, VCC → 5V, SDA → pin ${pinLabel(board, sda)}, SCL → pin ${pinLabel(board, scl)}.${rail === '3V3' ? ' Its backpack pulls SDA and SCL up to 5 V: on this 3.3 V board use a level shifter, or remove the backpack’s pull-ups.' : ''}`,
+        );
+        break;
+      }
+      case 'sensor_colour_setup':
+      case 'sensor_colour_read': {
+        const setup = b.type === 'sensor_colour_setup';
+        const at = (name: string, fallback: string) => (setup ? pin(b, name) : undefined) ?? [nodeOfPinField(board, fallback) ?? `D${fallback}`, pinLabel(board, nodeOfPinField(board, fallback) ?? `D${fallback}`)];
+        const [s2, s3, out] = [at('S2', '10'), at('S3', '11'), at('OUT', '12')];
+        // Without its set-up block nothing sets S0 and S1: wire them for 20 % on the breadboard.
+        const [s0, s1] = setup ? [pin(b, 'S0'), pin(b, 'S1')] : [undefined, undefined];
+        const id = 'colour';
+        if (parts.has(id) && !setup) break;
+        parts.delete(id);
+        const i = wiring.findIndex((w) => w.partId === id);
+        if (i >= 0) wiring.splice(i, 1);
+        add(
+          { kind: 'colour-sensor', id, label: 'Colour sensor', s0: s0?.[0] ?? rail, s1: s1?.[0] ?? 'GND', oe: 'GND', gnd: 'GND', s3: s3[0], s2: s2[0], out: out[0], vcc: rail },
+          'Colour sensor (TCS3200)',
+          `VCC → ${railText}, GND and OE → GND, S0 → ${s0 ? `pin ${s0[1]}` : railText}, S1 → ${s1 ? `pin ${s1[1]}` : 'GND'}, S2 → pin ${s2[1]}, S3 → pin ${s3[1]}, OUT → pin ${out[1]}. Hold the object about 1–2 cm in front of it.`,
         );
         break;
       }

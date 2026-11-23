@@ -115,6 +115,10 @@ export interface LiveBoard {
   analogPin(channel: number): Promise<number | undefined>;
   /** An HC-SR04's reading in cm (0 = no echo). The simulator has it; Firmata cannot time an echo. */
   distanceCm?(trig: number, echo: number): number;
+  /** Bytes written over I²C to `address` (the simulator's LCD); false when nothing answered. */
+  i2cWrite?(address: number, bytes: number[]): boolean;
+  /** How long a TCS3200's OUT on `pin` stays LOW in one period, µs (0 = no pulse), as pulseIn measures it. */
+  colourPulseUs?(pin: number): number;
 }
 
 export interface FirmataTiming {

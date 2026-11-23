@@ -14,6 +14,10 @@ export function loadGlb(url: string): Promise<THREE.Object3D> {
         const m = o as THREE.Mesh;
         if (!m.isMesh) return;
         m.castShadow = m.receiveShadow = true;
+        // A "metal" with the roughest possible surface is an export slip (glTF counts a material with no
+        // metalness given as fully metal): PCBs and printed markings. Drawn as the non-metal they are.
+        const std = m.material as THREE.MeshStandardMaterial;
+        if (std.isMeshStandardMaterial && std.metalness >= 0.99 && std.roughness >= 0.95) std.metalness = 0;
         // Glass-like (transmission) materials need an extra render pass that older graphics chips
         // cannot do (the whole view goes blank): draw them as plain see-through plastic instead.
         const mat = m.material as THREE.MeshPhysicalMaterial;

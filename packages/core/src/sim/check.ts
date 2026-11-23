@@ -53,7 +53,16 @@ function legsOf(p: Part): Record<string, string> {
     case 'ultrasonic':
       return { vcc: p.vcc, trig: p.trig, echo: p.echo, gnd: p.gnd };
     case 'battery':
+    case 'water-pump':
       return { pos: p.pos, neg: p.neg };
+    case 'traffic-light':
+      return { red: p.r, yellow: p.y, green: p.g, gnd: p.gnd };
+    case 'lcd':
+      return { gnd: p.gnd, vcc: p.vcc, sda: p.sda, scl: p.scl };
+    case 'soil-moisture':
+      return { vcc: p.vcc, gnd: p.gnd, do: p.dout, ao: p.aout };
+    case 'colour-sensor':
+      return { s0: p.s0, s1: p.s1, oe: p.oe, gnd: p.gnd, s3: p.s3, s2: p.s2, out: p.out, vcc: p.vcc };
     default:
       // The board's own motor driver, and modules not placed on the workbench.
       return {};
@@ -116,7 +125,7 @@ export function checkWiring(pins: PinUse[], layout: CircuitLayout, board: BoardD
           });
       }
     } else {
-      if (!here.some((p) => isSwitchLike(p) || p.kind === 'potentiometer' || p.kind === 'resistor' || p.kind === 'ldr' || p.kind === 'ir-obstacle' || p.kind === 'speed-sensor' || p.kind === 'ultrasonic'))
+      if (!here.some((p) => isSwitchLike(p) || p.kind === 'potentiometer' || p.kind === 'resistor' || p.kind === 'ldr' || p.kind === 'ir-obstacle' || p.kind === 'speed-sensor' || p.kind === 'ultrasonic' || p.kind === 'soil-moisture' || p.kind === 'colour-sensor'))
         problems.push({
           message: `The program reads pin ${label}, but only ${here.map((p) => p.label).join(' and ')} ${here.length > 1 ? 'are' : 'is'} wired there: nothing that could change what the pin reads, like a button.`,
           severity: 'warning',

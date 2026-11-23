@@ -181,6 +181,16 @@ export const Lightbulb = icon('led', <><path className={D2} d="M12 2a7 7 0 00-4 
 export const CircleDot = icon('circle-dot', <><circle className={D2} cx="12" cy="12" r="10" /><circle cx="12" cy="12" r="4.5" /></>);
 export const SquareDot = icon('square-dot', <><rect className={D2} x="3" y="3" width="18" height="18" rx="4" /><circle cx="12" cy="12" r="4" /></>);
 export const ToggleLeft = icon('toggle', <><rect className={D2} x="2" y="6" width="20" height="12" rx="6" /><circle cx="8" cy="12" r="4" /></>);
+/** A traffic light: a tall housing with three lamps. */
+export const TrafficLight = icon('traffic-light', <><rect className={D2} x="7" y="1.5" width="10" height="21" rx="3.5" /><circle cx="12" cy="6" r="2.2" /><circle cx="12" cy="12" r="2.2" /><circle cx="12" cy="18" r="2.2" /></>);
+/** A character LCD: a screen with two lines of text in a frame. */
+export const CharDisplay = icon('char-display', <><rect className={D2} x="1.5" y="5" width="21" height="14" rx="2.5" /><rect x="4" y="8" width="10" height="2.6" rx="1" /><rect x="4" y="13.4" width="14" height="2.6" rx="1" /></>);
+/** A seedling: soil moisture. */
+export const Sprout = icon('sprout', <><path className={D2} d="M3 19.5h18a1.5 1.5 0 010 3H3a1.5 1.5 0 010-3z" /><path d="M11 20V12C6 12 3 9 3 4c5 0 8 3 8 7 0-4 3-7 9-7 0 5-3 8-7 8v8z" /></>);
+/** A water drop: the pump. */
+export const Droplet = icon('droplet', <><path className={D2} d="M12 2c3 4.2 7 8.4 7 12.6a7 7 0 01-14 0C5 10.4 9 6.2 12 2z" /><path d="M8.6 14.5a3.4 3.4 0 003.4 3.4v2.2a5.6 5.6 0 01-5.6-5.6z" /></>);
+/** Three colour swatches: the colour sensor. */
+export const Swatches = icon('swatches', <><rect className={D2} x="2" y="6" width="7" height="14" rx="2" /><rect x="8.5" y="4" width="7" height="16" rx="2" /><rect className={D2} x="15" y="6" width="7" height="14" rx="2" /><circle cx="12" cy="16" r="1.6" fill="none" /></>);
 
 // ───────── AI ─────────
 export const Camera = icon('camera', <><path className={D2} d="M3 8a2 2 0 012-2h2.5l1.6-2.2A2 2 0 0110.7 3h2.6a2 2 0 011.6.8L16.5 6H19a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2z" /><circle cx="12" cy="12.5" r="4.2" /></>);

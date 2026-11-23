@@ -37,6 +37,8 @@ export function buildSmrsBoard(onTexture: () => void): THREE.Group {
     metal: std({ color: 0xd0d3d8, metalness: 1, roughness: 0.28 }),
     tin: std({ color: 0xb9bcc2, metalness: 1, roughness: 0.4 }),
     gold: std({ color: 0xd8ac4e, metalness: 1, roughness: 0.3 }),
+    // Male header pins are tin-plated: bright, slightly warm silver.
+    pin: std({ color: 0xd6d7d3, metalness: 1, roughness: 0.22 }),
     hole: std({ color: 0x050505, roughness: 1 }),
     cap: std({ color: 0x7d1c22, roughness: 0.45 }),
     white: std({ color: 0xf2f2ee, roughness: 0.4 }),
@@ -172,8 +174,8 @@ export function buildSmrsBoard(onTexture: () => void): THREE.Group {
         boxMM(g, p.x, p.z, 1.0, 0.05, 1.0, M.hole, T + 8.5);
         boxMM(g, p.x, p.z, 0.6, 3, 0.6, M.gold, T - 3);
       } else {
-        boxMM(g, p.x, p.z, 0.64, 11.2, 0.64, M.gold, T - 3);
-        const tip = mesh(new THREE.ConeGeometry(0.45, 0.5, 4), M.gold, g);
+        boxMM(g, p.x, p.z, 0.64, 11.2, 0.64, M.pin, T - 3);
+        const tip = mesh(new THREE.ConeGeometry(0.45, 0.5, 4), M.pin, g);
         tip.rotation.y = Math.PI / 4;
         tip.position.set(p.x, T + 8.45, p.z);
       }

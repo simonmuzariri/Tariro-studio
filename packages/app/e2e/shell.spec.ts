@@ -26,9 +26,9 @@ async function launch(env: Record<string, string> = {}, reuseProfile = false, ke
   });
   page = await app.firstWindow();
   await expect(page).toHaveTitle(/Tariro Studio$/);
-  // The start screen: most tests carry on with the project and mode the app opened with. (After a crash,
+  // The start screen (it can take a while on a busy computer): most tests carry on with the project and mode the app opened with. (After a crash,
   // the work to recover is offered first and the start screen waits.)
-  if (!keepStart && (await page.getByTestId('start-screen').waitFor({ timeout: 5000 }).then(() => true, () => false))) await page.getByTestId('start-continue').click();
+  if (!keepStart && (await page.getByTestId('start-screen').waitFor({ timeout: 15_000 }).then(() => true, () => false))) await page.getByTestId('start-continue').click();
 }
 
 // eslint-disable-next-line no-empty-pattern -- Playwright passes fixtures first; none are needed here.

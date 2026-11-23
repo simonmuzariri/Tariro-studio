@@ -2,7 +2,7 @@
  * Live-mode handlers: what each block does when the program runs on the PC and drives the board
  * over Firmata. Blocks without a handler here (tone, serial input, the kit packs) need Upload.
  */
-import { toNumber, type LiveContext, type LiveHandler, type LiveValue } from '@tariro-studio/core';
+import { lcdBytes, lcdCursorBytes, lcdInitBytes, lcdTextBytes, toNumber, type LiveContext, type LiveHandler, type LiveValue } from '@tariro-studio/core';
 
 const statement = (run: (ctx: LiveContext) => Promise<void>): LiveHandler => ({ kind: 'statement', run });
 const value = (run: (ctx: LiveContext) => Promise<LiveValue>): LiveHandler => ({ kind: 'value', run });
@@ -252,6 +252,57 @@ export const sensorsLive: Record<string, LiveHandler> = {
     await ctx.io.digitalRead(echo, false);
     return ctx.io.distanceCm!(trig, echo);
   }),
+};
+
+/** The colour sensor's pins (from its set-up block; the read block alone uses S2 10, S3 11, OUT 12, as the C++ does). */
+const colourPins = (ctx: LiveContext) => ctx.memory('colour', () => ({ s2: 10, s3: 11, out: 12 }));
+
+export const colourLive: Record<string, LiveHandler> = {
+  sensor_colour_setup: statement(async (ctx) => {
+    const pins = colourPins(ctx);
+    const [s0, s1] = [await ctx.pin('S0'), await ctx.pin('S1')];
+    Object.assign(pins, { s2: await ctx.pin('S2'), s3: await ctx.pin('S3'), out: await ctx.pin('OUT') });
+    // 20 % output scaling, as the uploaded program sets it.
+    await ctx.io.digitalWrite(s0, true);
+    await ctx.io.digitalWrite(s1, false);
+    await ctx.io.digitalRead(pins.out, false);
+  }),
+  sensor_colour_read: value(async (ctx) => {
+    if (!ctx.io.colourPulseUs) ctx.fail('Live mode cannot read a colour sensor (Firmata cannot time its pulses). Use Upload, or the simulator.');
+    const pins = colourPins(ctx);
+    const [s2, s3] = ({ RED: [false, false], GREEN: [true, true], BLUE: [false, true] } as const)[ctx.field('COLOUR') as 'RED'] ?? [false, false];
+    await ctx.io.digitalWrite(pins.s2, s2);
+    await ctx.io.digitalWrite(pins.s3, s3);
+    await ctx.wait(5);
+    await ctx.io.digitalRead(pins.out, false);
+    const us = ctx.io.colourPulseUs!(pins.out);
+    return us === 0 ? 0 : Math.trunc(100_000 / us);
+  }),
+};
+
+/** The I²C LCD: the same bytes LiquidCrystal_I2C would send, to the LCD at the set-up block's address (0x27 without one). */
+async function lcdSend(ctx: LiveContext, bytes: (setup: boolean) => number[]): Promise<void> {
+  if (!ctx.io.i2cWrite) ctx.fail('Live mode cannot drive the LCD (Firmata here does not speak I²C). Use Upload, or the simulator.');
+  const lcd = ctx.memory('lcd', () => ({ address: 0x27, ready: false }));
+  const setup = !lcd.ready;
+  lcd.ready = true;
+  ctx.io.i2cWrite!(lcd.address, [...(setup ? lcdInitBytes() : []), ...bytes(setup)]);
+}
+
+export const displaysLive: Record<string, LiveHandler> = {
+  lcd_setup: statement(async (ctx) => {
+    const lcd = ctx.memory('lcd', () => ({ address: 0x27, ready: false }));
+    lcd.address = ctx.field('ADDR') === '0x3F' ? 0x3f : 0x27;
+    lcd.ready = false;
+    await lcdSend(ctx, () => []);
+  }),
+  lcd_print: statement(async (ctx) => {
+    const text = await ctx.text('TEXT', '');
+    const col = Math.min(Math.max(Math.trunc(await ctx.number('COL', 1)) - 1, 0), 15);
+    const row = ctx.field('ROW') === '1' ? 1 : 0;
+    await lcdSend(ctx, () => [...lcdCursorBytes(col, row), ...lcdTextBytes(text)]);
+  }),
+  lcd_clear: statement(async (ctx) => lcdSend(ctx, () => lcdBytes(0x01, false))),
 };
 
 export const outputsLive: Record<string, LiveHandler> = {

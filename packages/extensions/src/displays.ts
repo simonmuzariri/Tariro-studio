@@ -1,6 +1,7 @@
 /** I²C 16×2 character LCD (Starter kit) and 0.96" SSD1306 OLED (IoT kit). */
 import { ORDER, type EmitContext, type Emitter, type ExtensionManifest } from '@tariro-studio/core';
 import { dropdown, include, num, STATEMENT, txt, valueIn } from './util.js';
+import { displaysLive } from './live.js';
 
 const STYLE = 'displays_blocks';
 
@@ -131,6 +132,12 @@ export const displaysExtension: ExtensionManifest = {
   ],
   blocks,
   emitters: { arduino: emitters },
+  live: displaysLive,
+  simulatorOnly: {
+    lcd_setup: 'Live mode cannot drive the LCD: it needs I²C.',
+    lcd_print: 'Live mode cannot drive the LCD: it needs I²C.',
+    lcd_clear: 'Live mode cannot drive the LCD: it needs I²C.',
+  },
   toolbox: [
     {
       id: 'displays',

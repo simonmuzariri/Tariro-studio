@@ -61,13 +61,14 @@ function twoLegs(p: Part): [string, string] | undefined {
     case 'ldr':
       return [p.a, p.b];
     case 'battery':
+    case 'water-pump':
       return [p.pos, p.neg];
     default:
       return undefined;
   }
 }
 
-const POLARISED = new Set<Part['kind']>(['led', 'buzzer', 'dc-motor', 'battery']);
+const POLARISED = new Set<Part['kind']>(['led', 'buzzer', 'dc-motor', 'battery', 'water-pump']);
 
 function legsOf(p: Part): Array<[string, string]> {
   switch (p.kind) {
@@ -120,9 +121,41 @@ function legsOf(p: Part): Array<[string, string]> {
         ['ECHO', p.echo],
         ['GND', p.gnd],
       ];
+    case 'traffic-light':
+      return [
+        ['G', p.g],
+        ['Y', p.y],
+        ['R', p.r],
+        ['GND', p.gnd],
+      ];
+    case 'lcd':
+      return [
+        ['GND', p.gnd],
+        ['VCC', p.vcc],
+        ['SDA', p.sda],
+        ['SCL', p.scl],
+      ];
+    case 'soil-moisture':
+      return [
+        ['VCC', p.vcc],
+        ['GND', p.gnd],
+        ['DO', p.dout],
+        ['AO', p.aout],
+      ];
+    case 'colour-sensor':
+      return [
+        ['S0', p.s0],
+        ['S1', p.s1],
+        ['OE', p.oe],
+        ['GND', p.gnd],
+        ['S3', p.s3],
+        ['S2', p.s2],
+        ['OUT', p.out],
+        ['VCC', p.vcc],
+      ];
     default: {
       const two = twoLegs(p);
-      const names: Record<string, [string, string]> = { led: ['+', '−'], buzzer: ['+', '−'], 'dc-motor': ['+', '−'], battery: ['+', '−'] };
+      const names: Record<string, [string, string]> = { led: ['+', '−'], buzzer: ['+', '−'], 'dc-motor': ['+', '−'], battery: ['+', '−'], 'water-pump': ['+', '−'] };
       const [a, b] = names[p.kind] ?? ['1', '2'];
       return two ? [[a, two[0]], [b, two[1]]] : [];
     }

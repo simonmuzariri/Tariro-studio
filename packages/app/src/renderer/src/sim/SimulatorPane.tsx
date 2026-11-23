@@ -218,6 +218,20 @@ function PartCard({ part, state, onInput }: { part: Part; state: PartState | und
           </span>
         )}
         {part.kind === 'battery' && <span className="sim-relay on">{fmt(state?.volts ?? 0, 1)} V</span>}
+        {part.kind === 'traffic-light' && (
+          <span className="sim-traffic">
+            {(['#ff3b2f', '#ffb300', '#2bd463'] as const).map((c, i) => (
+              <span key={c} className="sim-led" style={{ '--led': c, '--glow': state?.lights?.[i] ?? 0 } as React.CSSProperties} />
+            ))}
+          </span>
+        )}
+        {part.kind === 'soil-moisture' && <span className={`sim-relay ${level > 0 ? 'on' : ''}`}>{level > 0 ? 'WET' : 'DRY'}</span>}
+        {part.kind === 'water-pump' && (
+          <span className="sim-wheel" style={{ animationDuration: level === 0 ? '0s' : `${(0.5 / Math.abs(level)).toFixed(2)}s` }}>
+            <i />
+          </span>
+        )}
+        {part.kind === 'colour-sensor' && <span className="sim-swatch" style={{ background: `rgb(${(state?.rgb ?? [1, 1, 1]).map((c) => Math.round(c * 255)).join(',')})` }} />}
       </div>
       <div className="sim-info">
         <strong>{part.label}</strong>
@@ -238,6 +252,11 @@ function PartCard({ part, state, onInput }: { part: Part; state: PartState | und
           {part.kind === 'ultrasonic' && ((state?.volts ?? 0) < 4.5 ? 'needs 5 V' : `something ${Math.round(state?.amount ?? 0)} cm away`)}
           {part.kind === 'speed-sensor' && ((state?.amount ?? 0) > 0 ? `disc at ${Math.round(state?.amount ?? 0)} RPM` : `slot ${level > 0 ? 'blocked · OUT HIGH' : 'open · OUT LOW'}`)}
           {part.kind === 'battery' && `${fmt(state?.volts ?? 0, 2)} V · ${fmt(Math.abs(state?.milliamps ?? 0))} mA`}
+          {part.kind === 'traffic-light' && (['red', 'yellow', 'green'].filter((_, i) => (state?.lights?.[i] ?? 0) > 0.05).join(' and ') || 'all off')}
+          {part.kind === 'lcd' && (state?.lcd?.displayOn && (state?.volts ?? 0) >= 4 ? <code className="sim-lcd">{state.lcd.lines.join('\n')}</code> : (state?.volts ?? 0) < 4 ? 'needs 5 V' : 'waiting for the program')}
+          {part.kind === 'soil-moisture' && ((state?.volts ?? 0) < 3 ? 'no power' : `soil ${Math.round(input * 100)} % wet · DO ${level > 0 ? 'LOW' : 'HIGH'}`)}
+          {part.kind === 'water-pump' && (level === 0 ? 'stopped' : `${state?.amount ?? 0} L/h · ${fmt(Math.abs(state?.milliamps ?? 0))} mA`)}
+          {part.kind === 'colour-sensor' && ((state?.amount ?? 0) > 0 ? `OUT ${fmt((state?.amount ?? 0) / 1000, 1)} kHz` : 'OUT off')}
         </span>
         {state?.problem && (
           <span className="sim-part-problem">
@@ -279,6 +298,15 @@ function PartCard({ part, state, onInput }: { part: Part; state: PartState | und
             aria-label={part.kind === 'speed-sensor' ? `Speed of the disc in ${part.label}` : `Distance in front of ${part.label}`}
             data-testid={`sim-input-${part.id}`}
           />
+        )}
+        {part.kind === 'soil-moisture' && (
+          <input type="range" min={0} max={100} value={Math.round(input * 100)} onChange={(e) => onInput(Number(e.target.value) / 100)} aria-label={`How wet the soil is at ${part.label}`} data-testid={`sim-input-${part.id}`} />
+        )}
+        {part.kind === 'water-pump' && (
+          <label className="check">
+            <input type="checkbox" checked={input >= 0.5} onChange={(e) => onInput(e.target.checked ? 1 : 0)} data-testid={`sim-input-${part.id}`} />
+            under water
+          </label>
         )}
         {(part.kind === 'potentiometer' || part.kind === 'ldr') && (
           <input type="range" min={0} max={100} value={Math.round(input * 100)} onChange={(e) => onInput(Number(e.target.value) / 100)} aria-label={part.kind === 'ldr' ? `Light on ${part.label}` : `${part.label} position`} data-testid={`sim-input-${part.id}`} />

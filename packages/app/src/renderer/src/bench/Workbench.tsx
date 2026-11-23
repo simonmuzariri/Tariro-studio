@@ -6,6 +6,11 @@ import {
   Eye,
   Gauge,
   Lightbulb,
+  TrafficLight,
+  CharDisplay,
+  Sprout,
+  Droplet,
+  Swatches,
   MousePointer2,
   Play,
   RotateCw,
@@ -42,6 +47,7 @@ import {
   plugsIntoBreadboard,
   separateBoard,
   turnAboutMiddle,
+  SAMPLE_COLOURS,
   nextTurn,
   type PartTurn,
   COLUMNS,
@@ -107,6 +113,11 @@ const PALETTE: Array<[PlaceableKind, IconType, string]> = [
   ['ir-obstacle', ScanEye, 'IR obstacle sensor'],
   ['ultrasonic', Radar, 'Ultrasonic sensor'],
   ['speed-sensor', Activity, 'Slot speed sensor'],
+  ['traffic-light', TrafficLight, 'Traffic light'],
+  ['lcd', CharDisplay, 'LCD 16×2 (I²C)'],
+  ['soil-moisture', Sprout, 'Soil moisture sensor'],
+  ['colour-sensor', Swatches, 'Colour sensor'],
+  ['water-pump', Droplet, 'Water pump'],
   ['battery', Zap, '9 V battery'],
   ['chassis', Bot, 'Robot car'],
 ];
@@ -1089,6 +1100,11 @@ function reading(s: { volts: number; milliamps: number; level: number; input?: n
   if (kind === 'ultrasonic') return s.volts < 4.5 ? 'needs 5 V' : `${(s.amount ?? 0).toFixed(0)} cm away`;
   if (kind === 'speed-sensor') return s.volts < 3 ? 'no power' : (s.amount ?? 0) > 0 ? `disc at ${Math.round(s.amount ?? 0)} RPM` : s.level > 0 ? 'slot blocked · OUT HIGH' : 'slot open · OUT LOW';
   if (kind === 'battery') return `${s.volts.toFixed(2)} V · ${Math.abs(s.milliamps).toFixed(0)} mA`;
+  if (kind === 'traffic-light') return s.level > 0.01 ? `lit · ${s.milliamps.toFixed(1)} mA` : 'all off';
+  if (kind === 'lcd') return s.volts < 4 ? (s.volts > 2.5 ? 'too little voltage to show' : 'no power') : s.level > 0 ? 'backlight on' : 'waiting for the program';
+  if (kind === 'soil-moisture') return s.volts < 3 ? 'no power' : `soil ${s.amount ?? 0} % wet · DO ${s.level > 0 ? 'LOW (wet)' : 'HIGH (dry)'}`;
+  if (kind === 'water-pump') return s.level === 0 ? 'stopped' : `${s.amount ?? 0} L/h · ${Math.abs(s.milliamps).toFixed(0)} mA`;
+  if (kind === 'colour-sensor') return s.volts < 2.7 ? 'no power' : (s.amount ?? 0) > 0 ? `OUT ${((s.amount ?? 0) / 1000).toFixed(1)} kHz` : 'OUT off (S0 and S1 LOW, or OE HIGH)';
   if (kind === 'led') return s.level > 0.01 ? `on · ${s.milliamps.toFixed(1)} mA` : 'off';
   if (kind === 'buzzer') return s.level > 0 ? 'sounding' : 'silent';
   if (kind === 'dc-motor') return s.level === 0 ? 'stopped' : `${s.level > 0 ? 'forward' : 'backwards'} · ${Math.round(Math.abs(s.level) * 100)} % · ${Math.abs(s.milliamps).toFixed(0)} mA`;
@@ -1159,6 +1175,52 @@ function Operate({ part, sim }: { part: PlacedPart; sim: Simulation }) {
           <input type="checkbox" checked={(sim.state.parts[part.id]?.level ?? 0) > 0 && rpm === 0} disabled={rpm > 0} onChange={(e) => sim.sim.setSlotBlocked(part.id, e.target.checked)} data-testid="bench-slot-block" /> something in the slot
         </label>
       </>
+    );
+  }
+  if (part.kind === 'soil-moisture')
+    return (
+      <label className="bench-field">
+        How wet the soil is: {Math.round(input * 100)} %
+        <input type="range" min={0} max={100} value={Math.round(input * 100)} onChange={(e) => sim.sim.setInput(part.id, Number(e.target.value) / 100)} aria-label="How wet the soil is" data-testid="bench-moisture" />
+      </label>
+    );
+  if (part.kind === 'water-pump')
+    return (
+      <label className="check">
+        <input type="checkbox" checked={input >= 0.5} onChange={(e) => sim.sim.setInput(part.id, e.target.checked ? 1 : 0)} data-testid="bench-pump-wet" /> under water
+      </label>
+    );
+  if (part.kind === 'colour-sensor') {
+    const now = sim.state.parts[part.id]?.rgb;
+    return (
+      <div className="bench-swatches" role="radiogroup" aria-label="What is in front of the sensor" data-testid="bench-colour">
+        {Object.entries(SAMPLE_COLOURS).map(([name, rgb]) => (
+          <button
+            key={name}
+            type="button"
+            role="radio"
+            aria-checked={!!now && now.every((c, i) => c === rgb[i])}
+            className="bench-swatch"
+            style={{ background: `rgb(${rgb.map((c) => Math.round(c * 255)).join(',')})` }}
+            onClick={() => sim.sim.setColour(part.id, rgb)}
+            data-tip={`A ${name} card in front of it`}
+            data-testid={`bench-colour-${name}`}
+          >
+            <span className="sr-only">{name}</span>
+          </button>
+        ))}
+      </div>
+    );
+  }
+  if (part.kind === 'lcd') {
+    const lcd = sim.state.parts[part.id]?.lcd;
+    const lit = (sim.state.parts[part.id]?.level ?? 0) > 0;
+    const boxes = !!lcd && !lcd.ready && (sim.state.parts[part.id]?.volts ?? 0) >= 4;
+    const lines = boxes ? ['█'.repeat(16), ' '.repeat(16)] : lcd && lcd.displayOn ? lcd.lines : [' '.repeat(16), ' '.repeat(16)];
+    return (
+      <pre className={`bench-lcd${lit ? ' lit' : ''}`} aria-label={`The LCD shows: ${lines.join(' / ').trim() || 'nothing'}`} data-testid="bench-lcd-text">
+        {lines.join('\n')}
+      </pre>
     );
   }
   if (part.kind === 'ldr')

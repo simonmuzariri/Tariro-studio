@@ -6,7 +6,7 @@
 import { sensorsMicroPython } from './micropython-components.js';
 import { ORDER, type EmitContext, type Emitter, type ExtensionManifest } from '@tariro-studio/core';
 import { adcMax, dropdown, include, pinArg, pinField, pinId, pinMode, STATEMENT } from './util.js';
-import { sensorsLive } from './live.js';
+import { colourLive, sensorsLive } from './live.js';
 
 const STYLE = 'sensors_blocks';
 
@@ -294,8 +294,12 @@ export const sensorsExtension: ExtensionManifest = {
   ],
   blocks,
   emitters: { arduino: emitters, micropython: sensorsMicroPython },
-  live: sensorsLive,
-  simulatorOnly: { sensor_ultrasonic_cm: 'Live mode cannot read an ultrasonic sensor: Firmata cannot time its echo.' },
+  live: { ...sensorsLive, ...colourLive },
+  simulatorOnly: {
+    sensor_ultrasonic_cm: 'Live mode cannot read an ultrasonic sensor: Firmata cannot time its echo.',
+    sensor_colour_setup: 'Live mode cannot read a colour sensor: Firmata cannot time its pulses.',
+    sensor_colour_read: 'Live mode cannot read a colour sensor: Firmata cannot time its pulses.',
+  },
   // Listed in the Basic Components category (basic.ts); this pack only owns the blocks.
   toolbox: [],
 };

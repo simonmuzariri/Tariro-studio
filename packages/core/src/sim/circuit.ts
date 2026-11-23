@@ -14,6 +14,7 @@
 import type { BoardDefinition } from '../types.js';
 import type { LiveBoard } from '../live/firmata.js';
 import { GROUND, ledModel, solve, type Element } from './solver.js';
+import { LCD_ADDRESS, LcdController, type LcdView } from './lcd.js';
 
 export const SUPPLY = '5V';
 export const SUPPLY_VOLTS = 5;
@@ -121,7 +122,28 @@ export type Part =
    */
   | (Base & { kind: 'speed-sensor'; vcc: string; gnd: string; out: string; slots: number })
   /** A 9 V (PP3) battery on its snap: red lead +, black lead −. */
-  | (Base & { kind: 'battery'; pos: string; neg: string });
+  | (Base & { kind: 'battery'; pos: string; neg: string })
+  /** Traffic light module: red, yellow and green LEDs, each with its own resistor on the module, cathodes joined to GND. */
+  | (Base & { kind: 'traffic-light'; r: string; y: string; g: string; gnd: string })
+  /**
+   * 16×2 character LCD on an I²C backpack (PCF8574T at 0x27): 4.7 kΩ pull-ups from SDA and SCL to
+   * VCC on the backpack; the program talks to it over the board's I²C pins.
+   */
+  | (Base & { kind: 'lcd'; gnd: string; vcc: string; sda: string; scl: string })
+  /**
+   * Resistive soil moisture sensor: a fork probe and an LM393 comparator board. The probe and a
+   * 10 kΩ resistor divide VCC, so AO falls as the soil gets wetter; DO goes LOW (its LED lights)
+   * when AO falls below the voltage set on the trimmer.
+   */
+  | (Base & { kind: 'soil-moisture'; vcc: string; gnd: string; dout: string; aout: string })
+  /** Mini submersible water pump (3–5 V DC): a small DC motor and impeller; red wire +, black −. */
+  | (Base & { kind: 'water-pump'; pos: string; neg: string })
+  /**
+   * TCS3200 colour sensor: S0/S1 set the output scaling (L L off, L H 2 %, H L 20 %, H H 100 %),
+   * S2/S3 the filter (L L red, L H blue, H L clear, H H green); OUT is a square wave whose frequency
+   * rises with the light of that colour; OE LOW enables OUT. Four white LEDs light the object.
+   */
+  | (Base & { kind: 'colour-sensor'; s0: string; s1: string; oe: string; gnd: string; s3: string; s2: string; out: string; vcc: string });
 
 export interface Circuit {
   parts: Part[];
@@ -141,8 +163,12 @@ export interface PartState {
   rgb?: [number, number, number];
   /** Servo: its angle, 0…180 degrees. */
   angle?: number;
-  /** Distance sensors: how far the nearest thing is, cm. Speed sensor: the disc's speed, RPM. */
+  /** Distance sensors: how far the nearest thing is, cm. Speed sensor: the disc's speed, RPM. Pump: litres an hour. Colour sensor: OUT's frequency, Hz. */
   amount?: number;
+  /** LCD: what it shows. */
+  lcd?: LcdView;
+  /** Traffic light: the red, yellow and green LEDs' brightness, 0…1. */
+  lights?: [number, number, number];
   problem?: string;
 }
 
@@ -213,7 +239,14 @@ function faultLegs(p: Part): [string, string] | undefined {
     case 'ir-obstacle':
     case 'ultrasonic':
     case 'speed-sensor':
+    case 'lcd':
+    case 'soil-moisture':
+    case 'colour-sensor':
       return [p.vcc, p.gnd];
+    case 'water-pump':
+      return [p.pos, p.neg];
+    case 'traffic-light':
+      return [p.r, p.gnd];
     default:
       return undefined;
   }
@@ -224,13 +257,54 @@ const MODULE = {
   'ir-obstacle': { ohms: 250, minVolts: 3.0 }, // about 20 mA at 5 V (IR LED, comparator, two LEDs)
   ultrasonic: { ohms: 333, minVolts: 4.5 }, // about 15 mA; the HC-SR04 is a 5 V part
   'speed-sensor': { ohms: 330, minVolts: 3.0 }, // about 15 mA
+  // The LCD: about 20 mA of backlight and a little logic. Its contrast is set for 5 V: below about 4 V the characters fade out.
+  lcd: { ohms: 220, minVolts: 4.0 },
+  'soil-moisture': { ohms: 1000, minVolts: 3.0 }, // the power LED and the comparator, about 5 mA
+  'colour-sensor': { ohms: 170, minVolts: 2.7 }, // about 30 mA, mostly its four white LEDs; the TCS3200 works from 2.7 V
 } as const;
+/** The traffic light module's resistor on each LED (a typical value for these modules). */
+const TRAFFIC_OHMS = 220;
+/** The backpack's pull-ups on SDA and SCL. */
+const I2C_PULLUP_OHMS = 4700;
+/** The PCF8574T answers on I²C from about 2.5 V. */
+const PCF8574_MIN_VOLTS = 2.5;
+/** A mini submersible pump: about 180 mA at 5 V, 80–120 litres an hour; it starts at about 2 V. */
+const PUMP_OHMS = 28;
+const PUMP_START_VOLTS = 2.0;
+export const PUMP_LITRES_PER_HOUR = 100;
+/**
+ * The soil probe's resistance: very high in dry air (AO reads near the top), about 50 kΩ in dry soil,
+ * about 4 kΩ in water (AO reads about a third of VCC), from the moisture the learner sets (0…1).
+ */
+export const soilProbeOhms = (moisture: number): number => 10 ** (6.3 - 2.7 * Math.min(Math.max(moisture, 0), 1));
+const SOIL_DIVIDER_OHMS = 10_000;
+/** The TCS3200's select pins are CMOS inputs: HIGH above 2 V (they read LOW when left unconnected, through the module). */
+const COLOUR_HIGH_VOLTS = 2.0;
+/** One colour channel's frequency for a white card at 100 % scaling (about 16 kHz at 20 %, as Arduino sketches measure), Hz. */
+const COLOUR_FULL_HZ = 80_000;
 /** How far each sensor's slider reaches: the FC-51 sees up to about 60 cm of open space, the HC-SR04 measures 2–400 cm, a disc turns at up to 600 RPM. */
 export const SENSOR_SPAN = { 'ir-obstacle': 60, ultrasonic: 400, 'speed-sensor': 600 } as const;
 /** A fresh alkaline 9 V battery: about 9.4 V with no load, and about 1.7 Ω inside (it sags as it delivers current). */
 export const BATTERY_VOLTS = 9.4;
 const BATTERY_OHMS = 1.7;
 type ModuleKind = keyof typeof MODULE;
+/** An object's colour as the sensor sees it: red, green and blue reflectance, 0…1. */
+export type Rgb = [number, number, number];
+/** Colours to hold in front of the colour sensor. */
+export const SAMPLE_COLOURS: Record<string, Rgb> = { white: [1, 1, 1], red: [0.9, 0.08, 0.08], green: [0.1, 0.75, 0.15], blue: [0.08, 0.2, 0.9], yellow: [0.95, 0.85, 0.1], black: [0.03, 0.03, 0.03] };
+/**
+ * The TCS3200's OUT frequency for the select pins' levels and the object in front (Hz; 0 when S0
+ * and S1 are both LOW, which powers it down). Each filter also lets a little of the other colours
+ * through, as real ones do.
+ */
+export function colourFrequency(rgb: Rgb, s0: boolean, s1: boolean, s2: boolean, s3: boolean): number {
+  const scale = s0 ? (s1 ? 1 : 0.2) : s1 ? 0.02 : 0;
+  if (!scale) return 0;
+  const [r, g, b] = rgb;
+  const seen = (own: number, a: number, c: number) => 0.04 + 0.96 * (0.85 * own + 0.075 * (a + c));
+  const channel = !s2 && !s3 ? seen(r, g, b) : !s2 && s3 ? seen(b, r, g) : s2 && !s3 ? 1.8 * (0.04 + 0.96 * ((r + g + b) / 3)) : seen(g, r, b);
+  return scale * (COLOUR_FULL_HZ * channel + 10);
+}
 const isModule = (p: Part): p is Extract<Part, { kind: ModuleKind }> => p.kind in MODULE;
 
 /** Share of a 20 ms servo frame a pulse for `angle` takes (the Servo library's 544–2400 µs). */
@@ -248,6 +322,12 @@ export class CircuitSimulator implements LiveBoard {
   private readonly moduleOn = new Map<string, boolean>();
   /** Slot sensors with something held in the slot by the learner. */
   private readonly slotBlocked = new Set<string>();
+  /** Node voltages of the last solve (the colour sensor reads its select pins from them). */
+  private lastVolts: Record<string, number> = {};
+  /** Each LCD's controller (what it has been sent). */
+  private readonly lcds = new Map<string, LcdController>();
+  /** What is in front of each colour sensor. */
+  private readonly colours = new Map<string, Rgb>();
   /** Milliseconds, for things that change with time (a slotted disc turning). The simulation sets it to its own clock. */
   clock: () => number = () => Date.now();
   private state: SimState;
@@ -263,6 +343,10 @@ export class CircuitSimulator implements LiveBoard {
     // Nothing in front of the IR sensor; something 1 m from the ultrasonic one; the disc standing still.
     for (const p of circuit.parts) if (p.kind === 'ir-obstacle') this.inputs.set(p.id, 1);
     for (const p of circuit.parts) if (p.kind === 'ultrasonic') this.inputs.set(p.id, 100 / SENSOR_SPAN.ultrasonic);
+    // A pump starts in its cup of water; soil starts fairly dry; a white card is in front of a colour sensor.
+    for (const p of circuit.parts) if (p.kind === 'water-pump') this.inputs.set(p.id, 1);
+    for (const p of circuit.parts) if (p.kind === 'soil-moisture') this.inputs.set(p.id, 0.3);
+    for (const p of circuit.parts) if (p.kind === 'colour-sensor') this.colours.set(p.id, SAMPLE_COLOURS['white']!);
     this.logic = boardLogic(board);
     this.state = this.compute();
   }
@@ -295,9 +379,102 @@ export class CircuitSimulator implements LiveBoard {
     return halfPeriods % 2 === 1;
   }
 
-  /** Is a slotted disc turning in a slot sensor (so its output changes with time)? */
+  /** Is a slotted disc turning in a slot sensor, or a colour sensor sending its square wave (so an output changes with time)? */
   discTurning(): boolean {
-    return this.circuit.parts.some((p) => p.kind === 'speed-sensor' && (this.inputs.get(p.id) ?? 0) > 0);
+    return this.circuit.parts.some((p) => (p.kind === 'speed-sensor' && (this.inputs.get(p.id) ?? 0) > 0) || (p.kind === 'colour-sensor' && this.moduleOn.get(p.id)));
+  }
+
+  /** Hold an object of this colour in front of a colour sensor. */
+  setColour(partId: string, rgb: Rgb): void {
+    this.colours.set(partId, rgb);
+    this.update();
+  }
+
+  /** A select pin's level at the colour sensor, from a solve's node voltages. */
+  private colourLevels(p: Extract<Part, { kind: 'colour-sensor' }>, volts: (node: string) => number): { s: [boolean, boolean, boolean, boolean]; enabled: boolean } {
+    const high = (node: string) => volts(node) - volts(p.gnd) > COLOUR_HIGH_VOLTS;
+    return { s: [high(p.s0), high(p.s1), high(p.s2), high(p.s3)], enabled: !high(p.oe) };
+  }
+
+  /** The colour sensor's OUT frequency now, Hz (0 when it is off, powered down or OE is HIGH). */
+  private colourHz(p: Extract<Part, { kind: 'colour-sensor' }>, volts: (node: string) => number): number {
+    if (!this.moduleOn.get(p.id) || p.fault) return 0;
+    const { s, enabled } = this.colourLevels(p, volts);
+    return enabled ? colourFrequency(this.colours.get(p.id) ?? SAMPLE_COLOURS['white']!, ...s) : 0;
+  }
+
+  /**
+   * Colour sensors with OUT on a board pin, for the chip emulator, which makes the square wave
+   * itself: each select pin is a board pin (the chip's own level counts at once) or a fixed level
+   * (wired to a supply or GND).
+   */
+  colourSensors(): Array<{ out: number; select: Array<{ pin: number } | { level: boolean }>; hz(levels: boolean[]): number }> {
+    const v = (node: string) => this.state.nodes[node] ?? 0;
+    return this.circuit.parts.flatMap((p) => {
+      if (p.kind !== 'colour-sensor' || !/^D\d+$/.test(p.out) || !this.moduleOn.get(p.id) || p.fault) return [];
+      const rgb = this.colours.get(p.id) ?? SAMPLE_COLOURS['white']!;
+      const select = [p.s0, p.s1, p.s2, p.s3, p.oe].map((node) => (/^D\d+$/.test(node) && this.drives.has(node) ? { pin: Number(node.slice(1)) } : { level: v(node) - v(p.gnd) > COLOUR_HIGH_VOLTS }));
+      return [{ out: Number(p.out.slice(1)), select, hz: (l: boolean[]) => (l[4] ? 0 : colourFrequency(rgb, !!l[0], !!l[1], !!l[2], !!l[3])) }];
+    });
+  }
+
+  /**
+   * How long OUT stays LOW in one period (µs) on the colour sensor whose OUT is on `pin`, as
+   * pulseIn(pin, LOW) measures it; 0 when no working sensor is there or no pulse comes within 50 ms.
+   */
+  colourPulseUs(pin: number): number {
+    const p = this.circuit.parts.find((q): q is Extract<Part, { kind: 'colour-sensor' }> => q.kind === 'colour-sensor' && q.out === pinNode(pin));
+    if (!p) return 0;
+    const hz = this.colourHz(p, (n) => this.state.nodes[n] ?? 0);
+    return hz > 10 ? 1e6 / (2 * hz) : 0;
+  }
+
+  /** The LCDs that answer at `address` on the board's I²C pins (powered, SDA and SCL on the right pins). */
+  private i2cDevices(address: number): Array<Extract<Part, { kind: 'lcd' }>> {
+    const bus = this.board.pins.i2c;
+    if (!bus || address !== LCD_ADDRESS) return [];
+    const sda = nodeOfPinField(this.board, String(bus.sda));
+    const scl = nodeOfPinField(this.board, String(bus.scl));
+    const v = (node: string) => this.state.nodes[node] ?? 0;
+    return this.circuit.parts.filter((p): p is Extract<Part, { kind: 'lcd' }> => p.kind === 'lcd' && !p.fault && p.sda === sda && p.scl === scl && v(p.vcc) - v(p.gnd) >= PCF8574_MIN_VOLTS);
+  }
+
+  /** An I²C transfer starts: does a device answer (ACK) at `address`? */
+  i2cStart(address: number): boolean {
+    return this.i2cDevices(address).length > 0;
+  }
+
+  /** Bytes written to `address` over I²C; false when nothing answered. */
+  i2cWrite(address: number, bytes: number[]): boolean {
+    const devices = this.i2cDevices(address);
+    if (!devices.length) return false;
+    for (const p of devices) {
+      const lcd = this.lcdOf(p.id);
+      for (const b of bytes) lcd.write(b & 0xff);
+    }
+    // What a display shows changes nothing electrical: no new solve, only the new text.
+    const parts = { ...this.state.parts };
+    for (const p of devices)
+      if (parts[p.id]) {
+        const lcd = this.lcdView(p);
+        parts[p.id] = { ...parts[p.id]!, lcd, level: this.moduleOn.get(p.id) && lcd.backlight ? 1 : 0 };
+      }
+    this.state = { ...this.state, parts };
+    this.listener?.(this.state);
+    return true;
+  }
+
+  private lcdOf(id: string): LcdController {
+    let lcd = this.lcds.get(id);
+    if (!lcd) this.lcds.set(id, (lcd = new LcdController()));
+    return lcd;
+  }
+
+  /** What an LCD shows: nothing without enough voltage for its contrast; a row of boxes before it is set up. */
+  private lcdView(p: Extract<Part, { kind: 'lcd' }>): LcdView {
+    const view = this.lcdOf(p.id).view();
+    if (!this.moduleOn.get(p.id)) return { ...view, lines: [' '.repeat(16), ' '.repeat(16)], displayOn: false };
+    return view;
   }
 
   /** HC-SR04s with TRIG and ECHO on board pins (for the chip emulator, which times the echo itself). */
@@ -429,6 +606,45 @@ export class CircuitSimulator implements LiveBoard {
           els.push({ type: 'R', id: `${p.id}:trig`, a: p.trig, b: p.gnd, ohms: 10_000 });
           if (powered && this.moduleOn.get(p.id)) els.push({ type: 'R', id: `${p.id}:echo`, a: p.echo, b: p.gnd, ohms: 100 });
           break;
+        case 'traffic-light':
+          for (const [c, node] of [['r', p.r], ['y', p.y], ['g', p.g]] as const) {
+            els.push({ type: 'R', id: `${p.id}:${c}:r`, a: node, b: `${p.id}:${c}:mid`, ohms: TRAFFIC_OHMS });
+            els.push({ type: 'D', id: `${p.id}:${c}`, anode: `${p.id}:${c}:mid`, cathode: p.gnd, ...ledModel(LED_VF[c === 'r' ? 'red' : c === 'y' ? 'yellow' : 'green']) });
+          }
+          break;
+        case 'lcd':
+          els.push({ type: 'R', id: p.id, a: p.vcc, b: p.gnd, ohms: MODULE.lcd.ohms });
+          els.push({ type: 'R', id: `${p.id}:sda`, a: p.vcc, b: p.sda, ohms: I2C_PULLUP_OHMS });
+          els.push({ type: 'R', id: `${p.id}:scl`, a: p.vcc, b: p.scl, ohms: I2C_PULLUP_OHMS });
+          break;
+        case 'soil-moisture': {
+          els.push({ type: 'R', id: p.id, a: p.vcc, b: p.gnd, ohms: MODULE['soil-moisture'].ohms });
+          // The probe and the 10 kΩ resistor: AO between them.
+          els.push({ type: 'R', id: `${p.id}:divider`, a: p.vcc, b: p.aout, ohms: SOIL_DIVIDER_OHMS });
+          const probe = soilProbeOhms(input);
+          els.push({ type: 'R', id: `${p.id}:probe`, a: p.aout, b: p.gnd, ohms: probe });
+          // DO: pulled up to VCC; the comparator pulls it LOW while AO is below the trimmer's voltage (half of VCC as it ships).
+          els.push({ type: 'R', id: `${p.id}:pullup`, a: p.vcc, b: p.dout, ohms: 10_000 });
+          if (powered && this.moduleOn.get(p.id) && probe / (probe + SOIL_DIVIDER_OHMS) < 0.5) els.push({ type: 'R', id: `${p.id}:sink`, a: p.dout, b: p.gnd, ohms: 30 });
+          break;
+        }
+        case 'water-pump':
+          els.push({ type: 'R', id: p.id, a: p.pos, b: p.neg, ohms: input >= 0.5 ? PUMP_OHMS : PUMP_OHMS * 1.6 }); // running dry it has less to push
+          break;
+        case 'colour-sensor': {
+          els.push({ type: 'R', id: p.id, a: p.vcc, b: p.gnd, ohms: MODULE['colour-sensor'].ohms });
+          // The select inputs draw next to nothing; through the module they read LOW when left unconnected.
+          for (const node of [p.s0, p.s1, p.s2, p.s3, p.oe]) els.push({ type: 'R', id: `${p.id}:in:${node}`, a: node, b: p.gnd, ohms: 1_000_000 });
+          // OUT: the square wave at this moment (not driven at all while powered down or with OE HIGH).
+          const hz = powered ? this.colourHz(p, (n) => this.lastVolts[n] ?? 0) : 0;
+          if (hz > 0) {
+            const high = Math.floor((this.clock() / 1000) * hz * 2) % 2 === 1;
+            const supply = (this.lastVolts[p.vcc] ?? 0) - (this.lastVolts[p.gnd] ?? 0);
+            els.push({ type: 'V', id: `${p.id}:src`, pos: `${p.id}:out`, neg: p.gnd, volts: high ? supply : 0 });
+            els.push({ type: 'R', id: `${p.id}:drive`, a: `${p.id}:out`, b: p.out, ohms: 100 });
+          }
+          break;
+        }
         case 'battery':
           if (!powered) break;
           els.push({ type: 'V', id: `${p.id}:cell`, pos: `${p.id}:src`, neg: p.neg, volts: BATTERY_VOLTS });
@@ -487,6 +703,7 @@ export class CircuitSimulator implements LiveBoard {
     // A sensor module works only with enough voltage across it, which the solve itself decides:
     // solve, see which modules have their voltage, and solve again if that changed what they do.
     let sol = solve([...els, ...this.partElements(true)]);
+    this.lastVolts = sol.volts;
     for (let round = 0; round < 3; round++) {
       let changed = false;
       for (const p of this.circuit.parts)
@@ -499,6 +716,7 @@ export class CircuitSimulator implements LiveBoard {
         }
       if (!changed) break;
       sol = solve([...els, ...this.partElements(true)]);
+      this.lastVolts = sol.volts;
     }
     if (!sol.converged) problems.push('The simulator could not settle this circuit; the values shown may be wrong.');
     const v = (node: string) => sol.volts[node] ?? 0;
@@ -596,6 +814,59 @@ export class CircuitSimulator implements LiveBoard {
           else if (!on && across > 0.5) s.problem = `${p.label}: only ${across.toFixed(1)} V across it. It needs ${p.kind === 'ultrasonic' ? '5 V' : 'at least 3.3 V'} on VCC.`;
           else if (on && p.kind === 'ultrasonic' && logic.maxVolts !== undefined && /^D\d+$/.test(p.echo))
             s.problem = `${p.label}: its ECHO pulse is ${across.toFixed(1)} V, more than ${this.board.name}'s pins take (3.3 V). Put a voltage divider on ECHO (for example 1 kΩ from ECHO, 2 kΩ to GND).`;
+          break;
+        }
+        case 'traffic-light': {
+          const i = (['r', 'y', 'g'] as const).map((c) => mA(`${p.id}:${c}`));
+          const lights = i.map((x) => Math.min(Math.sqrt(Math.max(x, 0) / 20), 1)) as [number, number, number];
+          s = { volts: Math.max(v(p.r), v(p.y), v(p.g)) - v(p.gnd), milliamps: i.reduce((a, b) => a + Math.max(b, 0), 0), level: Math.max(...lights), lights };
+          break;
+        }
+        case 'lcd': {
+          const across = v(p.vcc) - v(p.gnd);
+          // Without power the controller forgets everything; it starts again when power returns.
+          if (across < PCF8574_MIN_VOLTS) this.lcds.delete(p.id);
+          const lcd = this.lcdView(p);
+          s = { volts: across, milliamps: mA(p.id), level: this.moduleOn.get(p.id) && lcd.backlight ? 1 : 0, lcd };
+          const bus = this.board.pins.i2c;
+          if (across < -0.5) s.problem = `${p.label}: VCC and GND are swapped. That can damage the module: VCC goes to 5V, GND to GND.`;
+          else if (across > PCF8574_MIN_VOLTS && !this.moduleOn.get(p.id)) s.problem = `${p.label}: only ${across.toFixed(1)} V across it. Its characters need 5 V on VCC to show (its contrast is set for 5 V).`;
+          else if (bus && across > PCF8574_MIN_VOLTS) {
+            const sda = nodeOfPinField(this.board, String(bus.sda));
+            const scl = nodeOfPinField(this.board, String(bus.scl));
+            if (p.sda !== sda || p.scl !== scl)
+              s.problem = `${p.label}: SDA goes to ${this.board.name}'s SDA pin (${pinLabel(this.board, sda ?? '')}) and SCL to SCL (${pinLabel(this.board, scl ?? '')}); the program can only talk to it there.`;
+          }
+          break;
+        }
+        case 'soil-moisture': {
+          const across = v(p.vcc) - v(p.gnd);
+          const on = !!this.moduleOn.get(p.id);
+          // Level 1 while DO is LOW (wetter than the trimmer is set for): its DO LED lights.
+          s = { volts: across, milliamps: mA(p.id) + mA(`${p.id}:divider`), level: on && v(p.dout) - v(p.gnd) < across / 2 ? 1 : 0, input, amount: Math.round(input * 100) };
+          if (across < -0.5) s.problem = `${p.label}: VCC and GND are swapped. That can damage the module: VCC goes to ${logicRail(this.board) === SUPPLY_3V3 ? '3V3' : '5V'}, GND to GND.`;
+          break;
+        }
+        case 'water-pump': {
+          const across = v(p.pos) - v(p.neg);
+          const speed = Math.min(Math.max((Math.abs(across) - PUMP_START_VOLTS) / (SUPPLY_VOLTS - PUMP_START_VOLTS), 0), 1);
+          const wet = input >= 0.5;
+          // Turned round it still spins (backwards), but an impeller pump pushes almost no water that way.
+          const flow = across > 0 && wet ? speed * PUMP_LITRES_PER_HOUR : 0;
+          s = { volts: across, milliamps: mA(p.id), level: Math.sign(across) * speed, input, amount: Math.round(flow) };
+          if ([p.pos, p.neg].some((n) => this.drives.has(n)) && Math.abs(s.milliamps) > PIN_MAX_MA)
+            s.problem = `${p.label}: a pin cannot power a pump (it needs about ${Math.round(Math.abs(s.milliamps))} mA). Switch it with a transistor, a relay module or a motor driver.`;
+          else if (speed > 0 && !wet) s.problem = `${p.label}: it is running dry. A submersible pump must be under water: running dry for long wears it out.`;
+          else if (across > 6) s.problem = `${p.label}: ${across.toFixed(1)} V is more than this 3–5 V pump is made for; it runs hot and wears out quickly.`;
+          break;
+        }
+        case 'colour-sensor': {
+          const across = v(p.vcc) - v(p.gnd);
+          const on = !!this.moduleOn.get(p.id);
+          const hz = this.colourHz(p, v);
+          s = { volts: across, milliamps: mA(p.id), level: on ? 1 : 0, amount: Math.round(hz), rgb: this.colours.get(p.id) ?? SAMPLE_COLOURS['white']! };
+          if (across < -0.5) s.problem = `${p.label}: VCC and GND are swapped. That can damage the module: VCC goes to 5V (or 3V3), GND to GND.`;
+          else if (!on && across > 0.5) s.problem = `${p.label}: only ${across.toFixed(1)} V across it. It needs at least 2.7 V on VCC.`;
           break;
         }
         case 'battery': {

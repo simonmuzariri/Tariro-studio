@@ -24,6 +24,8 @@ export function buildArduinoBoard(model: ArduinoModel, name: string): THREE.Grou
     chip: std({ color: 0x1b1b1c, roughness: 0.75 }),
     metal: std({ color: 0xd0d3d8, metalness: 1, roughness: 0.3 }),
     gold: std({ color: 0xd8ac4e, metalness: 1, roughness: 0.3 }),
+    // Male header pins are tin-plated: bright, slightly warm silver.
+    pin: std({ color: 0xd6d7d3, metalness: 1, roughness: 0.22 }),
     hole: std({ color: 0x050505, roughness: 1 }),
     side: std({ color: new THREE.Color(o.colour).multiplyScalar(0.7), roughness: 0.6 }),
   };
@@ -85,7 +87,7 @@ export function buildArduinoBoard(model: ArduinoModel, name: string): THREE.Grou
   pcb.userData['label'] = name;
   g.add(pcb);
 
-  // Headers: a black strip per header, with a socket (female) or a gold pin (male) at each position.
+  // Headers: a black strip per header, with a socket (female) or a tinned pin (male) at each position.
   const holeGeo = new THREE.BoxGeometry(1, 0.2, 1);
   for (const h of o.headers) {
     const pos = headerPositions(o, h);
@@ -99,7 +101,7 @@ export function buildArduinoBoard(model: ArduinoModel, name: string): THREE.Grou
       if (h.kind === 'female') add(holeGeo, M.hole, p.x, T + HEADER + 0.01, p.z);
       else {
         // A male pin stands up to the same height as a socket's top, so wires plug in at one height.
-        const pin = add(new THREE.BoxGeometry(0.64, HEADER - 2.5, 0.64), M.gold, p.x, T + 2.5 + (HEADER - 2.5) / 2, p.z);
+        const pin = add(new THREE.BoxGeometry(0.64, HEADER - 2.5, 0.64), M.pin, p.x, T + 2.5 + (HEADER - 2.5) / 2, p.z);
         pin.userData['label'] = h.label;
       }
     }

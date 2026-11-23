@@ -34,7 +34,7 @@ export const ROWS = 'abcdefghij';
 export const RAILS = ['top+', 'top-', 'bot+', 'bot-'] as const;
 export type Rail = (typeof RAILS)[number];
 
-export const PLACEABLE = ['led', 'resistor', 'button', 'switch', 'potentiometer', 'buzzer', 'dc-motor', 'chassis', 'rgb-led', 'servo', 'ldr', 'ir-obstacle', 'ultrasonic', 'speed-sensor', 'battery'] as const;
+export const PLACEABLE = ['led', 'resistor', 'button', 'switch', 'potentiometer', 'buzzer', 'dc-motor', 'chassis', 'rgb-led', 'servo', 'ldr', 'ir-obstacle', 'ultrasonic', 'speed-sensor', 'battery', 'traffic-light', 'lcd', 'soil-moisture', 'water-pump', 'colour-sensor'] as const;
 export type PlaceableKind = (typeof PLACEABLE)[number];
 
 const ConnId = z.string().regex(/^(bb:[a-j]([1-9]|[1-5]\d|6[0-3])|bb:(top|bot)[+-]([1-9]|[1-5]\d|6[0-3])|pin:[A-Za-z0-9]{1,6})$/);
@@ -124,6 +124,17 @@ export const PART_KINDS: Record<PlaceableKind, { name: string; legs: Array<{ nam
   'speed-sensor': { name: 'Slot speed sensor', legs: [{ name: 'VCC', offset: 0 }, { name: 'GND', offset: 1 }, { name: 'OUT', offset: 2 }] },
   // The battery stands on the table; its snap's leads plug into two neighbouring holes.
   battery: { name: '9 V battery', legs: [{ name: 'red lead (+)', offset: 0 }, { name: 'black lead (−)', offset: 1 }] },
+  // Stands on its right-angle pins, LEDs towards the learner: G, Y, R, GND from the left, as printed.
+  'traffic-light': { name: 'Traffic light module', legs: [{ name: 'G', offset: 0 }, { name: 'Y', offset: 1 }, { name: 'R', offset: 2 }, { name: 'GND', offset: 3 }] },
+  // These lie on the table in front of the breadboard; jumper wires from their headers go to neighbouring holes.
+  lcd: { name: 'LCD 16×2 (I²C)', legs: [{ name: 'GND', offset: 0 }, { name: 'VCC', offset: 1 }, { name: 'SDA', offset: 2 }, { name: 'SCL', offset: 3 }] },
+  // The comparator board stands on its right-angle pins like the IR sensor; its probe is in a pot of soil in front.
+  'soil-moisture': { name: 'Soil moisture sensor', legs: [{ name: 'VCC', offset: 0 }, { name: 'GND', offset: 1 }, { name: 'DO', offset: 2 }, { name: 'AO', offset: 3 }] },
+  'water-pump': { name: 'Mini water pump', legs: [{ name: 'red wire (+)', offset: 0 }, { name: 'black wire (−)', offset: 1 }] },
+  'colour-sensor': {
+    name: 'Colour sensor (TCS3200)',
+    legs: ['S0', 'S1', 'OE', 'GND', 'S3', 'S2', 'OUT', 'VCC'].map((name, offset) => ({ name, offset })),
+  },
 };
 /** Default settings of the new modules (the FC-51's trimmer as it usually ships; a 20-slot encoder disc). */
 export const DEFAULT_RANGE_CM = 15;
@@ -667,6 +678,21 @@ export function analyseLayout(layout: CircuitLayout, board: BoardDefinition): La
         break;
       case 'battery':
         parts.push({ ...(part.fault ? { fault: part.fault } : {}), kind: 'battery', id: part.id, label, pos: n[0]!, neg: n[1]! });
+        break;
+      case 'traffic-light':
+        parts.push({ ...(part.fault ? { fault: part.fault } : {}), kind: 'traffic-light', id: part.id, label, g: n[0]!, y: n[1]!, r: n[2]!, gnd: n[3]! });
+        break;
+      case 'lcd':
+        parts.push({ ...(part.fault ? { fault: part.fault } : {}), kind: 'lcd', id: part.id, label, gnd: n[0]!, vcc: n[1]!, sda: n[2]!, scl: n[3]! });
+        break;
+      case 'soil-moisture':
+        parts.push({ ...(part.fault ? { fault: part.fault } : {}), kind: 'soil-moisture', id: part.id, label, vcc: n[0]!, gnd: n[1]!, dout: n[2]!, aout: n[3]! });
+        break;
+      case 'water-pump':
+        parts.push({ ...(part.fault ? { fault: part.fault } : {}), kind: 'water-pump', id: part.id, label, pos: n[0]!, neg: n[1]! });
+        break;
+      case 'colour-sensor':
+        parts.push({ ...(part.fault ? { fault: part.fault } : {}), kind: 'colour-sensor', id: part.id, label, s0: n[0]!, s1: n[1]!, oe: n[2]!, gnd: n[3]!, s3: n[4]!, s2: n[5]!, out: n[6]!, vcc: n[7]! });
         break;
     }
   }

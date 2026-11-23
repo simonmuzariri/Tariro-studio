@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { checkLive, CircuitSimulator, getBoard, LiveRun, type BlockJson, type WorkspaceJson } from '@tariro-studio/core';
 import { createRegistry, deriveCircuit, EXAMPLES } from '../src/index.js';
-import { block, forever, n, program, wait, workspace } from '../src/build.js';
+import { block, forever, n, program, t, wait, workspace } from '../src/build.js';
 
 const registry = createRegistry();
 const uno = getBoard('arduino-uno');
@@ -150,8 +150,8 @@ describe('block programs driving the simulated circuit', () => {
     // Servos are simulated since 7d.
     const servo = block('act_servo', { fields: { PIN: '9' }, inputs: { ANGLE: n(90) } });
     expect(checkLive(workspace([program(servo)]), uno, registry, 'simulation')).toEqual([]);
-    const lcd = block('lcd_clear');
-    expect(checkLive(workspace([program(lcd)]), uno, registry, 'simulation')).toEqual([{ blockId: lcd.id, message: 'This block cannot run in the simulator yet.' }]);
+    const oled = block('oled_clear');
+    expect(checkLive(workspace([program(oled)]), uno, registry, 'simulation')).toEqual([{ blockId: oled.id, message: 'This block cannot run in the simulator yet.' }]);
     // The ESP32 is simulated (at 3.3 V); live mode still needs an AVR board with Firmata.
     expect(checkLive(example('blink'), getBoard('malkon-esp32s3'), registry, 'simulation')).toEqual([]);
     expect(checkLive(example('blink'), getBoard('malkon-esp32s3'), registry)[0]?.message).toBe('Live mode is not available for Malkon ESP32 (ESP32-S3) yet. Use Upload instead.');
@@ -204,5 +204,35 @@ describe('the Malkon ESP32 (ESP32-S3) in the simulator', () => {
     hot.setInput('b', 1);
     await hot.digitalRead(21, false);
     expect(hot.getState().problems.join(' ')).toContain('Pin D3 (GPIO21) gets 5.0 V');
+  });
+});
+
+describe('kit modules in the block runner (a board whose chip is not emulated)', () => {
+  const pico = getBoard('pico');
+
+  it('the LCD blocks show the text on an LCD wired to the board’s SDA and SCL', async () => {
+    const ws = workspace([program(block('lcd_setup', { fields: { ADDR: '0x27' } }), block('lcd_print', { fields: { ROW: '1' }, inputs: { TEXT: t('Plant OK'), COL: n(3) } }))]);
+    expect(checkLive(ws, pico, registry, 'simulation')).toEqual([]);
+    const { sim, run, wiring } = simulate(ws, pico);
+    expect(wiring.find((w) => w.partId === 'lcd')?.how).toMatch(/SDA → pin GP4/);
+    await run.run();
+    expect(sim.getState().parts['lcd']!.lcd!.lines[1]).toBe('  Plant OK      ');
+  });
+
+  it('the colour blocks read a red card strongest on red', async () => {
+    const read = (c: string) => block('sensor_colour_read', { fields: { COLOUR: c } });
+    const ws = workspace([
+      program(
+        block('sensor_colour_setup', { fields: { S0: '6', S1: '7', S2: '10', S3: '11', OUT: '12' } }),
+        block('serial_print', { fields: { MODE: 'println' }, inputs: { VALUE: read('RED') } }),
+        block('serial_print', { fields: { MODE: 'println' }, inputs: { VALUE: read('GREEN') } }),
+      ),
+    ]);
+    const { sim, run, printed } = simulate(ws, pico);
+    sim.setColour('colour', [0.9, 0.08, 0.08]);
+    await run.run();
+    const [red, green] = printed.join('').trim().split('\n').map(Number) as [number, number];
+    expect(red).toBeGreaterThan(2000);
+    expect(red).toBeGreaterThan(3 * green);
   });
 });

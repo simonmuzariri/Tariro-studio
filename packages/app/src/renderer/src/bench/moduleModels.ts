@@ -11,6 +11,11 @@
  * - Slot sensor: the same, tips at z 19.58, x −4.54 (VCC), −2.0 (GND), 0.54 (OUT); its slot is
  *   between x −2.45 and 2.45 under y 11.
  * - Battery: upright, terminals on top (y 47.75), + at x 6.35; the snap clips on upside down.
+ * - Traffic light: a right-angle header along +z (tips at z 34.94, y 2.87), x −3.81 (G) … 3.81 (GND);
+ *   it stands on it, LEDs towards the learner.
+ * - Soil sensor's comparator board: a right-angle header off one end (−x, tips at x −55.5, y 2.87),
+ *   z 18.19 (VCC) … 25.81 (AO); it stands on it like the IR sensor. Its probe (model z −52 … 23,
+ *   prongs at +z) is drawn on its own, in a pot of soil.
  */
 import * as THREE from 'three';
 import fc51Url from '../assets/parts/fc51-ir-sensor.glb?url';
@@ -18,6 +23,8 @@ import sonarUrl from '../assets/parts/hc-sr04.glb?url';
 import slotUrl from '../assets/parts/slot-speed-sensor.glb?url';
 import batteryUrl from '../assets/parts/battery-9v.glb?url';
 import snapUrl from '../assets/parts/battery-snap.glb?url';
+import trafficUrl from '../assets/parts/traffic-light.glb?url';
+import soilUrl from '../assets/parts/soil-moisture.glb?url';
 import { loadGlb } from './glb';
 
 /** How deep a pin goes into a breadboard hole. */
@@ -40,6 +47,9 @@ export const MODULES = {
   // Model z (the pins) down, y (transducers) towards the learner, x along the pin row.
   ultrasonic: { url: sonarUrl, basis: [v(1, 0, 0), v(0, 0, 1), v(0, -1, 0)], tip: v(-3.81, 0.93, 19.28) },
   'speed-sensor': { url: slotUrl, basis: [v(1, 0, 0), v(0, 0, 1), v(0, -1, 0)], tip: v(-4.54, 0.93, 19.58) },
+  'traffic-light': { url: trafficUrl, basis: [v(1, 0, 0), v(0, 0, 1), v(0, -1, 0)], tip: v(-3.81, 2.87, 34.94) },
+  // Model −x (the pins) down, y towards the learner, z (pin row) to the right.
+  'soil-moisture': { url: soilUrl, basis: [v(0, 1, 0), v(0, 0, 1), v(1, 0, 0)], tip: v(-55.5, 2.87, 18.19) },
 } satisfies Record<string, Spec>;
 export type ModuleKind = keyof typeof MODULES;
 
@@ -74,6 +84,10 @@ export interface ModuleView {
   setLeds(power: boolean, signal: boolean): void;
   /** The slot sensor's slot centre, on the bench (for the disc that turns in it). */
   slotCentre?: THREE.Vector3;
+  /** The traffic light's LEDs, 0…1 each (red, yellow, green). */
+  setLights?(lights: [number, number, number]): void;
+  /** A point given in the model's millimetres, in the group's frame. */
+  toGroup(p: THREE.Vector3): THREE.Vector3;
 }
 
 /**
@@ -90,6 +104,7 @@ export function buildModule(kind: ModuleKind, holeTop: number, onReady: (root: T
   wrapper.position.set(-tip.x, holeTop - INSERT - tip.y, -tip.z);
   group.add(wrapper);
   let leds: (power: boolean, signal: boolean) => void = () => {};
+  let lights: (l: [number, number, number]) => void = () => {};
   loadGlb(spec.url).then(
     (scene) => {
       const copy = scene.clone(true);
@@ -102,6 +117,18 @@ export function buildModule(kind: ModuleKind, holeTop: number, onReady: (root: T
           power(p ? 1 : 0);
           obstacle(s ? 1 : 0);
         };
+      } else if (kind === 'soil-moisture') {
+        // The probe and its jumper wires are drawn apart (the probe stands in its pot).
+        for (const o of named(copy, /^(Fork probe|Jumper wires)/)) o.visible = false;
+        const power = glowing(copy, /^Power LED/, 0xff2020);
+        const wet = glowing(copy, /^DO LED/, 0x30ff40);
+        leds = (p, s) => {
+          power(p ? 1 : 0);
+          wet(s ? 1 : 0);
+        };
+      } else if (kind === 'traffic-light') {
+        const lamps = [glowing(copy, /^Red LED/, 0xff2a1a), glowing(copy, /^Yellow LED/, 0xffb300), glowing(copy, /^Green LED/, 0x20ff50)];
+        lights = (l) => lamps.forEach((f, i) => f(l[i] ?? 0));
       } else if (kind === 'speed-sensor') {
         // Its power and output LEDs are one part in the model: they light while it has power.
         const red = glowing(copy, /^LED_red_lenses$/, 0xff2020);
@@ -111,7 +138,7 @@ export function buildModule(kind: ModuleKind, holeTop: number, onReady: (root: T
     },
     (e: unknown) => onError(e),
   );
-  const view: ModuleView = { group, setLeds: (p, s) => leds(p, s) };
+  const view: ModuleView = { group, setLeds: (p, s) => leds(p, s), setLights: (l) => lights(l), toGroup: (p) => p.clone().applyMatrix4(m).add(wrapper.position) };
   if (kind === 'speed-sensor') view.slotCentre = v(0, 8, 0).applyMatrix4(m).add(wrapper.position);
   return view;
 }
