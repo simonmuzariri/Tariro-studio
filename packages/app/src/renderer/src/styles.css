@@ -1110,3 +1110,39 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 .cs-sound-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: #f8e1f1; color: #b8429a; }
 .cs-sound-name { flex: 1; display: flex; flex-direction: column; }
 .cs-sound-name small { color: var(--text-2); }
+
+/* ───────────────────────── Android and phones ───────────────────────── */
+/* On Android there is no window to minimise or close: only the theme button stays in the title bar. */
+:root[data-platform='mobile'] .title-btn:not([data-testid='theme-toggle']) { display: none; }
+.phone-tabs { display: none; }
+/* Phones (and phone-width windows): one panel at a time, switched from a tab bar at the bottom. */
+@media (max-width: 760px) {
+  :root { --titlebar-h: 44px; --toolbar-h: 52px; --gap: 8px; --toolbox-w: 76px; }
+  .shell { grid-template-rows: var(--titlebar-h) var(--toolbar-h) minmax(0, 1fr) auto; }
+  .statusbar { display: none; }
+  .project-name input { max-width: 46vw; font-size: var(--fs-md); }
+  /* The toolbar keeps every action, in one row the learner scrolls sideways. */
+  .toolbar { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; padding: 0 8px; }
+  .toolbar::-webkit-scrollbar { display: none; }
+  .toolbar .build-bar, .toolbar .build-mid { flex: 0 0 auto; }
+  .toolbar .build-status { display: none; }
+  .editor { grid-template-columns: minmax(0, 1fr) !important; padding: var(--gap); }
+  .editor > .splitter { display: none; }
+  /* Kept in its grid row (so the dock stays in its own), but not usable on a phone. */
+  .code-column > .splitter { visibility: hidden; pointer-events: none; }
+  .editor[data-pane='main'] > .code-column { display: none; }
+  .editor[data-pane='side'] > :not(.code-column) { display: none !important; }
+  .code-column { grid-template-rows: minmax(0, 1fr) var(--gap) minmax(160px, 42%); }
+  .phone-tabs:not([hidden]) { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 4px 8px calc(4px + env(safe-area-inset-bottom)); background: var(--surface-0); border-top: 1px solid var(--border); }
+  .phone-tabs button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 44px; border: 0; border-radius: var(--r-md); background: transparent; color: var(--text-2); font: inherit; font-weight: 600; cursor: pointer; }
+  .phone-tabs button.on { background: var(--surface-3); color: var(--text); }
+  /* Touch: controls at least 40 px high, menus and windows within the screen. */
+  .btn, .tb-btn, .picker { min-height: 40px; }
+  .modal { max-width: calc(100vw - 16px); }
+  .board-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 12px; }
+  .board-card { min-width: 0; }
+  .board-card b, .board-card small { max-width: 100%; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; text-align: center; }
+  .board-card-pic { height: 80px; }
+  .board-card .board-pic { max-height: 76px; }
+  .menu { position: fixed; top: calc(var(--titlebar-h) + var(--toolbar-h) + 4px); left: 8px; right: 8px; min-width: 0; max-height: calc(100vh - var(--titlebar-h) - var(--toolbar-h) - 24px); }
+}

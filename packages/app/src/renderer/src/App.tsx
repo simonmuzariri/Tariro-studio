@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { Box, Camera, ChevronDown, Drone, Home, Mic, CircleX, Code, Copy, FileCode2, GraduationCap, Languages, Minus, Moon, Octagon, Palette, Pencil, Square, Sun, Upload, TriangleAlert, Usb, X, Zap } from './ui/icons';
+import { Blocks, Box, Camera, ChevronDown, Drone, Home, Mic, CircleX, Code, Copy, FileCode2, GraduationCap, Languages, Minus, Moon, Octagon, Palette, Pencil, Square, Sun, Upload, TriangleAlert, Usb, X, Zap } from './ui/icons';
 import {
   BOARDS,
   blockForLine,
@@ -93,6 +93,12 @@ export function App() {
   const [rightW, setRightW] = useStoredNumber('tariro.layout.codeWidth', Math.round(Math.min(560, Math.max(380, window.innerWidth * 0.34))));
   const [dockH, setDockH] = useStoredNumber('tariro.layout.dockHeight', 250);
   const [dockCollapsed, setDockCollapsed] = useState(false);
+  /** On a phone one panel shows at a time: the main view (blocks, bench, stage…) or the code and output. */
+  const [phonePane, setPhonePane] = useState<'main' | 'side'>('main');
+  useEffect(() => {
+    // Blockly, Monaco and the 3D bench size themselves to their box: tell them it changed.
+    window.dispatchEvent(new Event('resize'));
+  }, [phonePane]);
   const [maximized, setMaximized] = useState(false);
   const [rightView, setRightView] = useState<RightView>('code');
   /**
@@ -636,7 +642,7 @@ export function App() {
           </button>
         </div>
       )}
-      <main className={`editor${codeMode ? ' code-mode' : ''}${fullWidth ? ' python-mode' : ''}`} style={{ '--right-w': `${codeWidth}px` } as CSSProperties}>
+      <main className={`editor${codeMode ? ' code-mode' : ''}${fullWidth ? ' python-mode' : ''}`} data-pane={fullWidth ? 'main' : codeMode && centre !== 'bench' ? 'side' : phonePane} style={{ '--right-w': `${codeWidth}px` } as CSSProperties}>
         {centre === 'creative' && (
           <Suspense fallback={<div className="bench-loading">Loading Creative Studio…</div>}>
             <CreativeStudio
@@ -775,6 +781,17 @@ export function App() {
           />
         </div>
       </main>
+      {/* Phones only (hidden by CSS on wider screens): switch between the main view and the code. */}
+      <nav className="phone-tabs" aria-label="Panels" hidden={fullWidth || (codeMode && centre !== 'bench')}>
+        <button type="button" className={phonePane === 'main' ? 'on' : ''} aria-pressed={phonePane === 'main'} onClick={() => setPhonePane('main')} data-testid="phone-main">
+          {centre === 'bench' ? <Box className="icon" aria-hidden="true" /> : centre === 'creative' ? <Palette className="icon" aria-hidden="true" /> : centre === 'drone' ? <Drone className="icon" aria-hidden="true" /> : <Blocks className="icon" aria-hidden="true" />}
+          {centre === 'bench' ? 'Workbench' : centre === 'creative' ? 'Stage' : centre === 'drone' ? 'Drone' : codeMode ? 'Program' : 'Blocks'}
+        </button>
+        <button type="button" className={phonePane === 'side' ? 'on' : ''} aria-pressed={phonePane === 'side'} onClick={() => setPhonePane('side')} data-testid="phone-side">
+          <Code className="icon" aria-hidden="true" />
+          {codeMode ? 'Output' : 'Code & output'}
+        </button>
+      </nav>
       <footer className="statusbar">
         <span className={`status-item ${port ? 'connected' : ''}`} data-tip={port ? 'A board is plugged in on the selected port' : 'Plug the board in with a USB cable'} data-testid="status-connection">
           <i className="dot" aria-hidden="true" />

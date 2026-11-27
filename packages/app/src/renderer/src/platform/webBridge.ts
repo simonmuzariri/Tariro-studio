@@ -1,0 +1,298 @@
+/**
+ * The studio bridge without Electron: Tariro Studio on Android (in Capacitor's web view) and in a
+ * browser. Everything that runs in the page works as on a computer: blocks, the C++ and Python
+ * views, Python (Pyodide), Stage, the AI models, lessons, the 3D workbench and its simulator.
+ *
+ * What needs a computer says so instead: compiling with arduino-cli and uploading, live mode and the
+ * Serial Monitor (a USB serial port), and flying a real Tello (UDP). Projects are kept in the app's
+ * own storage (IndexedDB), with recent files, crash recovery and the last 30 versions of each, as on
+ * the desktop; files to keep elsewhere (a sketch, a report, a copy of a project) go to Documents and
+ * the share sheet.
+ */
+import { Capacitor } from '@capacitor/core';
+import { Directory, Filesystem } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
+import { decodeProject, encodeProject, type BuildResult, type Project, type RecentProject, type RecoverableProject, type StudioBridge } from '@tariro-studio/core';
+
+const NEEDS_COMPUTER = 'Uploading to a board needs Tariro Studio on a computer (Windows or Linux) with the board plugged in. On this device you can build, simulate and save your programs.';
+const MAX_VERSIONS = 30;
+const MAX_RECENT = 12;
+
+// ───────────────────────── storage (IndexedDB) ─────────────────────────
+
+let dbPromise: Promise<IDBDatabase> | undefined;
+function db(): Promise<IDBDatabase> {
+  dbPromise ??= new Promise((resolve, reject) => {
+    const req = indexedDB.open('tariro-studio', 1);
+    req.onupgradeneeded = () => {
+      req.result.createObjectStore('files');
+      req.result.createObjectStore('meta');
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error ?? new Error('storage unavailable'));
+  });
+  return dbPromise;
+}
+async function tx<T>(store: 'files' | 'meta', mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  const d = await db();
+  return new Promise<T>((resolve, reject) => {
+    const req = run(d.transaction(store, mode).objectStore(store));
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error ?? new Error('storage error'));
+  });
+}
+const getFile = (key: string) => tx<Uint8Array | undefined>('files', 'readonly', (s) => s.get(key) as IDBRequest<Uint8Array | undefined>);
+const putFile = (key: string, bytes: Uint8Array) => tx('files', 'readwrite', (s) => s.put(bytes, key));
+const delFile = (key: string) => tx('files', 'readwrite', (s) => s.delete(key));
+const fileKeys = async (prefix: string) =>
+  ((await tx<IDBValidKey[]>('files', 'readonly', (s) => s.getAllKeys(IDBKeyRange.bound(prefix, `${prefix}￿`)))) as string[]).sort();
+const getMeta = <T>(key: string) => tx<T | undefined>('meta', 'readonly', (s) => s.get(key) as IDBRequest<T | undefined>);
+const putMeta = (key: string, value: unknown) => tx('meta', 'readwrite', (s) => s.put(value, key));
+
+const stamp = (d = new Date()) => d.toISOString().replace(/[:.]/g, '-');
+const safeName = (name: string) => name.replace(/[^\p{L}\p{N} _-]+/gu, '').trim().slice(0, 60) || 'Project';
+const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
+const message = (e: unknown, fallback: string) => ({ error: e instanceof Error && e.message ? e.message : fallback });
+
+async function addRecent(path: string, project: Project): Promise<void> {
+  const list = (await getMeta<RecentProject[]>('recent')) ?? [];
+  const next = [{ path, name: project.name, modifiedAt: project.modifiedAt }, ...list.filter((r) => r.path !== path)].slice(0, MAX_RECENT);
+  await putMeta('recent', next);
+}
+
+async function keepVersion(project: Project): Promise<void> {
+  const bytes = encodeProject(project);
+  const keys = await fileKeys(`history/${project.id}/`);
+  const last = keys.at(-1);
+  if (last) {
+    const prev = await getFile(last);
+    if (prev && sameBytes(prev, bytes)) return;
+  }
+  await putFile(`history/${project.id}/${stamp()}`, bytes);
+  for (const old of keys.slice(0, Math.max(0, keys.length + 1 - MAX_VERSIONS))) await delFile(old);
+}
+
+// ───────────────────────── files to keep outside the app ─────────────────────────
+
+/** A file the learner keeps: Documents/Tariro Studio and the share sheet on a phone; a download in a browser. */
+async function deliver(fileName: string, data: string | Uint8Array, mime: string): Promise<{ path: string } | { error: string } | null> {
+  try {
+    if (Capacitor.isNativePlatform()) {
+      const path = `Tariro Studio/${fileName}`;
+      const isText = typeof data === 'string';
+      const b64 = isText ? undefined : btoa(Array.from(data, (c) => String.fromCharCode(c)).join(''));
+      const written = await Filesystem.writeFile({ path, directory: Directory.Documents, recursive: true, ...(isText ? { data, encoding: 'utf8' as never } : { data: b64! }) });
+      await Share.share({ title: fileName, files: [written.uri] }).catch(() => undefined); // closing the share sheet is fine
+      return { path: `Documents/${path}` };
+    }
+    const blob = new Blob([typeof data === 'string' ? data : new Uint8Array(data)], { type: mime });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = fileName;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+    return { path: fileName };
+  } catch (e) {
+    return message(e, 'The file could not be saved on this device.');
+  }
+}
+
+/** Pick a .tsp file from the device (the system file picker). */
+function pickFile(): Promise<{ name: string; bytes: Uint8Array } | null> {
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.tsp,application/zip,application/octet-stream';
+    let done = false;
+    const finish = (v: { name: string; bytes: Uint8Array } | null) => {
+      if (done) return;
+      done = true;
+      resolve(v);
+    };
+    input.addEventListener('cancel', () => finish(null));
+    input.addEventListener('change', () => {
+      const file = input.files?.[0];
+      if (!file) return finish(null);
+      file.arrayBuffer().then(
+        (b) => finish({ name: file.name, bytes: new Uint8Array(b) }),
+        () => finish(null),
+      );
+    });
+    input.click();
+  });
+}
+
+// ───────────────────────── the bridge ─────────────────────────
+
+const none = () => () => {};
+const failed = (text = NEEDS_COMPUTER): BuildResult => ({ ok: false, phase: 'error', message: text, diagnostics: [] });
+const androidVersion = /Chrome\/([\d.]+)/.exec(navigator.userAgent)?.[1] ?? '';
+
+export const webBridge: StudioBridge = {
+  app: {
+    version: async () => __APP_VERSION__,
+    info: async () => ({
+      name: 'Tariro Studio',
+      version: __APP_VERSION__,
+      platform: /Android/i.test(navigator.userAgent) ? 'android' : 'linux',
+      arch: 'web',
+      versions: { electron: '', chrome: androidVersion, node: '' },
+    }),
+  },
+  toolchain: {
+    status: async () => ({ ready: false, cliPath: null, version: null, platforms: [], problem: NEEDS_COMPUTER }),
+    compile: async () => failed('Checking the code with the Arduino compiler needs Tariro Studio on a computer. The simulator runs your blocks here.'),
+    firmware: async () => null,
+    upload: async () => failed(),
+    cancel: async () => false,
+    installPlatform: async () => failed(),
+    uploadMicroPython: async () => failed(),
+    onLog: none,
+    onProgress: none,
+  },
+  project: {
+    openDialog: async () => {
+      const picked = await pickFile();
+      if (!picked) return null;
+      try {
+        const { project, thumbnail } = decodeProject(picked.bytes);
+        const path = `projects/${safeName(project.name)}.tsp`;
+        await putFile(path, picked.bytes);
+        await addRecent(path, project);
+        return thumbnail ? { path, project, thumbnail } : { path, project };
+      } catch (e) {
+        return message(e, 'That file is not a Tariro Studio project.');
+      }
+    },
+    open: async (path) => {
+      try {
+        const bytes = await getFile(path);
+        if (!bytes) return { error: 'That project is no longer on this device.' };
+        const { project, thumbnail } = decodeProject(bytes);
+        await addRecent(path, project);
+        return thumbnail ? { path, project, thumbnail } : { path, project };
+      } catch (e) {
+        return message(e, 'The project could not be read.');
+      }
+    },
+    save: async (path, project) => {
+      try {
+        const p = path ?? `projects/${safeName(project.name)}.tsp`;
+        await putFile(p, encodeProject(project));
+        await putMeta(`saved/${project.id}`, { modifiedAt: project.modifiedAt, path: p });
+        await addRecent(p, project);
+        await keepVersion(project);
+        return { path: p };
+      } catch (e) {
+        return message(e, 'The project could not be saved on this device (storage may be full).');
+      }
+    },
+    autosave: async (project) => {
+      try {
+        await putFile(`autosave/${project.id}`, encodeProject(project));
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    recent: async () => {
+      const list = (await getMeta<RecentProject[]>('recent')) ?? [];
+      const alive: RecentProject[] = [];
+      for (const r of list) if (await getFile(r.path)) alive.push(r);
+      return alive;
+    },
+    recoverable: async () => {
+      const out: RecoverableProject[] = [];
+      for (const key of await fileKeys('autosave/')) {
+        try {
+          const bytes = await getFile(key);
+          if (!bytes) continue;
+          const { project } = decodeProject(bytes);
+          const saved = await getMeta<{ modifiedAt: string; path: string }>(`saved/${project.id}`);
+          if (saved && saved.modifiedAt >= project.modifiedAt) continue;
+          out.push({ id: project.id, name: project.name, modifiedAt: project.modifiedAt, file: key, ...(saved ? { savedPath: saved.path } : {}) });
+        } catch {
+          /* a damaged snapshot is skipped */
+        }
+      }
+      return out.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt));
+    },
+    recover: async (id) => {
+      const bytes = await getFile(`autosave/${id}`);
+      if (!bytes) return { error: 'That recovered project is no longer available.' };
+      try {
+        return decodeProject(bytes).project;
+      } catch (e) {
+        return message(e, 'The recovered project could not be read.');
+      }
+    },
+    dismissRecovery: async () => {
+      for (const key of await fileKeys('autosave/')) await delFile(key);
+      return true;
+    },
+    versions: async (id) => {
+      const out: Array<{ at: string; name: string; blocks: number; parts: number }> = [];
+      for (const key of (await fileKeys(`history/${id}/`)).reverse()) {
+        try {
+          const { project } = decodeProject((await getFile(key))!);
+          out.push({ at: key.slice(key.lastIndexOf('/') + 1), name: project.name, blocks: JSON.stringify(project.workspace).match(/"type":/g)?.length ?? 0, parts: project.circuit?.parts.length ?? 0 });
+        } catch {
+          /* a damaged version is left out */
+        }
+      }
+      return out;
+    },
+    version: async (id, at) => {
+      const bytes = await getFile(`history/${id}/${at}`);
+      if (!bytes) return { error: 'That version is no longer kept.' };
+      return decodeProject(bytes).project;
+    },
+    exportSketch: (code, name, kind) => deliver(`${safeName(name)}.${kind}`, code, 'text/plain'),
+    // No PDF printer in a phone's web view: the report is kept as a web page, which opens and prints anywhere.
+    exportReport: (html, name) => deliver(`${safeName(name.replace(/\.pdf$/i, ''))}.html`, html, 'text/html'),
+    onOpenRequest: none,
+  },
+  window: {
+    setDirty: async () => true,
+    confirmClose: async () => true,
+    onCloseRequested: none,
+    minimize: async () => false,
+    toggleMaximize: async () => false,
+    close: async () => false,
+    onState: none,
+  },
+  live: {
+    connect: async () => ({ ok: false, message: 'Live mode needs Tariro Studio on a computer with the board on a USB cable. Here, press Run to try your program in the simulator.', needsFirmware: false }),
+    disconnect: async () => true,
+    io: async () => ({ error: 'Live mode needs a computer.' }),
+    installFirmware: async () => failed(),
+    heartbeat: async () => false,
+    emergencyStop: async () => true,
+    resetEmergencyStop: async () => true,
+    setSafety: async () => true,
+    onState: none,
+    onSafety: none,
+  },
+  drone: {
+    connect: async () => ({ ok: false, message: 'Flying a real Tello needs Tariro Studio on a computer. The drone simulator works here.' }),
+    disconnect: async () => true,
+    command: async () => ({ error: 'No drone is connected.' }),
+    landNow: async () => true,
+    emergency: async () => true,
+    heartbeat: async () => false,
+    setLimits: async () => true,
+    onState: none,
+  },
+  serial: {
+    list: async () => [],
+    open: async () => ({ open: false, error: 'The Serial Monitor needs a computer with the board on a USB cable.' }),
+    close: async () => ({ open: false }),
+    write: async () => false,
+    onPorts: none,
+    onData: none,
+    onState: none,
+  },
+};
+
+/** Saving a copy of the open project outside the app (Documents and the share sheet). */
+export const shareProject = (project: Project) => deliver(`${safeName(project.name)}.tsp`, encodeProject(project), 'application/zip');

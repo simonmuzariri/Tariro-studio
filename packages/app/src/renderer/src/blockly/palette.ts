@@ -3,10 +3,17 @@
  * showing beside the category list, ready to drag out, instead of closing after each block, as in
  * Scratch-style editors. Clicking the open category again keeps it open. Search (which shows its own
  * results with no category chosen) is left alone while `searching()` says so.
+ *
+ * On a phone-width screen the open palette would cover half the program, so there it behaves as
+ * Blockly does by default: a category opens its blocks, and they close once a block is dragged out.
  */
 import * as Blockly from 'blockly';
 
+/** A phone-width screen (the layout's own breakpoint, styles.css). */
+const narrow = () => typeof window !== 'undefined' && window.matchMedia?.('(max-width: 760px)').matches === true;
+
 export function keepPaletteOpen(workspace: Blockly.WorkspaceSvg, searching: () => boolean = () => false): () => void {
+  if (narrow()) return () => {};
   const flyout = workspace.getFlyout();
   if (flyout) flyout.autoClose = false;
   let last: string | null = null;

@@ -13,7 +13,10 @@
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "e2e": "playwright test",
-    "package": "electron-builder --config electron-builder.yml"
+    "package": "electron-builder --config electron-builder.yml",
+    "build:web": "vite build --config vite.web.config.ts",
+    "android:sync": "npm run build:web && cap sync android",
+    "android:apk": "npm run android:sync && cd android && ./gradlew assembleRelease"
   },
   "//": "Everything is bundled by electron-vite except `dependencies`, which ship in app.asar: serialport (native) and fflate (see electron.vite.config.ts).",
   "dependencies": {
@@ -21,6 +24,11 @@
     "serialport": "13.0.0"
   },
   "devDependencies": {
+    "@capacitor/android": "8.6.2",
+    "@capacitor/cli": "8.6.2",
+    "@capacitor/core": "8.6.2",
+    "@capacitor/filesystem": "8.1.5",
+    "@capacitor/share": "8.0.3",
     "@fontsource-variable/jetbrains-mono": "5.3.0",
     "@fontsource-variable/nunito": "5.3.0",
     "@playwright/test": "1.64.1",

@@ -1065,17 +1065,25 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
               ? 'Click the point to probe. Drag to look around; Esc cancels.'
               : mode.kind === 'wire'
               ? 'Click a hole or a board pin to start the wire, then click where it ends.'
-              : 'Drag with the left button to look around, right button to slide, wheel to zoom.')}
+              : touchScreen()
+                ? 'Drag with one finger to look around; pinch to zoom, two fingers to slide.'
+                : 'Drag with the left button to look around, right button to slide, wheel to zoom.')}
       </p>
     </div>
   );
 }
 
-/** A panel's open or closed state, remembered on this computer (open unless closed before). */
+/** A phone-width screen: the bench's side panels would cover the whole 3D view there. */
+const narrowScreen = () => window.matchMedia?.('(max-width: 760px)').matches === true;
+/** A touch screen without a mouse. */
+const touchScreen = () => window.matchMedia?.('(pointer: coarse)').matches === true;
+
+/** A panel's open or closed state, remembered on this computer (open unless closed before; closed to begin with on a phone). */
 function useStoredOpen(key: string): [boolean, (open: boolean) => void] {
   const [open, setOpen] = useState(() => {
     try {
-      return localStorage.getItem(key) !== 'closed';
+      const stored = localStorage.getItem(key);
+      return stored === null ? !narrowScreen() : stored !== 'closed';
     } catch {
       return true;
     }
