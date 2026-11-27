@@ -19,6 +19,7 @@ import {
   showsBoard,
   showsBreadboard,
   CHASSIS,
+  smrsMm,
   ON_TABLE,
   type BoardPlacement,
   boardPinOrder,
@@ -60,7 +61,7 @@ import { buildMalkonOneBoard } from './malkonOneModel';
 import { buildMalkonEsp32Board } from './malkonEsp32Model';
 import { buildMotor } from './motorModel';
 import { buildServoModel } from './servoModel';
-import { buildBattery, buildModule, encoderDisc } from './moduleModels';
+import { buildBattery, buildCarBattery, buildModule, encoderDisc } from './moduleModels';
 import { buildColourSensor, buildLcd, buildPump, buildSoilPot } from './tableModels';
 import { buildBoardModel } from './boardModels';
 import { buildArduinoBoard } from './arduinoModel';
@@ -1292,6 +1293,24 @@ export class BenchScene {
         this.applySelection();
       });
       group.add(car.group);
+      // Its battery on the deck behind the board. On the Tariro board its leads go into the board's
+      // battery input (3.7–12 V), a screw terminal on the board's back edge, entered from behind.
+      const smrs = benchModel(this.board) === 'smrs';
+      const input = (px: number) => {
+        const at = smrsMm(px, 697);
+        return new THREE.Vector3(at.x, PCB_Y + 1.6 + 5, CHASSIS.boardZ - CHASSIS.z + at.z + 1);
+      };
+      car.group.add(
+        buildCarBattery(
+          (root) => {
+            root.traverse((o) => (o.userData['partId'] = p.id));
+            this.applySelection();
+            this.requestRender();
+          },
+          (e) => console.warn('The car battery model did not load:', e),
+          smrs ? [input(450), input(508)] : undefined,
+        ),
+      );
       if (p.id !== 'ghost') {
         this.chassis = car;
         tick = (dt) => this.driveCar(car, dt);

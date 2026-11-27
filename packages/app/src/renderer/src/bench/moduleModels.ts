@@ -194,3 +194,39 @@ export function buildBattery(x: number, z: number, onReady: (root: THREE.Object3
   // The boot is at model x −21.5…−15, y 0.4…2.95: flipped, at bench x +18, just above the cap.
   return { group, leadStart: v(x + 18.5, 47.75 + 5.5 - 0.6 - 1.7, z) };
 }
+
+/**
+ * The robot car's battery: the same 9 V PP3 and snap, lying on the deck behind the board (strapped
+ * down), its terminals towards the left. In the chassis frame (the deck's top at y = 0, the board's
+ * centre at z −10). With `to`, its snap's red and black leads run to those two points (the board's
+ * battery input); without, they are tucked beside it.
+ */
+export function buildCarBattery(onReady: (root: THREE.Object3D) => void, onError: (e: unknown) => void, to?: [THREE.Vector3, THREE.Vector3]): THREE.Group {
+  const holder = new THREE.Group();
+  // Upright battery → lying on its broad face: its terminals (+y) to −x, its broad face (z) up.
+  const m = new THREE.Matrix4().makeBasis(v(0, 0, -1), v(-1, 0, 0), v(0, 1, 0));
+  const lying = new THREE.Group();
+  lying.quaternion.setFromRotationMatrix(m);
+  lying.position.set(24, 8.75, 45);
+  holder.add(lying);
+  const bat = buildBattery(0, 0, onReady, onError);
+  lying.add(bat.group);
+  // A hook-and-loop strap round its middle, holding it to the deck.
+  const strap = new THREE.Mesh(new THREE.BoxGeometry(8, 18.6, 27.6), new THREE.MeshStandardMaterial({ color: 0x1d1f24, roughness: 0.95 }));
+  strap.position.set(0, 9.3, 45);
+  holder.add(strap);
+  lying.updateMatrix();
+  const boot = bat.leadStart.clone().applyMatrix4(lying.matrix);
+  const lead = (dz: number, end: THREE.Vector3 | undefined, colour: number) => {
+    const from = boot.clone().add(v(0, 0, dz));
+    const pts = end
+      ? [from, v(from.x - 6, from.y + 2, from.z), v((from.x + end.x) / 2, Math.max(from.y, end.y) + 8, (from.z + end.z) / 2 + 6), v(end.x, end.y + 1, end.z + 6), end]
+      : [from, v(from.x - 8, 3, from.z + 4), v(from.x - 4, 1.2, from.z + 14), v(from.x + 10, 1.2, from.z + 16)];
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'centripetal'), 32, 0.6, 8, false), new THREE.MeshStandardMaterial({ color: colour, roughness: 0.45 }));
+    tube.castShadow = true;
+    holder.add(tube);
+  };
+  lead(-1.2, to?.[0], 0xd32f2f);
+  lead(1.2, to?.[1], 0x222222);
+  return holder;
+}

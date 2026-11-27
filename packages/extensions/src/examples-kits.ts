@@ -2,6 +2,7 @@
  * One example per group of kit components (IDE_DESIGN.md M4 exit criterion: every kit component
  * has blocks, an example and a compile test). Pins follow the kit wiring guides where known.
  */
+import type { CircuitLayout } from '@tariro-studio/core';
 import type { ExampleProject } from './examples.js';
 import { block, forever, n, program, set, t, v, wait, workspace } from './build.js';
 
@@ -215,6 +216,66 @@ const bluetoothCar: ExampleProject = {
   ),
 };
 
+/**
+ * Starter kit: the soil moisture sensor, the 16×2 I²C LCD and the traffic light module, already
+ * wired on the workbench: the sensor's AO to A0, the LCD to SDA (A4) and SCL (A5), the light's R, Y
+ * and G to pins 10, 11 and 12. The sensor reads higher when the soil is drier, so moisture is
+ * 100 minus its level.
+ */
+const wire = (id: string, from: string, to: string, colour: string) => ({ id, from, to, colour });
+const soilLayout: CircuitLayout = {
+  version: 1,
+  board: true,
+  breadboard: true,
+  parts: [
+    { id: 'light', kind: 'traffic-light', row: 0, col: 3, rotation: 0 },
+    { id: 'soil', kind: 'soil-moisture', row: 0, col: 12, rotation: 0 },
+    { id: 'lcd', kind: 'lcd', row: 0, col: 20, rotation: 0 },
+  ],
+  wires: [
+    wire('w-g', 'bb:b3', 'pin:12', '#43a047'),
+    wire('w-y', 'bb:b4', 'pin:11', '#fdd835'),
+    wire('w-r', 'bb:b5', 'pin:10', '#e53935'),
+    wire('w-lg', 'bb:b6', 'pin:GND', '#212121'),
+    wire('w-sv', 'bb:b12', 'pin:5V', '#e53935'),
+    wire('w-sg', 'bb:b13', 'pin:GND', '#212121'),
+    wire('w-sa', 'bb:b15', 'pin:A0', '#1e88e5'),
+    wire('w-dg', 'bb:b20', 'pin:GND', '#212121'),
+    wire('w-dv', 'bb:b21', 'pin:5V', '#e53935'),
+    wire('w-dd', 'bb:b22', 'pin:A4', '#1e88e5'),
+    wire('w-dc', 'bb:b23', 'pin:A5', '#fdd835'),
+  ],
+};
+const lcdLine = (text: ReturnType<typeof block>, row: '0' | '1') => block('lcd_print', { fields: { ROW: row }, inputs: { TEXT: text, COL: n(1) } });
+const soilMoisture: ExampleProject = {
+  name: 'soil-moisture',
+  title: 'Soil moisture monitor',
+  description: 'Shows how wet the soil is on the LCD, and lights the traffic light: red when the plant needs water, yellow when it is getting dry, green when it is moist.',
+  kit: 'Starter',
+  boards: ['malkon-one', 'arduino-uno'],
+  extensions: ['sensors', 'actuators', 'displays'],
+  layout: soilLayout,
+  workspace: workspace(
+    [
+      program(
+        block('lcd_setup', { fields: { ADDR: '0x27' } }),
+        forever(
+          set('moisture', block('math_arithmetic', { fields: { OP: 'MINUS' }, inputs: { A: n(100), B: level('SOIL', 'A0') } })),
+          lcdLine(join(t('Moisture '), v('moisture'), t(' %    ')), '0'),
+          ifThen(
+            cmp('LT', v('moisture'), n(30)),
+            [light('RED'), lcdLine(t('Needs water     '), '1')],
+            [ifThen(cmp('LT', v('moisture'), n(60)), [light('YELLOW'), lcdLine(t('Getting dry     '), '1')], [light('GREEN'), lcdLine(t('Soil is moist   '), '1')])],
+          ),
+          println(join(t('moisture '), v('moisture'), t(' %'))),
+          wait(1),
+        ),
+      ),
+    ],
+    [{ id: 'moisture', name: 'moisture' }],
+  ),
+};
+
 /** IoT kit: soil moisture, relay + pump, PIR, buzzer and OLED. */
 const smartGarden: ExampleProject = {
   name: 'smart-garden',
@@ -272,6 +333,7 @@ const wifiHello: ExampleProject = {
 export const KIT_EXAMPLES: ExampleProject[] = [
   pedestrianCrossing,
   sensorReport,
+  soilMoisture,
   weatherStation,
   obstacleAvoider,
   colourSorter,
