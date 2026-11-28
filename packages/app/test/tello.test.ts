@@ -8,13 +8,14 @@ let port = 29889;
 const running: Array<{ tello: TelloService; drone: FakeTello }> = [];
 
 async function setup() {
-  const p = (port += 2);
+  const p = (port += 3);
   const drone = new FakeTello(p, p + 1);
   await drone.start();
   const states: DroneLinkState[] = [];
-  const tello = new TelloService({ host: '127.0.0.1', port: p, statePort: p + 1 }, (s) => void states.push(s));
+  const video: Uint8Array[] = [];
+  const tello = new TelloService({ host: '127.0.0.1', port: p, statePort: p + 1, videoPort: p + 2 }, (s) => void states.push(s), (d) => void video.push(d.slice()));
   running.push({ tello, drone });
-  return { tello, drone, states };
+  return { tello, drone, states, video, videoPort: p + 2 };
 }
 
 afterEach(async () => {
@@ -75,4 +76,19 @@ describe('the Tello link', () => {
     await expect.poll(() => drone.received.at(-1)).toBe('emergency');
     await expect.poll(() => drone.sim.state().phase).toMatch(/falling|ground/);
   }, 25_000);
+
+  it('turns the camera on with "streamon", passes its video on as it arrives, and off again', async () => {
+    const { tello, drone, video, videoPort } = await setup();
+    expect((await tello.startVideo()).ok).toBe(false); // not connected yet
+    await tello.connect();
+    expect(await tello.startVideo()).toEqual({ ok: true, message: 'Camera on.' });
+    expect(drone.received).toContain('streamon');
+    const packet = new Uint8Array([0, 0, 0, 1, 0x67, 1, 2, 3]);
+    drone.sendVideo(packet, videoPort);
+    drone.sendVideo(packet, videoPort);
+    for (let i = 0; i < 50 && video.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(video.map((v) => [...v])).toEqual([[...packet], [...packet]]);
+    expect(await tello.stopVideo()).toBe(true);
+    expect(drone.received).toContain('streamoff');
+  });
 });

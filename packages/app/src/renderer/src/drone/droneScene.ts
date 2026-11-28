@@ -30,6 +30,12 @@ export class DroneScene {
   private ground: THREE.Mesh;
   /** Keep the drone in the middle of the view as it flies. */
   follow = false;
+  /**
+   * The drone's own camera, on its nose: about 56° high and 4:3 like a Tello's (82.6° across the
+   * diagonal), drawn into a canvas of its own when the camera panel is open.
+   */
+  private readonly nose = new THREE.PerspectiveCamera(56, 4 / 3, 2, 20000);
+  private noseRenderer: THREE.WebGLRenderer | undefined;
 
   constructor(private readonly host: HTMLElement, theme: 'light' | 'dark') {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -75,6 +81,7 @@ export class DroneScene {
       h.add(bar);
     }
     this.scene.add(pad, h);
+    this.addLandmarks();
 
     // The drone: about 18 cm across, like a Tello.
     const shell = new THREE.MeshStandardMaterial({ color: 0xf2f3f5, roughness: 0.45 });
@@ -86,6 +93,9 @@ export class DroneScene {
     camera.rotation.x = Math.PI / 2;
     camera.position.set(0, 2, -6.8);
     this.body.add(camera);
+    // The camera looks forwards (−z in the drone's frame), from just in front of its lens.
+    this.nose.position.set(0, 2, -7.5);
+    this.body.add(this.nose);
     this.light = new THREE.MeshBasicMaterial({ color: 0x3ddc84 });
     const led = new THREE.Mesh(new THREE.SphereGeometry(0.7, 12, 8), this.light);
     led.position.set(0, 4.2, -5);
@@ -139,6 +149,7 @@ export class DroneScene {
       const m = o as THREE.Mesh;
       m.geometry?.dispose();
     });
+    this.noseRenderer?.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }
@@ -164,6 +175,72 @@ export class DroneScene {
       return ring;
     };
     this.limitsGroup.add(wall, edge(0.8), edge(l.maxHeight));
+  }
+
+  /** Things to look at with the drone's camera: a gate to fly through, coloured towers, a tree and a wall with a sign. */
+  private addLandmarks(): void {
+    const mat = (color: number) => new THREE.MeshStandardMaterial({ color, roughness: 0.7 });
+    const put = (m: THREE.Object3D, x: number, y: number, z: number) => {
+      m.position.set(x, y, z);
+      m.traverse((o) => ((o as THREE.Mesh).castShadow = true));
+      this.scene.add(m);
+    };
+    // A gate 2 m ahead of the pad, 1 m wide and 1 m high: posts and a bar.
+    const gate = new THREE.Group();
+    for (const x of [-50, 50]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(6, 130, 6), mat(0xf57c00));
+      post.position.set(x, 65, 0);
+      gate.add(post);
+    }
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(106, 6, 6), mat(0xf57c00));
+    bar.position.set(0, 130, 0);
+    gate.add(bar);
+    put(gate, 0, 0, -200);
+    // Coloured towers, for colour and distance.
+    for (const [x, z, h, c] of [
+      [-250, -150, 160, 0xe53935],
+      [250, -180, 220, 0x1e88e5],
+      [-180, 220, 120, 0x43a047],
+      [300, 200, 180, 0xfdd835],
+    ] as const)
+      put(new THREE.Mesh(new THREE.BoxGeometry(40, h, 40), mat(c)), x, h / 2, z);
+    // A tree.
+    const tree = new THREE.Group();
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(6, 8, 80, 12), mat(0x6d4c41));
+    trunk.position.y = 40;
+    const crown = new THREE.Mesh(new THREE.ConeGeometry(45, 120, 16), mat(0x2e7d32));
+    crown.position.y = 130;
+    tree.add(trunk, crown);
+    put(tree, -320, 0, -320);
+    // A wall far ahead with a sign on it.
+    const sign = document.createElement('canvas');
+    sign.width = 512;
+    sign.height = 128;
+    const g = sign.getContext('2d')!;
+    g.fillStyle = '#ffffff';
+    g.fillRect(0, 0, 512, 128);
+    g.fillStyle = '#e50914';
+    g.font = 'bold 72px Nunito, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('TARIRO', 256, 68);
+    const tex = new THREE.CanvasTexture(sign);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(400, 200, 10), [mat(0xb0bec5), mat(0xb0bec5), mat(0xb0bec5), mat(0xb0bec5), new THREE.MeshStandardMaterial({ map: tex }), mat(0xb0bec5)]);
+    put(wall, 0, 100, -600);
+  }
+
+  /** Draw what the drone's camera sees into `canvas` on every frame, or stop (null). */
+  attachCamera(canvas: HTMLCanvasElement | null): void {
+    this.noseRenderer?.dispose();
+    this.noseRenderer = undefined;
+    if (!canvas) return;
+    this.noseRenderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+    this.noseRenderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.noseRenderer.setSize(canvas.width, canvas.height, false);
+    this.nose.aspect = canvas.width / canvas.height;
+    this.nose.updateProjectionMatrix();
+    this.noseRenderer.render(this.scene, this.nose);
   }
 
   resetView(): void {
@@ -200,6 +277,7 @@ export class DroneScene {
     }
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
+    this.noseRenderer?.render(this.scene, this.nose);
   }
 
   private fit(): void {

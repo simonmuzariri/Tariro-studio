@@ -144,4 +144,23 @@ describe('QR codes', () => {
     expect(qr!.x).toBeCloseTo(160, -1);
     expect(findQrCode(blank(8))).toBeUndefined();
   });
+
+  it('reads the bigger QR codes the encoder makes for longer text (versions 3 and 4)', () => {
+    for (const text of ['https://192.168.100.200:47821/K7QX4M', 'https://relay.example.org/tariro/camera/K7QX4M?from=phone-app']) {
+      const m = qrMatrix(text);
+      const n = m.length + 8;
+      const scale = Math.floor(220 / n);
+      const f = blank(7);
+      const left = 160 - (n * scale) / 2;
+      const top = 120 - (n * scale) / 2;
+      for (let y = 0; y < n * scale; y++)
+        for (let x = 0; x < n * scale; x++) {
+          const mx = Math.floor(x / scale) - 4;
+          const my = Math.floor(y / scale) - 4;
+          const dark = mx >= 0 && my >= 0 && mx < m.length && my < m.length && m[my]![mx];
+          put(f, left + x, top + y, dark ? [20, 20, 20] : [245, 245, 245]);
+        }
+      expect(findQrCode(f)?.text).toBe(text);
+    }
+  });
 });

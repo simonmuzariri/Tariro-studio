@@ -12,9 +12,14 @@ import { ProjectService } from './services/projects.js';
 import { MicroPythonService } from './services/micropython.js';
 import { LiveService } from './services/live.js';
 import { REAL_TELLO, TelloService } from './services/tello.js';
+import { CamLink } from './services/camlink.js';
 import { FakeTello } from './services/fake-tello.js';
 
 const devServerUrl = !app.isPackaged ? process.env['ELECTRON_RENDERER_URL'] : undefined;
+
+// The phone-camera link's live video (WebRTC) on a local network: offer the phone this computer's
+// real addresses, not hidden ".local" names that phones often cannot look up.
+app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns');
 
 // Development/test only: expose CDP so REA can inspect the UI (never in packaged builds).
 const debugPort = process.env['TARIRO_STUDIO_REMOTE_DEBUG_PORT'];
@@ -75,7 +80,16 @@ setInterval(() => void live.checkWatchdog(), 250).unref();
 // Tello on this computer (the simulator behind the real protocol) instead.
 const fakeTello = !app.isPackaged && process.env['TARIRO_FAKE_TELLO'] === '1' ? new FakeTello(18889, 18890) : undefined;
 const fakeTelloReady = fakeTello?.start();
-const tello = new TelloService(fakeTello ? { host: '127.0.0.1', port: 18889, statePort: 18890 } : REAL_TELLO, (s) => emit('drone:state', s));
+const tello = new TelloService(
+  fakeTello ? { host: '127.0.0.1', port: 18889, statePort: 18890, videoPort: 18891 } : REAL_TELLO,
+  (s) => emit('drone:state', s),
+  (data) => emit('drone:video', { data }),
+);
+// The phone-camera link (Wi-Fi/hotspot, or a relay on the internet). Tests may move it off the usual port.
+const camlink = new CamLink(
+  { frame: (data) => emit('camlink:frame', { data }), state: (s) => emit('camlink:state', s), offer: (o) => emit('camlink:offer', o) },
+  !app.isPackaged && process.env['TARIRO_CAMLINK_PORT'] ? Number(process.env['TARIRO_CAMLINK_PORT']) : undefined,
+);
 // If the app stops sending heartbeats while the drone flies, land it.
 setInterval(() => tello.checkWatchdog(), 250).unref();
 
@@ -308,6 +322,30 @@ const handlers: HandlerMap = {
     tello.heartbeat();
     return true;
   },
+  'drone:video-start': () => tello.startVideo(),
+  'drone:video-stop': () => tello.stopVideo(),
+  'camlink:start': () => camlink.start(),
+  'camlink:relay': (url, code) => camlink.relay(url, code),
+  'camlink:stop': () => camlink.stop(),
+  'camlink:answer': (id, sdp) => camlink.answer(id, sdp),
+  'media:save': async (fileName, bytes) => {
+    const win = focusedWindow();
+    const video = /\.(mp4|webm)$/i.test(fileName);
+    const model = /\.(tariromodel|zip)$/i.test(fileName);
+    const ext = fileName.split('.').pop()!.toLowerCase();
+    const opts = {
+      title: model ? 'Save the model' : video ? 'Save the video' : 'Save the photo',
+      defaultPath: join(app.getPath(model ? 'documents' : video ? 'videos' : 'pictures'), fileName.replace(/[\\/:*?"<>|]+/g, '-')),
+      filters: [{ name: ext === 'zip' ? 'Dataset (zip)' : model ? 'Tariro model' : video ? 'Video' : 'Picture', extensions: [ext] }],
+    };
+    const r = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts);
+    if (r.canceled || !r.filePath) return null;
+    try {
+      return { path: projects.writeBytes(r.filePath, bytes) };
+    } catch (err) {
+      return failure(err);
+    }
+  },
   'drone:limits': (limits) => {
     tello.setLimits(limits);
     return true;
@@ -465,6 +503,7 @@ app.on('before-quit', () => {
   void serial.close();
   void live.disconnect(true);
   void tello.disconnect();
+  camlink.stop();
   fakeTello?.stop();
 });
 

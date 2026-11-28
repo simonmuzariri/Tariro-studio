@@ -9,11 +9,14 @@
  */
 
 export const VM_BAUD = 9600;
-export const VM_FORMAT = 1;
+/** 2: calls to the learner's own blocks (CALL, RET, SWAP). */
+export const VM_FORMAT = 2;
 /** The ATmega328P's EEPROM: the whole program (header, code and texts) must fit. */
 export const VM_MAX_BYTES = 1024;
 export const VM_HEADER_BYTES = 10;
 export const VM_MAX_VARIABLES = 32;
+/** How deep the learner's own blocks may call each other (the runner's return stack). */
+export const VM_MAX_CALL_DEPTH = 16;
 /** Servos the runner can drive at once (the Servo library on an ATmega328P: 12). */
 export const VM_MAX_SERVOS = 12;
 
@@ -26,6 +29,9 @@ export const OP = {
   POP: 0x05,
   JMP: 0x06, // u16 address
   JZ: 0x07, // u16 address: pop; jump if 0
+  CALL: 0x08, // u16 address: a learner's own block
+  RET: 0x09, // back to after its CALL (the end of the program, outside a call)
+  SWAP: 0x0a, // the top two numbers change places
   ADD: 0x10,
   SUB: 0x11,
   MUL: 0x12,

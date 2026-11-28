@@ -397,6 +397,7 @@ export const coreExtension: ExtensionManifest = {
         { kind: 'block', type: 'text_length', level: 'intermediate', inputs: { VALUE: txt('Tariro') } },
       ],
     },
-    { id: 'functions', name: 'My Blocks', style: 'procedure_category', custom: 'PROCEDURE', contents: [], level: 'intermediate' },
+    // Making your own block is offered from the start (every level).
+    { id: 'functions', name: 'My Blocks', style: 'procedure_category', custom: 'PROCEDURE', contents: [] },
   ],
 };

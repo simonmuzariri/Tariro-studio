@@ -32,6 +32,8 @@ const MODELS: Record<string, string> = {
   posenet: resolve(__dirname, 'models/posenet-mobilenet-075'),
 };
 const MODEL_FILES: Record<string, string> = { 'model.json': 'application/json', 'group1-shard1of1.bin': 'application/octet-stream' };
+// OpenCV.js for Tariro Vision, served at /models/opencv/opencv.js (models/opencv-4.10.0/README.md).
+const OPENCV_DIR = resolve(__dirname, 'models/opencv-4.10.0');
 
 function pyodideAssets(): Plugin {
   return {
@@ -43,6 +45,11 @@ function pyodideAssets(): Plugin {
         if (!type) return next();
         res.setHeader('Content-Type', type);
         createReadStream(resolve(pyodideDir, name)).pipe(res);
+      });
+      server.middlewares.use('/models/opencv/', (req, res, next) => {
+        if ((req.url ?? '').split('?')[0] !== '/opencv.js') return next();
+        res.setHeader('Content-Type', 'text/javascript');
+        createReadStream(resolve(OPENCV_DIR, 'opencv.js')).pipe(res);
       });
       for (const [model, dir] of Object.entries(MODELS))
         server.middlewares.use(`/models/${model}/`, (req, res, next) => {
@@ -57,6 +64,7 @@ function pyodideAssets(): Plugin {
       for (const name of Object.keys(PYODIDE_FILES)) this.emitFile({ type: 'asset', fileName: `pyodide/${name}`, source: readFileSync(resolve(pyodideDir, name)) });
       for (const [model, dir] of Object.entries(MODELS))
         for (const name of Object.keys(MODEL_FILES)) this.emitFile({ type: 'asset', fileName: `models/${model}/${name}`, source: readFileSync(resolve(dir, name)) });
+      this.emitFile({ type: 'asset', fileName: 'models/opencv/opencv.js', source: readFileSync(resolve(OPENCV_DIR, 'opencv.js')) });
     },
   };
 }

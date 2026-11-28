@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { SendToBoard } from './hardware/SendToBoard';
-import { Blocks, Box, Camera, ChevronDown, Drone, Home, Menu, Mic, Play, CircleX, Code, Copy, FileCode2, GraduationCap, Languages, Minus, Moon, Octagon, Palette, Pencil, Square, Sun, Upload, TriangleAlert, Usb, X, Zap } from './ui/icons';
+import { Blocks, Box, Brain, ScanEye, Camera, ChevronDown, Drone, Home, Menu, Mic, Play, CircleX, Code, Copy, FileCode2, GraduationCap, Languages, Minus, Moon, Octagon, Palette, Pencil, Square, Sun, Upload, TriangleAlert, Usb, X, Zap } from './ui/icons';
 import {
   BOARDS,
   blockForLine,
@@ -30,6 +30,7 @@ import { SerialMonitor } from './hardware/SerialMonitor';
 import { useSerial, useToolchain } from './hardware/useHardware';
 import { useLive } from './hardware/useLive';
 import { registry } from './registry';
+import { mlContext } from '@tariro-studio/extensions';
 import logo from './assets/logo.png';
 import { SimulatorPane } from './sim/SimulatorPane';
 import { useSimulation } from './sim/useSimulation';
@@ -43,12 +44,18 @@ const DroneStudio = lazy(() => import('./drone/DroneStudio'));
 // The AI panel (and TensorFlow.js) loads only when it is first opened.
 const ClassifierPanel = lazy(() => import('./ai/ClassifierPanel'));
 const Playground = lazy(() => import('./ai/Playground'));
+const DataModelPanel = lazy(() => import('./ai/DataModelPanel'));
+const RlPanel = lazy(() => import('./ai/RlPanel'));
+const TariroVision = lazy(() => import('./vision/TariroVision'));
 import type { RightView } from './ui/PaneTabs';
 import { Splitter } from './ui/Splitter';
 import { TooltipLayer } from './ui/Tooltip';
 import { useLevel, useStoredChoice, useStoredNumber, useTheme } from './ui/theme';
 import { usePython } from './python/usePython';
 import { camera, useCamera } from './ai/camera';
+import PhoneCamera from './ai/PhoneCamera';
+import CameraSettings from './ai/CameraSettings';
+import { vision } from './vision/engine';
 import { microphone, useMicrophone } from './ai/microphone';
 import { FileMenu } from './project/FileMenu';
 import { ChoiceDialog, ConfirmDialog, RecoveryDialog, Toast } from './project/Dialogs';
@@ -151,6 +158,11 @@ export function App() {
   const [tab, setTab] = useState<DockTab>('problems');
   const [showExtensions, setShowExtensions] = useState(false);
   const [showAi, setShowAi] = useState(false);
+  /** The Machine learning panel (models trained on the sensors' readings). */
+  const [showMl, setShowMl] = useState(false);
+  const [showRl, setShowRl] = useState(false);
+  /** Tariro Vision (OpenCV on the camera's picture). */
+  const [showVision, setShowVision] = useState(false);
   /** The gesture or sound trainer (4f), when open. */
   const [trainer, setTrainer] = useState<'gesture' | 'sound' | 'playground' | null>(null);
   const cam = useCamera();
@@ -227,9 +239,19 @@ export function App() {
   // MicroPython only where the board supports it; anything else falls back to Arduino C++.
   // The project's language if the board has it, else the board's own (the Pico is MicroPython only).
   const language = board.languages.includes(project.language === 'micropython' ? 'micropython' : 'arduino') ? (project.language === 'micropython' ? 'micropython' : 'arduino') : board.languages[0]!;
+  // The project's machine-learning models: for the blocks' dropdowns, the block runner and the code.
+  const dataModels = project.dataModels;
+  useLayoutEffect(() => {
+    mlContext.models = dataModels ?? [];
+  }, [dataModels]);
+  // Tariro Vision can run the project's camera model on its picture (and models opened from files).
+  const imageModel = project.ai;
+  useEffect(() => {
+    if (imageModel) vision.addModel({ name: 'This project’s camera model', model: imageModel });
+  }, [imageModel]);
   const program: GeneratedProgram = useMemo(
-    () => (language === 'micropython' ? generateMicroPython : generateArduino)(workspace, board, registry, { serialBaud: project.serial.baud }),
-    [language, workspace, board, project.serial.baud],
+    () => (language === 'micropython' ? generateMicroPython : generateArduino)(workspace, board, registry, { serialBaud: project.serial.baud, ...(dataModels ? { dataModels } : {}) }),
+    [language, workspace, board, project.serial.baud, dataModels],
   );
 
   const chooseStart = (card: StartCard) => {
@@ -573,6 +595,16 @@ export function App() {
             Workbench
           </button>
         )}
+        <button type="button" className={`btn plain bench-toggle${showVision ? ' on' : ''}`} aria-pressed={showVision} onClick={() => setShowVision(true)} data-tip="Tariro Vision: computer vision with OpenCV on a camera or a phone" data-testid="vision-toggle">
+          <ScanEye className="icon" aria-hidden="true" />
+          Vision
+        </button>
+        {mode === 'upload' && !codeMode && (
+          <button type="button" className={`btn plain bench-toggle${showMl ? ' on' : ''}`} aria-pressed={showMl} onClick={() => setShowMl(true)} data-tip="Machine learning: teach a model from your sensors' readings" data-testid="ml-toggle">
+            <Brain className="icon" aria-hidden="true" />
+            ML
+          </button>
+        )}
         {mode === 'upload' && !codeMode && (
           <button type="button" className={`btn plain bench-toggle${learn.shown ? ' on' : ''}`} aria-pressed={learn.shown} onClick={() => learning.show(!learn.shown)} data-tip="Lessons, achievements and your report" data-testid="learn-toggle">
             <GraduationCap className="icon" aria-hidden="true" />
@@ -669,6 +701,7 @@ export function App() {
               onAddExtension={() => setShowExtensions(true)}
               ai={project.ai}
               onOpenAi={() => setShowAi(true)}
+              onOpenVision={() => setShowVision(true)}
               gesture={project.gesture}
               sound={project.sound}
               onOpenTrainer={setTrainer}
@@ -882,6 +915,35 @@ export function App() {
           <ClassifierPanel model={project.ai} onChange={proj.setAi} onClose={() => setShowAi(false)} />
         </Suspense>
       )}
+      {showMl && (
+        <Suspense fallback={null}>
+          <DataModelPanel
+            models={project.dataModels ?? []}
+            onChange={proj.setDataModels}
+            board={board}
+            simulator={simulation.sim}
+            port={port || null}
+            boardBusy={live.phase !== 'idle' ? 'Stop live mode first: it is using the board.' : pythonBusy ? 'Stop the Python program first: it is using the board.' : undefined}
+            others={{ image: project.ai, sound: project.sound, gesture: project.gesture }}
+            onImportOther={(kind, m) => (kind === 'image' ? proj.setAi(m) : kind === 'sound' ? proj.setSound(m) : proj.setGesture(m))}
+            onOpenRl={() => {
+              setShowMl(false);
+              setShowRl(true);
+            }}
+            onClose={() => setShowMl(false)}
+          />
+        </Suspense>
+      )}
+      {showVision && (
+        <Suspense fallback={null}>
+          <TariroVision dataset={project.dataset} onDatasetChange={proj.setDataset} onTrained={proj.setAi} onClose={() => setShowVision(false)} />
+        </Suspense>
+      )}
+      {showRl && (
+        <Suspense fallback={null}>
+          <RlPanel models={project.dataModels ?? []} onChange={proj.setDataModels} onClose={() => setShowRl(false)} />
+        </Suspense>
+      )}
       {trainer === 'playground' && (
         <Suspense fallback={null}>
           <Playground ai={project.ai} gesture={project.gesture} sound={project.sound} onClose={() => setTrainer(null)} />
@@ -901,6 +963,9 @@ export function App() {
           />
         </Suspense>
       )}
+      {/* After the panels that offer it (Vision, ML, the AI trainers), so it opens over them. */}
+      <PhoneCamera />
+      <CameraSettings />
       {mode === 'upload' && !codeMode && <LearnPanel state={lessonState} onReport={() => setReporting(true)} />}
       {reporting && (
         <ReportDialog

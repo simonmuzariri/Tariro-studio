@@ -22,7 +22,7 @@ function roundTrip(ws: WorkspaceJson): WorkspaceJson {
 describe.each(GOLDEN_PROGRAMS)('golden program "$name"', (program) => {
   it.each(program.boards)('generates the expected sketch for %s', async (boardId) => {
     currentBoard = getBoard(boardId);
-    const result = generateArduino(program.workspace, currentBoard, registry);
+    const result = generateArduino(program.workspace, currentBoard, registry, { ...(program.dataModels ? { dataModels: program.dataModels } : {}) });
     await expect(result.code).toMatchFileSnapshot(`./golden/__snapshots__/${program.name}.${boardId}.ino`);
   });
 

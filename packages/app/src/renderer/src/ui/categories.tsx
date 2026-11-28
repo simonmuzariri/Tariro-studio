@@ -17,6 +17,7 @@ const ICONS: Record<string, IconType> = {
   sensors: Radar,
   actuators: Cog,
   displays: Monitor,
+  ml: Brain,
   communication: Bluetooth,
   iot: Wifi,
   'cs-events': Flag,

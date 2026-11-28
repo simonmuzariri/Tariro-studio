@@ -29,6 +29,7 @@ import type { ThemeName } from '../ui/theme';
 import { Octagon, Play, RotateCcw, Square, TriangleAlert } from '../ui/icons';
 import { DroneScene } from './droneScene';
 import { TelloLink } from './telloLink';
+import { DroneCamera } from './DroneCamera';
 
 type Target = 'sim' | 'tello';
 /** The real-drone checklist is confirmed once per app session. */
@@ -150,6 +151,8 @@ export default function DroneStudio({ drone, onChange, theme, level, board }: Pr
   const replay = useRef<Replay | null>(null);
   const [replayUi, setReplayUi] = useState<Replay | null>(null);
   const [pilotOpen, setPilotOpen] = useState(false);
+  /** What the drone sees (its camera), with photos and recording. */
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [pilotBusy, setPilotBusy] = useState(false);
   const pilotBusyRef = useRef(false);
   const [step, setStep] = useState(50);
@@ -556,6 +559,9 @@ export default function DroneStudio({ drone, onChange, theme, level, board }: Pr
           <button type="button" className="btn small ghost" aria-pressed={pilotOpen} onClick={() => setPilotOpen(!pilotOpen)} data-tip="Fly by hand, one move per press (it is recorded)" data-testid="drone-pilot-toggle">
             Pilot pad
           </button>
+          <button type="button" className="btn small ghost" aria-pressed={cameraOpen} onClick={() => setCameraOpen(!cameraOpen)} data-tip="What the drone sees: take photos and record video" data-testid="drone-camera-toggle">
+            Camera
+          </button>
           <button type="button" className="btn small ghost" aria-pressed={flightsOpen} onClick={() => setFlightsOpen(!flightsOpen)} data-tip="Recorded flights: replay them or turn them into blocks" data-testid="drone-flights-toggle">
             Flights{saved.length ? ` (${saved.length})` : ''}
             {lastFlight && <span className="drone-new" aria-label="a new flight to save" />}
@@ -568,6 +574,7 @@ export default function DroneStudio({ drone, onChange, theme, level, board }: Pr
         </div>
         <div className="drone-view-wrap">
           <div className="drone-view" ref={viewHost} />
+          {cameraOpen && <DroneCamera key={target} source={target} scene={scene.current} connected={linked} onClose={() => setCameraOpen(false)} />}
           {pilotOpen && (
             <div className="drone-pilot" data-testid="drone-pilot">
               <div className="drone-pilot-row">

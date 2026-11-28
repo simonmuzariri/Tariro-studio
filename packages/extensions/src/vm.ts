@@ -50,7 +50,11 @@ class Compiler {
   private readonly textAt = new Map<string, number>();
   private readonly vars = new Map<string, number>();
   private readonly servos = new Set<number>();
-  private readonly loops: Array<{ breaks: number[]; continues: number[] }> = [];
+  private loops: Array<{ breaks: number[]; continues: number[] }> = [];
+  /** The learner's own blocks ("My Blocks"): their parameters (as variables), and the calls to patch with their address. */
+  private readonly procedures = new Map<string, { block: BlockJson; params: number[]; returns: boolean; calls: number[] }>();
+  /** Compiling the body of one of the learner's blocks (for "if … return"). */
+  private inProcedure: { returns: boolean } | undefined;
   readonly problems: VmProblem[] = [];
 
   constructor(private readonly board: BoardDefinition) {}
@@ -168,6 +172,8 @@ class Compiler {
         return this.emit(OP.MAP);
       case 'tariro_millis':
         return this.emit(OP.MILLIS);
+      case 'procedures_callreturn':
+        return this.call(b, true);
       case 'logic_compare': {
         const op = { EQ: OP.EQ, NEQ: OP.NE, LT: OP.LT, LTE: OP.LE, GT: OP.GT, GTE: OP.GE }[this.field(b, 'OP')] ?? OP.EQ;
         return binary(op, 'A', 'B');
@@ -342,6 +348,16 @@ class Compiler {
         for (const x of loop.breaks) this.patch(x);
         return;
       }
+      case 'procedures_callnoreturn':
+        return this.call(b, false);
+      case 'procedures_ifreturn': {
+        if (!this.inProcedure) throw new Fail('"if return" can only be used inside one of your own blocks.', b.id);
+        v('CONDITION');
+        const skip = this.jump(OP.JZ);
+        if (this.inProcedure.returns) v('VALUE');
+        this.emit(OP.RET);
+        return this.patch(skip);
+      }
       case 'controls_flow_statements': {
         const loop = this.loops.at(-1);
         if (!loop) throw new Fail('"Break out" and "continue" only work inside a loop.', b.id);
@@ -473,8 +489,55 @@ class Compiler {
     }
   }
 
+  /** Note the learner's own blocks before compiling anything, so calls can refer to them. */
+  declare(defs: BlockJson[]): void {
+    for (const d of defs) {
+      const name = String(d.fields?.['NAME'] ?? '');
+      const params = ((d.extraState as { params?: Array<{ name: string; id?: string }> } | undefined)?.params ?? []).map((p) => this.variable({ type: '', fields: { VAR: { id: p.id ?? p.name } } } as BlockJson));
+      this.procedures.set(name, { block: d, params, returns: d.type === 'procedures_defreturn', calls: [] });
+    }
+  }
+
+  /**
+   * A call to one of the learner's blocks. Its parameters are variables: their values are kept on
+   * the stack around the call and put back after it, so a block that calls itself works.
+   */
+  private call(b: BlockJson, valued: boolean): void {
+    const st = (b.extraState as { name?: string } | undefined) ?? {};
+    const proc = this.procedures.get(st.name ?? '');
+    if (!proc) throw new Fail(`The block "${st.name ?? '?'}" has no definition: make it again in My Blocks.`, b.id);
+    for (const p of proc.params) this.emit(OP.LOAD, p);
+    proc.params.forEach((_, i) => this.expr(inputBlock(b, `ARG${i}`)));
+    for (let i = proc.params.length - 1; i >= 0; i--) this.emit(OP.STORE, proc.params[i]!);
+    proc.calls.push(this.jump(OP.CALL));
+    // The result (if any) stays on top while the saved parameters go back.
+    for (let i = proc.params.length - 1; i >= 0; i--) {
+      if (valued && proc.returns) this.emit(OP.SWAP);
+      this.emit(OP.STORE, proc.params[i]!);
+    }
+    if (valued && !proc.returns) this.number(0);
+  }
+
+  /** Each of the learner's blocks, after the main program: its body, then RET. */
+  private procedureBodies(): void {
+    const starts = new Map<string, number>();
+    for (const [name, proc] of this.procedures) {
+      starts.set(name, this.here());
+      this.inProcedure = { returns: proc.returns };
+      this.loops = [];
+      this.statements(inputBlock(proc.block, 'STACK'));
+      if (proc.returns) this.expr(inputBlock(proc.block, 'RETURN'));
+      this.emit(OP.RET);
+      this.inProcedure = undefined;
+    }
+    // Only now: calls made inside the blocks' own bodies (one calling itself, or another) are known too.
+    for (const [name, proc] of this.procedures) for (const c of proc.calls) this.patch(c, starts.get(name)!);
+  }
+
   finish(): VmProgram {
     this.emit(OP.END);
+    this.procedureBodies();
+    if (this.problems.length) throw new Fail(this.problems[0]!.message, this.problems[0]!.blockId);
     if (this.here() > 0xffff) throw new Fail('The program is too long for the runner.');
     return { code: new Uint8Array(this.code), texts: new Uint8Array(this.texts), variables: this.vars.size };
   }
@@ -489,13 +552,16 @@ export function compileVm(workspace: WorkspaceJson, board: BoardDefinition): VmC
   const start = tops.find((b) => b.type === 'tariro_on_start');
   if (!start) return { problems: [{ message: 'Add a "when board starts up" block: the runner starts the program there.' }] };
   const c = new Compiler(board);
-  for (const other of tops) if (other !== start && other.type !== 'tariro_on_start') c.problems.push({ ...(other.id ? { blockId: other.id } : {}), message: 'The runner runs the "when board starts up" program; blocks outside it (and functions) are not sent yet.' });
+  const defs = tops.filter((b) => b.type === 'procedures_defnoreturn' || b.type === 'procedures_defreturn');
+  for (const other of tops) if (other !== start && !defs.includes(other)) c.problems.push({ ...(other.id ? { blockId: other.id } : {}), message: 'The runner runs the "when board starts up" program and your own blocks; other loose blocks are left out.' });
+  c.declare(defs);
   c.statements(inputBlock(start, 'DO'));
   if (c.problems.length) return { problems: c.problems };
   try {
     const program = c.finish();
     return { program, bytes: packProgram(program), problems: [] };
   } catch (e) {
+    if (e instanceof Fail) return { problems: c.problems.length ? c.problems : [{ ...(e.blockId ? { blockId: e.blockId } : {}), message: e.message }] };
     return { problems: [{ message: e instanceof Error ? e.message : String(e) }] };
   }
 }

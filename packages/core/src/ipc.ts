@@ -199,6 +199,21 @@ export const ipcContract = {
   /** The app is alive; without it a flying drone is told to land. */
   'drone:heartbeat': { args: z.tuple([]), result: z.boolean() },
   'drone:limits': { args: z.tuple([z.object({ maxHeight: z.number().min(50).max(1000), fenceRadius: z.number().min(100).max(2000) })]), result: z.boolean() },
+  /** The Tello's camera: "streamon", and its H.264 packets arrive as "drone:video" events. */
+  'drone:video-start': { args: z.tuple([]), result: z.object({ ok: z.boolean(), message: z.string() }) },
+  'drone:video-stop': { args: z.tuple([]), result: z.boolean() },
+  /**
+   * The phone-camera link (camlink.ts). "Start" listens on this computer's network for a phone
+   * (Wi-Fi or hotspot) and gives the addresses and pairing code to show; "relay" fetches a phone's
+   * pictures from a relay server on the internet instead. Pictures arrive as "camlink:frame" events.
+   */
+  'camlink:start': { args: z.tuple([]), result: OrFailure(z.object({ port: z.number(), securePort: z.number().nullable(), fingerprint: z.string().nullable(), code: z.string(), addresses: z.array(z.string()) })) },
+  /** The app's answer to a phone browser's live-video offer ("camlink:offer"); null declines it. */
+  'camlink:answer': { args: z.tuple([z.number().int().positive(), z.string().max(64_000).nullable()]), result: z.boolean() },
+  'camlink:relay': { args: z.tuple([z.string().url().max(300), z.string().regex(/^[A-HJ-NP-Z2-9]{6}$/)]), result: z.object({ ok: z.boolean(), message: z.string() }) },
+  'camlink:stop': { args: z.tuple([]), result: z.boolean() },
+  /** Save a photo (PNG) or a video (MP4/WebM) the learner made, where they choose. Null = cancelled. */
+  'media:save': { args: z.tuple([z.string().min(1).max(120), z.custom<Uint8Array>((v) => v instanceof Uint8Array && v.byteLength <= 500_000_000, 'expected bytes (at most 500 MB)')]), result: OrFailure(z.object({ path: z.string() })).nullable() },
   'serial:list': { args: z.tuple([]), result: z.array(PortInfoSchema) },
   'serial:open': { args: z.tuple([z.string().min(1).max(256), Baud]), result: SerialStateSchema },
   'serial:close': { args: z.tuple([]), result: SerialStateSchema },
@@ -242,6 +257,14 @@ export const eventContract = {
   'live:state': LiveStateSchema,
   'live:safety': SafetyEventSchema,
   'drone:state': DroneLinkStateSchema,
+  /** H.264 from the Tello's camera, as it arrives (Annex B, in UDP-sized pieces). */
+  'drone:video': z.object({ data: z.custom<Uint8Array>((v) => v instanceof Uint8Array, 'expected bytes') }),
+  /** A picture (JPEG) from the linked phone's camera. */
+  'camlink:frame': z.object({ data: z.custom<Uint8Array>((v) => v instanceof Uint8Array, 'expected bytes') }),
+  /** A phone's browser offers live video (WebRTC): answer with "camlink:answer". */
+  'camlink:offer': z.object({ id: z.number(), sdp: z.string() }),
+  /** The phone link's state: whether pictures are arriving, or why not. */
+  'camlink:state': z.object({ receiving: z.boolean(), message: z.string() }),
   /** The OS asked us to open a .tsp (double-click, "Open with"). The path is already granted. */
   'project:open-request': z.object({ path: z.string() }),
   /** The window is closing with unsaved changes; the renderer asks the learner what to do. */
@@ -356,6 +379,22 @@ export interface StudioBridge {
     heartbeat(): Promise<boolean>;
     setLimits(l: { maxHeight: number; fenceRadius: number }): Promise<boolean>;
     onState(cb: Listener<'drone:state'>): Unsubscribe;
+    videoStart(): Promise<{ ok: boolean; message: string }>;
+    videoStop(): Promise<boolean>;
+    onVideo(cb: Listener<'drone:video'>): Unsubscribe;
+  };
+  camlink: {
+    start(): Promise<{ port: number; securePort: number | null; fingerprint: string | null; code: string; addresses: string[] } | { error: string }>;
+    answer(id: number, sdp: string | null): Promise<boolean>;
+    onOffer(cb: Listener<'camlink:offer'>): Unsubscribe;
+    relay(url: string, code: string): Promise<{ ok: boolean; message: string }>;
+    stop(): Promise<boolean>;
+    onFrame(cb: Listener<'camlink:frame'>): Unsubscribe;
+    onState(cb: Listener<'camlink:state'>): Unsubscribe;
+  };
+  media: {
+    /** A photo or video the learner made (drone camera, phone camera), saved where they choose. */
+    save(fileName: string, bytes: Uint8Array): Promise<{ path: string } | { error: string } | null>;
   };
   serial: {
     list(): Promise<PortInfo[]>;

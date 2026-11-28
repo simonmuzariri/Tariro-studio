@@ -4,7 +4,7 @@
  * drives the pins. Numbers are 32-bit floats, as on the board.
  */
 import type { LiveBoard } from '../live/firmata.js';
-import { OP, type VmProgram } from './format.js';
+import { OP, VM_MAX_CALL_DEPTH, type VmProgram } from './format.js';
 
 export interface VmHost {
   io: LiveBoard;
@@ -48,6 +48,7 @@ export class VmRun {
       return s;
     };
     let pc = 0;
+    const returns: number[] = [];
     for (let steps = 0; !this.stopped && steps < maxSteps && pc < code.length; steps++) {
       const op = code[pc++]!;
       switch (op) {
@@ -76,6 +77,23 @@ export class VmRun {
         case OP.JZ: {
           const to = u16();
           if (pop() === 0) pc = to;
+          break;
+        }
+        case OP.CALL: {
+          const to = u16();
+          if (returns.length >= VM_MAX_CALL_DEPTH) throw new Error('Your blocks call each other too deeply (more than 16 at once).');
+          returns.push(pc);
+          pc = to;
+          break;
+        }
+        case OP.RET:
+          if (!returns.length) return;
+          pc = returns.pop()!;
+          break;
+        case OP.SWAP: {
+          const b = pop();
+          const a = pop();
+          stack.push(b, a);
           break;
         }
         case OP.ADD:

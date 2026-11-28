@@ -78,6 +78,21 @@ const api: StudioBridge = {
     heartbeat: () => invoke('drone:heartbeat'),
     setLimits: (l) => invoke('drone:limits', l),
     onState: on('drone:state'),
+    videoStart: () => invoke('drone:video-start'),
+    videoStop: () => invoke('drone:video-stop'),
+    onVideo: on('drone:video'),
+  },
+  camlink: {
+    start: () => invoke('camlink:start'),
+    answer: (id, sdp) => invoke('camlink:answer', id, sdp),
+    onOffer: on('camlink:offer'),
+    relay: (url, code) => invoke('camlink:relay', url, code),
+    stop: () => invoke('camlink:stop'),
+    onFrame: on('camlink:frame'),
+    onState: on('camlink:state'),
+  },
+  media: {
+    save: (fileName, bytes) => invoke('media:save', fileName, bytes),
   },
   serial: {
     list: () => invoke('serial:list'),

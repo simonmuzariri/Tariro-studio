@@ -6,8 +6,15 @@ import { describe, expect, it } from 'vitest';
 import { CircuitSimulator, getBoard, LcdController, lcdCursorBytes, lcdInitBytes, lcdTextBytes, packProgram, unpackProgram, VmRun, frame, crc16, CMD, type WorkspaceJson } from '@tariro-studio/core';
 import { compileVm, deriveCircuit, EXAMPLES } from '../src/index.js';
 import { block, forever, n, program, t, wait, workspace } from '../src/build.js';
+import { factorialWorkspace } from './vm-programs.js';
 
 const malkon = getBoard('malkon-one');
+/** Ids of a block and everything inside it. */
+function* walkIds(b: { id?: string; inputs?: Record<string, { block?: unknown; shadow?: unknown }>; next?: { block?: unknown } }): Generator<string> {
+  if (b.id) yield b.id;
+  for (const slot of Object.values(b.inputs ?? {})) if (slot.block ?? slot.shadow) yield* walkIds((slot.block ?? slot.shadow) as typeof b);
+  if (b.next?.block) yield* walkIds(b.next.block as typeof b);
+}
 const tariro = getBoard('tariro');
 
 /** Run a compiled program for `ms` of simulated time on the circuit its blocks imply. */
@@ -95,6 +102,19 @@ describe('Tariro VM', { timeout: 30_000 }, () => {
     const pins = sim.getState().pins;
     expect(pins['D4']?.volts).toBeGreaterThan(4); // INA HIGH: forward
     expect(pins['D5']?.mode).toBe('pwm'); // ENA
+  });
+
+  it('runs the learner\u2019s own blocks, including one that calls itself', async () => {
+    const { printed } = await runFor(factorialWorkspace(), 100);
+    expect(printed).toBe('1\n2\n6\n24\n120\n');
+  });
+
+  it('the night-light example\u2019s own blocks compile for the runner (its text variable and serial input do not)', () => {
+    const ex = EXAMPLES.find((e) => e.name === 'night-light')!;
+    const defs = new Set(ex.workspace.blocks!.blocks.filter((b) => b.type.startsWith('procedures_def')).flatMap((d) => [...walkIds(d)]));
+    const r = compileVm(ex.workspace, malkon);
+    expect(r.problems.length).toBeGreaterThan(0);
+    expect(r.problems.filter((p) => p.blockId && defs.has(p.blockId))).toEqual([]);
   });
 
   it('says which blocks cannot run on the runner, and which boards it is for', () => {

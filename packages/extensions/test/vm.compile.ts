@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { AVRUSART, CPU, avrInstruction, usart0Config } from 'avr8js';
 import { AvrBoard, CircuitSimulator, CMD, flashOptiboot, frame, getBoard, hexToBytes, parseHex, programFrames, Received, runnerInfo, sendToRunner, type Circuit, type SerialLink } from '@tariro-studio/core';
 import { compileVm, deriveCircuit, EXAMPLES } from '../src/index.js';
+import { factorialWorkspace } from './vm-programs.js';
 
 const root = join(import.meta.dirname, '..', '..', '..');
 const cli = (() => {
@@ -70,7 +71,7 @@ describe.skipIf(!cli)('the Tariro runner on the emulated ATmega328P', () => {
   it('starts with no program and says what it is', async () => {
     const b = bench(firmware, { parts: [] });
     expect(await b.until(/@TV READY[^\n]*\n/)).toContain('no program');
-    expect(await b.send(frame(CMD.INFO))).toMatch(/@TV OK tariro-runner 1 format 1 bytes 1024 program none/);
+    expect(await b.send(frame(CMD.INFO))).toMatch(/@TV OK tariro-runner 1 format 2 bytes 1024 program none/);
   });
 
   it('takes Blink over serial in chunks and runs it: pin 13 on and off every second', async () => {
@@ -89,6 +90,16 @@ describe.skipIf(!cli)('the Tariro runner on the emulated ATmega328P', () => {
       levels.push((b.sim.getState().parts['led:D13']?.level ?? 0) > 0.3 ? 1 : 0);
     }
     expect(levels.join('')).toMatch(/1+0+1+0+/);
+  });
+
+  it('runs the learner\u2019s own blocks on the chip, one calling itself (factorial)', async () => {
+    const { bytes, problems } = compileVm(factorialWorkspace(), board);
+    expect(problems).toEqual([]);
+    const b = bench(firmware, { parts: [] });
+    await b.until(/@TV READY[^\n]*\n/);
+    for (const f of programFrames(bytes!)) await b.send(f);
+    expect(await b.until(/120\r?\n/, 3000)).toBeTruthy();
+    expect(b.output()).not.toContain('ERR');
   });
 
   it('a damaged chunk is refused, and a program never runs half-written', async () => {

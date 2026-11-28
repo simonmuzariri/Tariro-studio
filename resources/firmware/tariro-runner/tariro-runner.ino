@@ -14,15 +14,16 @@
 #include <Wire.h>
 #include <LiquidCrystal_I2C.h>
 
-#define VM_FORMAT 1
+#define VM_FORMAT 2 /* 2: the learner's own blocks (CALL, RET, SWAP) */
 #define HEADER 10
 #define MAX_VARS 32
 #define STACK 32
 #define MAX_SERVOS 12
 #define CHUNK 32
+#define CALL_DEPTH 16
 
 enum {
-  OP_END = 0x00, OP_PUSH = 0x01, OP_PUSH_I8 = 0x02, OP_LOAD = 0x03, OP_STORE = 0x04, OP_POP = 0x05, OP_JMP = 0x06, OP_JZ = 0x07,
+  OP_END = 0x00, OP_PUSH = 0x01, OP_PUSH_I8 = 0x02, OP_LOAD = 0x03, OP_STORE = 0x04, OP_POP = 0x05, OP_JMP = 0x06, OP_JZ = 0x07, OP_CALL = 0x08, OP_RET = 0x09, OP_SWAP = 0x0A,
   OP_ADD = 0x10, OP_SUB, OP_MUL, OP_DIV, OP_MOD, OP_POW, OP_NEG, OP_ABS, OP_SQRT, OP_ROUND, OP_CEIL, OP_FLOOR, OP_MIN, OP_MAX, OP_RANDOM, OP_MAP,
   OP_EQ = 0x20, OP_NE, OP_LT, OP_LE, OP_GT, OP_GE, OP_AND, OP_OR, OP_NOT, OP_TRUNC,
   OP_WAIT_MS = 0x30, OP_MILLIS = 0x31,
@@ -35,6 +36,9 @@ enum { CMD_INFO = 0x49, CMD_WRITE = 0x57, CMD_RUN = 0x52, CMD_STOP = 0x53 };
 static float vars[MAX_VARS];
 static float stack[STACK];
 static uint8_t sp;
+/** Where each call to one of the learner's own blocks goes back to. */
+static uint16_t returns[CALL_DEPTH];
+static uint8_t rsp;
 static uint16_t pc, codeLen, textLen;
 static bool running;
 static unsigned long waitUntil;
@@ -98,6 +102,7 @@ static void output(uint8_t pin) {
 static void startProgram() {
   allOff();
   sp = 0;
+  rsp = 0;
   pc = 0;
   waiting = false;
   lcd = 0;
@@ -249,6 +254,15 @@ static void step() {
     case OP_POP: pop(); return;
     case OP_JMP: pc = nextU16(); return;
     case OP_JZ: { uint16_t to = nextU16(); if (pop() == 0) pc = to; return; }
+    case OP_CALL: {
+      uint16_t to = nextU16();
+      if (rsp >= CALL_DEPTH) { running = false; reply(F("ERR your blocks call each other too deeply")); return; }
+      returns[rsp++] = pc;
+      pc = to;
+      return;
+    }
+    case OP_RET: if (rsp) pc = returns[--rsp]; else running = false; return;
+    case OP_SWAP: { float t = pop(), u = pop(); push(t); push(u); return; }
     case OP_NEG: push(-pop()); return;
     case OP_ABS: push(fabs(pop())); return;
     case OP_SQRT: push(sqrt(pop())); return;

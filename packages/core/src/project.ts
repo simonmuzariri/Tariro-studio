@@ -10,6 +10,8 @@ import { PRODUCT } from './product.js';
 import { CircuitLayoutSchema } from './sim/layout.js';
 import { StageSchema } from './creative/model.js';
 import { ImageModelSchema } from './ai.js';
+import { DataModelSchema, MAX_DATA_MODELS } from './ml.js';
+import { DatasetSchema } from './dataset.js';
 
 export const PROJECT_FORMAT = PRODUCT.projectFormat;
 export const PROJECT_FORMAT_VERSION = PRODUCT.projectFormatVersion;
@@ -45,6 +47,10 @@ export const ProjectSchema = z.object({
   sound: ImageModelSchema.optional(),
   /** Gestures (4f): classes of body poses from the camera, and the trained model. */
   gesture: ImageModelSchema.optional(),
+  /** Machine learning from the board's own readings: classify and predict models, their rows and training. */
+  dataModels: z.array(DataModelSchema).max(MAX_DATA_MODELS).optional(),
+  /** Tariro Vision's image dataset (pictures, classes, boxes). */
+  dataset: DatasetSchema.optional(),
   /** Drone Studio: the flight program and the learner's safety limits. */
   drone: z
     .object({

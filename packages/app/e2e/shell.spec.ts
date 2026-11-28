@@ -1,5 +1,5 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { arucoBits, defaultStage, encodeProject, getBoard, newProject, type StudioBridge } from '@tariro-studio/core';
@@ -34,7 +34,7 @@ async function launch(env: Record<string, string> = {}, reuseProfile = false, ke
 // eslint-disable-next-line no-empty-pattern -- Playwright passes fixtures first; none are needed here.
 test.beforeEach(async ({}, info) => {
   // "M…b" and "PY:" tests launch the app themselves (with a different mock board).
-  if (!/^(M\d+b|PY:|STAGE:|AI:|SAFETY:|TELLO:|START:)/.test(info.title)) await launch();
+  if (!/^(M\d+b|PY:|STAGE:|AI:|SAFETY:|TELLO:|START:|PHONE SEND:)/.test(info.title)) await launch();
 });
 
 test.afterEach(async () => {
@@ -1757,11 +1757,11 @@ test('P3: experience levels filter the toolbox, keep programs whole and are reme
   const flyout = page.locator('svg.blocklyFlyout:not(.blocklyTrashcanFlyout)');
   await expect(page.getByTestId('level-select')).toHaveValue('advanced');
   await page.getByTestId('level-select').selectOption('beginner');
-  // Text, Serial and My Blocks are not offered to a beginner; Start, Control and Basic Components are.
+  // Text and Serial are not offered to a beginner; Start, Control, Basic Components and My Blocks are.
   await expect(category('Control')).toBeVisible();
   await expect(category('Serial')).toHaveCount(0);
   await expect(category('Text')).toHaveCount(0);
-  await expect(category('My Blocks')).toHaveCount(0);
+  await expect(category('My Blocks')).toBeVisible();
   await page.locator('.blocklyToolboxCategory', { hasText: 'Basic Components' }).click();
   await expect(flyout).toContainText('Lights and sound');
   await expect(flyout).not.toContainText('Rotary encoders');
@@ -2065,7 +2065,7 @@ test('AI: asks before using the camera, records pictures for two classes, trains
  * A picture for the fake camera (a .y4m video, which Chromium plays as the camera): ArUco marker 7
  * on the left, a QR code saying "Tariro 4e" on the right and a red card at the bottom, on light grey.
  */
-function fakeCameraPicture(): string {
+function fakeCameraPicture(scene: 'markers' | 'ball' = 'markers'): string {
   const W = 640;
   const H = 480;
   const rgb = new Uint8Array(W * H * 3).fill(205);
@@ -2073,6 +2073,9 @@ function fakeCameraPicture(): string {
   const box = (x0: number, y0: number, w: number, h: number, c: (x: number, y: number) => [number, number, number]) => {
     for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) paint(x, y, c(x - x0, y - y0));
   };
+  // A red ball right of the middle, alone (Tariro Vision's ball chaser).
+  if (scene === 'ball') box(380, 240, 120, 120, (x, y) => ((x - 60) ** 2 + (y - 60) ** 2 < 60 ** 2 ? [215, 25, 30] : [205, 205, 205]));
+  else {
   // Marker 7, 9 cells (with its white margin) of 18 px.
   const bits = arucoBits(7);
   box(40, 110, 162, 162, (x, y) => {
@@ -2090,6 +2093,7 @@ function fakeCameraPicture(): string {
     return mx >= 0 && my >= 0 && mx < 25 && my < 25 && m[my]![mx] ? [20, 20, 20] : [245, 245, 245];
   });
   box(250, 370, 120, 80, () => [215, 30, 35]);
+  }
   // RGB → Y'CbCr 4:2:0 (full range, as "C420jpeg" says).
   const Y = Buffer.alloc(W * H);
   const U = Buffer.alloc((W / 2) * (H / 2));
@@ -2395,4 +2399,451 @@ test('DRONE: a flight flown with the pilot pad is recorded, saved, replayed, and
   const again = await state();
   expect(again.y).toBeCloseTo(50, 0);
   await goTo('blocks');
+});
+
+test('DRONE CAMERA: the simulated drone’s camera shows the world, takes a photo and records a video', async () => {
+  test.setTimeout(90_000);
+  await goTo('drone');
+  await expect(page.getByTestId('drone-studio')).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId('drone-camera-toggle').click();
+  await expect(page.getByTestId('drone-camera')).toBeVisible();
+  // The nose camera looks at the gate and the coloured towers: not a blank picture.
+  await expect
+    .poll(() => page.evaluate(`(() => { const c = document.querySelector('[data-testid=drone-camera-canvas]'); const x = document.createElement('canvas'); x.width = 64; x.height = 48; const g = x.getContext('2d'); g.drawImage(c, 0, 0, 64, 48); const d = g.getImageData(0, 0, 64, 48).data; const seen = new Set(); for (let i = 0; i < d.length; i += 4) seen.add((d[i] >> 5) + ',' + (d[i + 1] >> 5) + ',' + (d[i + 2] >> 5)); return seen.size; })()`), { timeout: 10_000 })
+    .toBeGreaterThan(4);
+  const dir = mkdtempSync(join(tmpdir(), 'tariro-cam-'));
+  await stubDialog('save', join(dir, 'photo.png'));
+  await page.getByTestId('drone-camera-photo').click();
+  await expect(page.getByTestId('drone-camera-note')).toContainText('Saved');
+  expect([...readFileSync(join(dir, 'photo.png')).subarray(1, 4)].map((c) => String.fromCharCode(c)).join('')).toBe('PNG');
+  await stubDialog('save', join(dir, 'video.mp4'));
+  await page.getByTestId('drone-camera-record').click();
+  await expect(page.getByTestId('drone-camera-rec')).toBeVisible();
+  await page.waitForTimeout(2200);
+  await page.getByTestId('drone-camera-record').click();
+  await expect(page.getByTestId('drone-camera-note')).toContainText('Saved', { timeout: 10_000 });
+  expect(statSync(join(dir, 'video.mp4')).size).toBeGreaterThan(2000);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('DRONE CAMERA: a Tello’s H.264 video is decoded and shown (frames made by the browser engine’s own encoder)', async () => {
+  test.setTimeout(90_000);
+  await launch({ TARIRO_FAKE_TELLO: '1' });
+  await goTo('drone');
+  await expect(page.getByTestId('drone-studio')).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId('drone-target-tello').click();
+  await page.getByTestId('drone-connect').click();
+  await expect(page.getByTestId('drone-link')).toContainText('Connected', { timeout: 10_000 });
+  await page.getByTestId('drone-camera-toggle').click();
+  await expect(page.getByTestId('drone-camera')).toContainText('Tello camera');
+  // The pretend Tello took "streamon"; the panel's decoder is ready for its video.
+  await expect.poll(() => page.evaluate('!!window.__tariroDroneVideo')).toBe(true);
+  // Make 10 frames of solid red as H.264 (Annex B, as a Tello sends), and feed them in UDP-sized pieces.
+  await page.evaluate(`(async () => {
+    const parts = [];
+    const enc = new VideoEncoder({ output: (chunk) => { const b = new Uint8Array(chunk.byteLength); chunk.copyTo(b); parts.push(b); }, error: (e) => { throw e; } });
+    enc.configure({ codec: 'avc1.42001f', width: 320, height: 240, avc: { format: 'annexb' } });
+    const c = new OffscreenCanvas(320, 240); const g = c.getContext('2d'); g.fillStyle = '#ff0000'; g.fillRect(0, 0, 320, 240);
+    for (let i = 0; i < 10; i++) { const f = new VideoFrame(c, { timestamp: i * 33333 }); enc.encode(f, { keyFrame: i === 0 }); f.close(); }
+    await enc.flush();
+    const all = new Uint8Array(parts.reduce((s, p) => s + p.length, 0)); let at = 0; for (const p of parts) { all.set(p, at); at += p.length; }
+    for (let i = 0; i < all.length; i += 1460) window.__tariroDroneVideo.feed(all.slice(i, i + 1460));
+  })()`);
+  await expect
+    .poll(() => page.evaluate(`(() => { const c = document.querySelector('[data-testid=drone-camera-canvas]'); const d = c.getContext('2d').getImageData(c.width / 2, c.height / 2, 1, 1).data; return d[0] > 200 && d[1] < 60 && d[2] < 60; })()`), { timeout: 10_000 })
+    .toBe(true);
+});
+
+test('ML: a sensor model is recorded, trained and used by the program; it saves to a file and opens again', async () => {
+  test.setTimeout(240_000);
+  await page.getByTestId('file-menu').click();
+  await page.getByTestId('example-ml-wall-car').click();
+  // Untrained, the block says so and the code reads nothing yet.
+  await page.getByTestId('ml-toggle').click();
+  const panel = page.getByTestId('ml-panel');
+  await expect(panel.getByTestId('ml-model-model-1')).toContainText('Walls');
+  await expect(panel.getByTestId('ml-train-note')).toContainText('Record at least 3 readings');
+  // Readings from the simulator, a few for each class while the button is held.
+  await expect(panel.getByTestId('ml-reading-0')).not.toHaveText('–');
+  for (const i of [0, 1, 2]) {
+    const button = panel.getByTestId(`ml-record-${i}`);
+    await button.hover();
+    await page.mouse.down();
+    await expect.poll(async () => parseInt((await panel.getByTestId(`ml-count-${i}`).textContent()) ?? '0', 10), { timeout: 10_000 }).toBeGreaterThanOrEqual(4);
+    await page.mouse.up();
+  }
+  await panel.getByTestId('ml-train').click();
+  await expect(panel.getByTestId('ml-train-note')).toContainText('Trained', { timeout: 30_000 });
+  await expect(panel.getByTestId('ml-prediction')).not.toContainText('–');
+  // Saved to a file and opened again: a second model with the same readings.
+  const dir = mkdtempSync(join(tmpdir(), 'tariro-ml-'));
+  try {
+    const file = join(dir, 'walls.tariromodel');
+    await stubDialog('save', file);
+    await panel.getByTestId('ml-export').click();
+    await expect(panel.getByTestId('ml-note')).toContainText('Saved');
+    const saved = JSON.parse(readFileSync(file, 'utf8')) as { tariroModel: number; kind: string; model: { rows: unknown[]; trained?: unknown } };
+    expect(saved.tariroModel).toBe(1);
+    expect(saved.kind).toBe('data');
+    expect(saved.model.rows.length).toBeGreaterThanOrEqual(12);
+    expect(saved.model.trained).toBeTruthy();
+    await panel.getByTestId('ml-import-file').setInputFiles(file);
+    await expect(panel.getByTestId('ml-model-model-2')).toContainText('Walls 2');
+    await panel.getByTestId('ml-close').click();
+    // The trained numbers are in the program.
+    const sketch = join(dir, 'walls.ino');
+    await stubDialog('save', sketch);
+    await page.getByTestId('file-menu').click();
+    await page.getByTestId('menu-export').click();
+    await expect.poll(() => existsSync(sketch)).toBe(true);
+    const ino = readFileSync(sketch, 'utf8');
+    expect(ino).toContain('int tml_walls_class()');
+    expect(ino).toMatch(/if \(\(?tml_walls_class\(\) == 0\)?\)/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  // Reinforcement learning: the simulated car learns, and what it learned becomes a model.
+  await page.getByTestId('ml-toggle').click();
+  await page.getByTestId('ml-open-rl').click();
+  const rl = page.getByTestId('rl-panel');
+  await rl.getByTestId('rl-train').click();
+  await expect.poll(async () => Number(await rl.getByTestId('rl-episodes').textContent()), { timeout: 60_000 }).toBeGreaterThan(450);
+  await rl.getByTestId('rl-train').click();
+  await expect.poll(async () => parseInt((await rl.getByTestId('rl-success').textContent()) ?? '0', 10), { timeout: 5000 }).toBeGreaterThan(50);
+  await rl.getByTestId('rl-to-car').click();
+  await expect(rl.getByTestId('rl-note')).toContainText('Made the model "Driver"', { timeout: 90_000 });
+  await rl.getByTestId('rl-close').click();
+  await page.getByTestId('ml-toggle').click();
+  await expect(page.getByTestId('ml-panel').getByTestId('ml-model-model-3')).toContainText('trained');
+});
+
+test('PHONE CAMERA: a phone on the network sends its pictures; the computer shows them, saves a photo and uses them as its camera', async () => {
+  test.setTimeout(90_000);
+  await app?.close();
+  await launch({ TARIRO_CAMLINK_PORT: '18940' });
+  await page.getByTestId('ml-toggle').click();
+  await page.getByTestId('ml-open-phone').click();
+  const panel = page.getByTestId('phone-panel');
+  await expect(panel.getByTestId('phone-code')).toHaveText(/^[A-HJ-NP-Z2-9]{6}$/);
+  const code = (await panel.getByTestId('phone-code').textContent())!;
+  // Where there is a network, the link and its QR code say how to reach this computer.
+  if (await panel.getByTestId('phone-link').isVisible()) {
+    await expect(panel.getByTestId('phone-link')).toContainText(`:18940/${code}`);
+    await expect(panel.getByTestId('phone-qr')).toBeVisible();
+  }
+  // "The phone": a red picture as JPEG, sent as the phone app does, a few times.
+  const jpeg = Buffer.from(
+    (await page.evaluate(`(() => { const c = document.createElement('canvas'); c.width = 320; c.height = 240; const g = c.getContext('2d'); g.fillStyle = '#e00000'; g.fillRect(0, 0, 320, 240); return c.toDataURL('image/jpeg', 0.9).split(',')[1]; })()`)) as string,
+    'base64',
+  );
+  expect((await fetch(`http://127.0.0.1:18940/${code}/ping`)).ok).toBe(true);
+  for (let i = 0; i < 5; i++) {
+    expect((await fetch(`http://127.0.0.1:18940/${code}/frame`, { method: 'POST', body: jpeg, headers: { 'Content-Type': 'image/jpeg' } })).status).toBe(204);
+    await page.waitForTimeout(100);
+  }
+  await expect(panel.getByTestId('phone-status')).toContainText('linked');
+  const centre = `(() => { const c = document.querySelector('[data-testid=phone-canvas]'); const x = document.createElement('canvas'); x.width = c.width; x.height = c.height; const g = x.getContext('2d'); g.drawImage(c, 0, 0); return [...g.getImageData(c.width / 2, c.height / 2, 1, 1).data]; })()`;
+  await expect.poll(async () => ((await page.evaluate(centre)) as number[])[0], { timeout: 5000 }).toBeGreaterThan(180);
+  expect(((await page.evaluate(centre)) as number[])[1]).toBeLessThan(60);
+  // A photo of what the phone sees.
+  const dir = mkdtempSync(join(tmpdir(), 'tariro-phone-'));
+  try {
+    await stubDialog('save', join(dir, 'phone.png'));
+    await panel.getByTestId('phone-photo').click();
+    await expect(panel.getByTestId('phone-note')).toContainText('Saved');
+    expect(readFileSync(join(dir, 'phone.png')).subarray(1, 4).toString()).toBe('PNG');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  // The phone becomes the computer's camera: the AI trainer sees it.
+  await panel.getByTestId('phone-as-camera').check();
+  await panel.getByTestId('phone-close').click();
+  await page.getByTestId('ml-close').click();
+  expect((await fetch(`http://127.0.0.1:18940/${code}/ping`)).ok).toBe(true); // still linked
+  // A wrong code is refused.
+  expect((await fetch(`http://127.0.0.1:18940/AAAAAA/frame`, { method: 'POST', body: jpeg })).status).toBe(404);
+});
+
+test('PHONE SEND: the phone app (web build, fake camera) sends its camera to the computer', async () => {
+  test.setTimeout(120_000);
+  const web = join(appDir, 'out/web');
+  test.skip(!existsSync(join(web, 'index.html')), 'run npm run build:web first');
+  // The web build, served as the phone app's web view serves it.
+  const { createServer } = await import('node:http');
+  const types: Record<string, string> = { js: 'text/javascript', css: 'text/css', html: 'text/html', json: 'application/json', wasm: 'application/wasm', svg: 'image/svg+xml', png: 'image/png' };
+  const server = createServer((req, res) => {
+    const path = join(web, decodeURIComponent(new URL(req.url ?? '/', 'http://x').pathname));
+    const file = existsSync(path) && statSync(path).isFile() ? path : join(web, 'index.html');
+    res.writeHead(200, { 'Content-Type': types[file.split('.').pop()!] ?? 'application/octet-stream' }).end(readFileSync(file));
+  });
+  await new Promise<void>((ok) => server.listen(18961, '127.0.0.1', ok));
+  profile = mkdtempSync(join(tmpdir(), 'tariro-e2e-'));
+  try {
+    app = await electron.launch({
+      args: [appDir, `--user-data-dir=${profile}`, '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
+      env: { ...process.env, TARIRO_SERIAL_MOCK: '1', TARIRO_ARDUINO_CLI: fakeCli, TARIRO_CAMLINK_PORT: '18960' } as Record<string, string>,
+    });
+    page = await app.firstWindow();
+    if (await page.getByTestId('start-screen').waitFor({ timeout: 15_000 }).then(() => true, () => false)) await page.getByTestId('start-continue').click();
+    // The computer: waiting for a phone.
+    await page.getByTestId('ml-toggle').click();
+    await page.getByTestId('ml-open-phone').click();
+    const code = (await page.getByTestId('phone-code').textContent())!;
+    // The phone: the same interface without the computer's bridge (as in the Android app).
+    await app.evaluate(({ BrowserWindow }) => {
+      const w = new BrowserWindow({ width: 420, height: 860, show: true });
+      void w.loadURL('http://127.0.0.1:18961/');
+    });
+    const phone = await app.waitForEvent('window', { predicate: (p) => p.url().startsWith('http://127.0.0.1:18961') });
+    await phone.evaluate(() => localStorage.setItem('tariro.cameraConsent', 'yes'));
+    await phone.reload();
+    if (await phone.getByTestId('start-screen').waitFor({ timeout: 15_000 }).then(() => true, () => false)) await phone.getByTestId('start-continue').click();
+    await expect(phone.locator('html')).toHaveAttribute('data-platform', 'mobile');
+    const more = phone.getByTestId('phone-more');
+    if (await more.isVisible().catch(() => false)) await more.click();
+    await phone.getByTestId('ml-toggle').click();
+    await phone.getByTestId('ml-open-phone').click();
+    await expect(phone.getByTestId('phone-panel')).toContainText('Send this phone');
+    await phone.getByTestId('phone-target').fill(`127.0.0.1:18960/${code}`);
+    await phone.getByTestId('phone-cam-send').click();
+    await expect(phone.getByTestId('phone-sending')).toBeVisible({ timeout: 15_000 });
+    // The computer receives its pictures.
+    await expect(page.getByTestId('phone-status')).toContainText('linked', { timeout: 15_000 });
+    await expect.poll(async () => parseInt((await page.getByTestId('phone-fps').textContent()) ?? '0', 10), { timeout: 10_000 }).toBeGreaterThan(2);
+    await phone.getByTestId('phone-stop').click();
+    await expect(page.getByTestId('phone-status')).toContainText('No pictures', { timeout: 10_000 });
+  } finally {
+    server.close();
+  }
+});
+
+test('VISION: OpenCV finds a red ball and a blue box in the (phone) camera picture, tracks them, and shows processing steps', async () => {
+  test.setTimeout(120_000);
+  await app?.close();
+  await launch({ TARIRO_CAMLINK_PORT: '18970' });
+  // The camera: a linked phone sending a picture of a red ball and a blue box.
+  await page.getByTestId('vision-toggle').click();
+  await expect(page.getByTestId('vision-panel')).toBeVisible();
+  await page.getByTestId('vision-phone').click();
+  const code = (await page.getByTestId('phone-code').textContent())!;
+  const jpeg = Buffer.from(
+    (await page.evaluate(`(() => { const c = document.createElement('canvas'); c.width = 640; c.height = 480; const g = c.getContext('2d'); g.fillStyle = '#e1e1e1'; g.fillRect(0, 0, 640, 480); g.fillStyle = '#dc1414'; g.beginPath(); g.arc(160, 240, 60, 0, Math.PI * 2); g.fill(); g.fillStyle = '#143cdc'; g.fillRect(400, 120, 120, 100); return c.toDataURL('image/jpeg', 0.92).split(',')[1]; })()`)) as string,
+    'base64',
+  );
+  const send = async () => expect((await fetch(`http://127.0.0.1:18970/${code}/frame`, { method: 'POST', body: jpeg })).status).toBe(204);
+  await send();
+  await expect(page.getByTestId('phone-status')).toContainText('linked');
+  await page.getByTestId('phone-as-camera').check();
+  await page.getByTestId('phone-close').click();
+  // Keep the "phone" sending while Vision works.
+  const sending = setInterval(() => void send().catch(() => {}), 150);
+  try {
+    await page.getByTestId('vision-preset-targets').click();
+    await page.getByTestId('vision-start').click();
+    await page.getByTestId('vision-tab-objects').click();
+    const objects = page.getByTestId('vision-objects');
+    await expect(objects).toContainText('red', { timeout: 30_000 });
+    await expect(objects).toContainText('blue');
+    await expect(objects).toContainText('rectangle');
+    // The red ball's centre, in the 480-px-wide processed picture (the camera's 640 × 480 scaled by 0.75).
+    const red = objects.locator('tr', { hasText: /^red/ }).first();
+    await expect(red).toContainText('120, 180');
+    await expect.poll(async () => parseInt((await page.getByTestId('vision-fps').textContent()) ?? '0', 10), { timeout: 10_000 }).toBeGreaterThan(1);
+    // Balls only, with a calibrated distance: a 12 cm ball, 120 px wide at 50 cm.
+    await page.getByTestId('vision-tab-detect').click();
+    await page.getByTestId('vision-preset-balls').click();
+    await page.getByTestId('vision-tab-objects').click();
+    await expect(objects).toContainText('red ball', { timeout: 10_000 });
+    await page.getByTestId('vision-tab-calibrate').click();
+    await page.getByTestId('vision-cal-width').fill('12');
+    await page.getByTestId('vision-cal-distance').fill('50');
+    await page.getByTestId('vision-calibrate-0').click();
+    await page.getByTestId('vision-tab-objects').click();
+    await expect(objects.locator('tr', { hasText: 'red ball' }).first()).toContainText('50');
+    // A processing step: Canny edges is black and white.
+    await page.getByTestId('vision-tab-process').click();
+    await page.getByTestId('vision-view').selectOption('edges');
+    await expect
+      .poll(async () => page.evaluate(`(() => { const c = document.querySelector('[data-testid=vision-canvas]'); const g = c.getContext('2d'); const d = g.getImageData(0, 0, c.width, c.height).data; let grey = 0; for (let i = 0; i < d.length; i += 4 * 97) if (d[i] > 30 && d[i] < 220 && Math.abs(d[i] - d[i + 1]) < 8) grey++; return grey; })()`), { timeout: 10_000 })
+      .toBeLessThan(40);
+    // A screenshot with the detections drawn on it.
+    const dir = mkdtempSync(join(tmpdir(), 'tariro-vision-'));
+    try {
+      await stubDialog('save', join(dir, 'shot.png'));
+      await page.getByTestId('vision-screenshot').click();
+      await expect(page.getByTestId('vision-note')).toContainText('Saved');
+      expect(readFileSync(join(dir, 'shot.png')).subarray(1, 4).toString()).toBe('PNG');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  } finally {
+    clearInterval(sending);
+  }
+});
+
+test('VISION BLOCKS: the ball-chaser example finds the red ball with OpenCV and steers the Tariro motors towards it', async () => {
+  test.setTimeout(120_000);
+  await app?.close();
+  await launch({ TARIRO_SERIAL_MOCK: 'firmata', TARIRO_FAKE_CAMERA: '1', TARIRO_FAKE_CAMERA_FILE: fakeCameraPicture('ball') });
+  await connect();
+  await page.getByTestId('file-menu').click();
+  await page.getByTestId('example-vision-ball-chaser').click();
+  await expect(page.getByTestId('creative-studio')).toBeVisible();
+  await expect(page.locator('[data-testid=cs-blocks] svg.blocklySvg .blocklyBlockCanvas')).toContainText(/steer\s*towards/);
+  await page.getByTestId('cs-go').click();
+  await page.getByTestId('camera-allow').click();
+  // The sprite says the ball's x on the stage: 440 of 640 px is 90.
+  await expect.poll(async () => Number((await csView()).sprites[0]?.say?.text), { timeout: 40_000 }).toBeGreaterThan(70);
+  expect(Number((await csView()).sprites[0]?.say?.text)).toBeLessThan(110);
+  await page.waitForTimeout(500);
+  await page.getByTestId('cs-stop').click();
+  // The ball is right of the middle: the left motor runs faster, so the robot turns right.
+  const pins = getBoard('tariro').onboard!.find((p) => p.kind === 'dual-motor-driver')!.pins;
+  await page.getByTestId('mode-upload').click();
+  await page.locator('.dock-tab.tab-output').click();
+  const log = (await page.getByTestId('output-log').textContent())!;
+  const pwm = (pin: number) => [...log.matchAll(new RegExp(`\\[simulated board\\] ${pin}~(\\d+)`, 'g'))].map((m) => Number(m[1])).filter((v) => v > 0);
+  const left = pwm(pins['ENA']!);
+  const right = pwm(pins['ENB']!);
+  expect(left.length).toBeGreaterThan(0);
+  expect(right.length).toBeGreaterThan(0);
+  expect(left.at(-1)!).toBeGreaterThan(right.at(-1)!);
+});
+
+test('PHONE BROWSER: a phone’s web browser opens the HTTPS page, allows the camera and sends live video (WebRTC) to the computer', async () => {
+  test.setTimeout(120_000);
+  await app?.close();
+  await launch({ TARIRO_FAKE_CAMERA: '1', TARIRO_CAMLINK_PORT: '18980' });
+  await page.getByTestId('ml-toggle').click();
+  await page.getByTestId('ml-open-phone').click();
+  const code = (await page.getByTestId('phone-code').textContent())!;
+  // "The phone": a browser window in its own session that accepts this computer's self-signed
+  // certificate (as the learner does after the warning) and allows the camera (a fake one).
+  await app!.evaluate(async ({ BrowserWindow, session }, url) => {
+    const s = session.fromPartition('phone-test');
+    s.setCertificateVerifyProc((req, cb) => cb(req.hostname === '127.0.0.1' ? 0 : -2));
+    s.setPermissionRequestHandler((_wc, _perm, cb) => cb(true));
+    s.setPermissionCheckHandler(() => true);
+    const w = new BrowserWindow({ width: 420, height: 860, webPreferences: { partition: 'phone-test' } });
+    await w.loadURL(url);
+  }, `https://127.0.0.1:18981/${code}/`);
+  await expect.poll(() => app!.windows().some((p) => p.url().startsWith('https://127.0.0.1:18981'))).toBe(true);
+  const phone = app!.windows().find((p) => p.url().startsWith('https://127.0.0.1:18981'))!;
+  await expect(phone.locator('h1')).toContainText('Phone camera');
+  await phone.locator('#allow').click();
+  await expect(phone.locator('video#preview')).toBeVisible();
+  await phone.locator('#start').click();
+  await expect(phone.locator('#status')).toContainText('live video', { timeout: 20_000 });
+  // The computer receives the video.
+  await expect(page.getByTestId('phone-status')).toContainText('live video', { timeout: 15_000 });
+  await expect.poll(async () => parseInt((await page.getByTestId('phone-fps').textContent()) ?? '0', 10), { timeout: 10_000 }).toBeGreaterThan(5);
+  // Stopping on the phone stops the video.
+  await phone.locator('#stop').click();
+  await expect(phone.locator('#status')).toHaveText('Not sending');
+});
+
+test('VISION DATASET: pictures from files, a drawn box, training the camera model, YOLO export; camera settings show the permission', async () => {
+  test.setTimeout(180_000);
+  await app?.close();
+  await launch({ TARIRO_FAKE_CAMERA: '1' });
+  await page.getByTestId('vision-toggle').click();
+  // Camera settings: Tariro asks first, then the (fake) camera runs and the permission shows.
+  await page.getByTestId('vision-camera-settings').click();
+  const settings = page.getByTestId('camera-settings');
+  await settings.getByTestId('camera-test').click();
+  await page.getByTestId('camera-allow').click();
+  await expect(settings.getByTestId('camera-state')).toHaveText('On', { timeout: 15_000 });
+  await expect(settings.getByTestId('camera-permission')).toHaveAttribute('data-state', /granted|unknown/);
+  await expect(settings.getByTestId('camera-consent')).toBeChecked();
+  await settings.getByTestId('camera-settings-close').click();
+
+  // Pictures of two classes, from files (as from a phone's gallery).
+  const dir = mkdtempSync(join(tmpdir(), 'tariro-dataset-'));
+  try {
+    const picture = async (colour: string, i: number) => {
+      const b64 = (await page.evaluate(`(() => { const c = document.createElement('canvas'); c.width = 200; c.height = 150; const g = c.getContext('2d'); g.fillStyle = '#ddd'; g.fillRect(0, 0, 200, 150); g.fillStyle = '${colour}'; g.fillRect(${40 + i * 10}, 40, 70, 60); return c.toDataURL('image/png').split(',')[1]; })()`)) as string;
+      const f = join(dir, `${colour.slice(1)}-${i}.png`);
+      writeFileSync(f, Buffer.from(b64, 'base64'));
+      return f;
+    };
+    await page.getByTestId('vision-tab-dataset').click();
+    const ds = page.getByTestId('dataset');
+    await ds.getByTestId('dataset-class-0').fill('red');
+    await ds.getByTestId('dataset-class-1').fill('blue');
+    await ds.getByTestId('dataset-pick-0').check();
+    await ds.getByTestId('dataset-files').setInputFiles(await Promise.all([0, 1, 2, 3, 4, 5].map((i) => picture('#dc1414', i))));
+    await ds.getByTestId('dataset-pick-1').check();
+    await ds.getByTestId('dataset-files').setInputFiles(await Promise.all([0, 1, 2, 3, 4, 5].map((i) => picture('#143cdc', i))));
+    await expect(ds.getByTestId('dataset-count')).toHaveText('10 training · 2 testing');
+    // A box round the red square in the first picture.
+    await ds.getByTestId('dataset-grid').locator('button').first().click();
+    const area = page.getByTestId('dataset-editor-area');
+    const r = (await area.boundingBox())!;
+    await page.mouse.move(r.x + r.width * 0.2, r.y + r.height * 0.27);
+    await page.mouse.down();
+    await page.mouse.move(r.x + r.width * 0.55, r.y + r.height * 0.67, { steps: 5 });
+    await page.mouse.up();
+    await expect(page.getByTestId('dataset-box')).toHaveCount(1);
+    await expect(page.getByTestId('dataset-box')).toContainText('red');
+    await page.getByTestId('dataset-editor-close').click();
+    // Train the project's camera model from the pictures.
+    await page.getByTestId('dataset-train').click();
+    await expect(page.getByTestId('dataset-note')).toContainText('Trained', { timeout: 90_000 });
+    await expect(page.getByTestId('dataset-note')).toContainText('right 100 %');
+    await page.getByTestId('vision-tab-model').click();
+    await expect(page.getByTestId('vision-model')).toContainText('This project’s camera model');
+    // Export for YOLO.
+    await page.getByTestId('vision-tab-dataset').click();
+    const zip = join(dir, 'dataset.zip');
+    await stubDialog('save', zip);
+    await page.getByTestId('dataset-export').click();
+    await expect(page.getByTestId('dataset-note')).toContainText('YOLO');
+    const { unzipSync, strFromU8 } = await import('fflate');
+    const files = unzipSync(new Uint8Array(readFileSync(zip)));
+    expect(strFromU8(files['data.yaml']!)).toContain('names: ["red", "blue"]');
+    const labels = Object.entries(files).filter(([n]) => n.startsWith('labels/train/'));
+    expect(labels.length).toBe(10);
+    // The drawn box: class 0, centre about (0.375, 0.47), about 0.35 × 0.4.
+    const boxed = labels.map(([, b]) => strFromU8(b).trim()).find((l) => !l.endsWith('1.000000 1.000000'))!;
+    const [c, cx, cy, w, h] = boxed.split(' ').map(Number);
+    expect(c).toBe(0);
+    expect(cx).toBeCloseTo(0.375, 1);
+    expect(cy).toBeCloseTo(0.47, 1);
+    expect(w).toBeCloseTo(0.35, 1);
+    expect(h).toBeCloseTo(0.4, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('BENCH QUALITY: dragging a part lights the holes its legs will go into; the display quality changes shadows and sharpness', async () => {
+  await page.getByTestId('bench-toggle').click();
+  await expect(page.getByTestId('bench-canvas')).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId('bench-breadboard').click();
+  await page.getByTestId('bench-add-led').click();
+  const legs = (await page.evaluate<string[][]>('window.__tariroBench.partLegs()'))[0]!;
+  expect(legs).toHaveLength(2);
+  // Press on the LED's first leg and drag it a few columns along: two green rings while dragging.
+  const box = (await page.getByTestId('bench-canvas').boundingBox())!;
+  const at = async (id: string) => page.evaluate<{ x: number; y: number }>(`window.__tariroBench.screenOf('${id}')`);
+  const from = await at(legs[0]!);
+  const col = Number(legs[0]!.replace(/^bb:[a-j]/, ''));
+  const to = await at(legs[0]!.replace(/\d+$/, String(col + 4)));
+  await page.mouse.move(box.x + from.x, box.y + from.y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + to.x, box.y + to.y, { steps: 8 });
+  const during = await page.evaluate<{ count: number; ok: boolean }>('window.__tariroBench.legMarkers()');
+  expect(during.count).toBe(2);
+  expect(during.ok).toBe(true);
+  await page.mouse.up();
+  expect((await page.evaluate<{ count: number }>('window.__tariroBench.legMarkers()')).count).toBe(0);
+  // Low: no shadows, one pixel per pixel. High: shadows back.
+  await page.getByTestId('bench-quality').selectOption('low');
+  let q = await page.evaluate<{ pixelRatio: number; shadows: boolean }>('window.__tariroBench.legMarkers()');
+  expect(q.shadows).toBe(false);
+  expect(q.pixelRatio).toBe(1);
+  await page.getByTestId('bench-quality').selectOption('high');
+  q = await page.evaluate<{ pixelRatio: number; shadows: boolean }>('window.__tariroBench.legMarkers()');
+  expect(q.shadows).toBe(true);
 });

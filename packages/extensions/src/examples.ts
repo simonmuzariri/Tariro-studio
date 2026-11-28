@@ -3,7 +3,7 @@
  * is generated, compared with its checked-in .ino snapshot and, in `npm run test:compile`,
  * compiled with arduino-cli for every board it lists.
  */
-import type { CircuitLayout, ImageModel, Stage, WorkspaceJson } from '@tariro-studio/core';
+import type { CircuitLayout, ImageModel, Stage, WorkspaceJson, DataModel } from '@tariro-studio/core';
 import { block, forever, n, program, set, t, v, wait, workspace } from './build.js';
 
 export interface ExampleProject {
@@ -22,6 +22,8 @@ export interface ExampleProject {
   stage?: Stage;
   /** An AI image model to start from (named classes; the learner records the pictures). */
   ai?: ImageModel;
+  /** Machine-learning models to start from (named classes and sensors; the learner records the readings). */
+  dataModels?: DataModel[];
   /** The coding mode the example opens in (Upload when absent). */
   opensIn?: 'stage';
   /** A circuit already built on the workbench. */

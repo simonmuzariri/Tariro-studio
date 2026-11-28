@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { analyseLayout, AvrBoard, checkLive, nodeOfPinField, checkWiring, CircuitSimulator, generateArduino, LiveRun, type Circuit, type BoardDefinition, type CircuitLayout, type SimState, type WorkspaceJson } from '@tariro-studio/core';
 import { deriveCircuit, type WiringStep } from '@tariro-studio/extensions';
+import { mlContext } from '@tariro-studio/extensions';
 import { registry } from '../registry';
 import { debug } from '../debug/debugger';
 
@@ -230,6 +231,7 @@ export function useSimulation({ workspace, board, layout, log, onBlock, blocked,
       registry,
       {
         io: sim,
+        dataModels: mlContext.models,
         sleep: (ms) => new Promise((res) => setTimeout(res, ms)),
         now: () => performance.now(),
         print: (text) => {

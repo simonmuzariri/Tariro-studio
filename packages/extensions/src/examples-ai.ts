@@ -1,7 +1,7 @@
 /**
  * Stage mode example for Phase 5b: the AI decides, the robot moves (through the safety layer).
  */
-import { defaultStage, newImageModel, type ImageModel, type Stage } from '@tariro-studio/core';
+import { defaultStage, newImageModel, type DataModel, type ImageModel, type Stage } from '@tariro-studio/core';
 import type { ExampleProject } from './examples.js';
 import { block, forever, n, program, workspace } from './build.js';
 
@@ -150,7 +150,165 @@ export const AUTONOMY_EXAMPLES: ExampleProject[] = [
   },
 ];
 
+/**
+ * Object identification steers the car: the camera AI learns four things to show it (cards with
+ * arrows, toys, anything) and the Tariro robot drives the way each one says.
+ */
+const steerAi: ImageModel = {
+  ...newImageModel(),
+  classes: [
+    { id: 'class-1', name: 'Go', samples: [] },
+    { id: 'class-2', name: 'Left', samples: [] },
+    { id: 'class-3', name: 'Right', samples: [] },
+    { id: 'class-4', name: 'Stop', samples: [] },
+  ],
+};
+const steerDrive = (move: string, say: string) => seq(blk('tariro_drive', { fields: { MOVE: move }, inputs: { SPEED: num(40) } }), blk('cs_say', { inputs: { TEXT: txt(say) } }));
+const steerStage: Stage = (() => {
+  const s = defaultStage();
+  s.backdrops = ['plain', 'grid'];
+  s.sprites[0]!.workspace = {
+    blocks: {
+      languageVersion: 0,
+      blocks: [
+        {
+          ...blk('cs_when_flag'),
+          x: 30,
+          y: 30,
+          next: {
+            block: seq(
+              blk('ai_video', { fields: { MODE: 'ON' } }),
+              blk('cs_forever', {
+                inputs: {
+                  DO: {
+                    block: seq(
+                      blk('controls_if', {
+                        extraState: { elseIfCount: 2, hasElse: true },
+                        inputs: {
+                          IF0: { block: sees('Go') },
+                          DO0: { block: steerDrive('FORWARD', 'Go!') },
+                          IF1: { block: sees('Left') },
+                          DO1: { block: steerDrive('LEFT', 'Turning left') },
+                          IF2: { block: sees('Right') },
+                          DO2: { block: steerDrive('RIGHT', 'Turning right') },
+                          ELSE: { block: seq(stopMotors(), blk('cs_say', { inputs: { TEXT: txt('Stop') } })) },
+                        },
+                      }),
+                      blk('cs_wait', { inputs: { SECS: num(0.1) } }),
+                    ),
+                  },
+                },
+              }),
+            ),
+          },
+        },
+      ],
+    },
+  };
+  return s;
+})();
+
+/**
+ * Machine learning on the robot's own sensors: two sensors at the front (on A0 and A1: light or
+ * infrared distance sensors) and a model that learns what "clear", "wall on the left" and "wall on
+ * the right" read like. The program runs on the board: no computer needed once it is uploaded.
+ */
+const wallModel: DataModel = {
+  id: 'model-1',
+  name: 'Walls',
+  kind: 'classify',
+  inputs: [
+    { name: 'left sensor', pin: 'A0' },
+    { name: 'right sensor', pin: 'A1' },
+  ],
+  classes: ['clear', 'wall left', 'wall right'],
+  rows: [],
+};
+const wallIs = (cls: string) => block('ml_class_is', { fields: { MODEL: 'model-1', CLASS: cls } });
+const wallProgram = workspace([
+  program(
+    forever(
+      block('controls_if', {
+        extraState: { elseIfCount: 1, hasElse: true },
+        inputs: { IF0: wallIs('clear'), IF1: wallIs('wall left') },
+        do: {
+          DO0: [block('tariro_drive', { fields: { MOVE: 'FORWARD' }, inputs: { SPEED: n(45) } })],
+          DO1: [block('tariro_drive', { fields: { MOVE: 'SPIN_RIGHT' }, inputs: { SPEED: n(40) } })],
+          ELSE: [block('tariro_drive', { fields: { MOVE: 'SPIN_LEFT' }, inputs: { SPEED: n(40) } })],
+        },
+      }),
+      block('tariro_wait_ms', { inputs: { MS: n(50) } }),
+    ),
+  ),
+]);
+
+/** Tariro Vision (OpenCV) finds a coloured ball and the robot chases it. */
+const chaseStage: Stage = (() => {
+  const s = defaultStage();
+  s.backdrops = ['plain', 'grid'];
+  s.sprites[0]!.workspace = {
+    blocks: {
+      languageVersion: 0,
+      blocks: [
+        {
+          ...blk('cs_when_flag'),
+          x: 30,
+          y: 30,
+          next: {
+            block: seq(
+              blk('cv_start', { fields: { PRESET: 'balls' } }),
+              blk('cs_forever', {
+                inputs: {
+                  DO: {
+                    block: seq(
+                      blk('cv_steer', { fields: { WHAT: 'red ball' }, inputs: { SPEED: num(40), STOP: num(45) } }),
+                      blk('cs_say', { inputs: { TEXT: { block: blk('cv_property', { fields: { PROP: 'x', WHAT: 'red ball' } }) } } }),
+                      blk('cs_wait', { inputs: { SECS: num(0.05) } }),
+                    ),
+                  },
+                },
+              }),
+            ),
+          },
+        },
+      ],
+    },
+  };
+  return s;
+})();
+
 export const AI_EXAMPLES: ExampleProject[] = [
+  {
+    name: 'ml-wall-car',
+    title: 'Machine learning car: avoid walls',
+    description: 'Two sensors at the front (A0, A1). In Machine learning (the ML button), record what "clear", "wall left" and "wall right" read like and train; the Tariro robot then steers away from walls on its own.',
+    kit: 'Robotics',
+    boards: ['tariro'],
+    extensions: ['ml'],
+    workspace: wallProgram,
+    dataModels: [wallModel],
+  },
+  {
+    name: 'vision-ball-chaser',
+    title: 'Tariro Vision: chase a red ball',
+    description: 'OpenCV finds a red ball in the camera picture (or a phone on the robot) and the Tariro robot steers towards it, stopping when it is close (Stage mode).',
+    kit: 'Robotics',
+    boards: ['tariro'],
+    workspace: workspace([program()]),
+    stage: chaseStage,
+    opensIn: 'stage',
+  },
+  {
+    name: 'ai-steer-car',
+    title: 'AI object car: show it which way',
+    description: 'Teach the camera AI four objects or cards (Go, Left, Right, Stop); the Tariro robot drives the way the object it sees says (Stage mode).',
+    kit: 'Robotics',
+    boards: ['tariro'],
+    workspace: workspace([program()]),
+    stage: steerStage,
+    ai: steerAi,
+    opensIn: 'stage',
+  },
   {
     name: 'ai-traffic-light-car',
     title: 'AI traffic-light car',

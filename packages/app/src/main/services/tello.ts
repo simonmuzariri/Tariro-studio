@@ -9,14 +9,16 @@
  * heartbeats or the drone climbs well above the height limit.
  */
 import dgram from 'node:dgram';
-import { DroneGuard, parseTelloState, TELLO_ADDRESS, TELLO_KEEPALIVE_MS, TELLO_STATE_PORT, telloText, telloTimeoutMs, type DroneCommand, type DroneLimits, type DroneLinkState } from '@tariro-studio/core';
+import { DroneGuard, parseTelloState, TELLO_ADDRESS, TELLO_KEEPALIVE_MS, TELLO_STATE_PORT, TELLO_VIDEO_PORT, telloText, telloTimeoutMs, type DroneCommand, type DroneLimits, type DroneLinkState } from '@tariro-studio/core';
 
 export interface TelloEndpoint {
   host: string;
   port: number;
   statePort: number;
+  /** Where its camera's H.264 arrives (11111 on a real Tello). */
+  videoPort?: number;
 }
-export const REAL_TELLO: TelloEndpoint = { host: TELLO_ADDRESS.host, port: TELLO_ADDRESS.port, statePort: TELLO_STATE_PORT };
+export const REAL_TELLO: TelloEndpoint = { host: TELLO_ADDRESS.host, port: TELLO_ADDRESS.port, statePort: TELLO_STATE_PORT, videoPort: TELLO_VIDEO_PORT };
 
 interface Pending {
   resolve(reply: string): void;
@@ -26,6 +28,7 @@ interface Pending {
 export class TelloService {
   private cmd: dgram.Socket | undefined;
   private stateSocket: dgram.Socket | undefined;
+  private videoSocket: dgram.Socket | undefined;
   private guard = new DroneGuard();
   private limits: DroneLimits | undefined;
   private pending: Pending | undefined;
@@ -40,7 +43,49 @@ export class TelloService {
   constructor(
     private readonly endpoint: TelloEndpoint,
     private readonly emit: (s: DroneLinkState) => void,
+    private readonly onVideo: (data: Uint8Array) => void = () => {},
   ) {}
+
+  /** Start the camera: listen for its video, then "streamon". */
+  async startVideo(): Promise<{ ok: boolean; message: string }> {
+    if (!this.connected) return { ok: false, message: 'Connect to the drone first.' };
+    if (!this.videoSocket) {
+      const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+      try {
+        await new Promise<void>((resolve, reject) => {
+          sock.once('error', reject);
+          sock.bind(this.endpoint.videoPort ?? TELLO_VIDEO_PORT, () => resolve());
+        });
+      } catch (e) {
+        sock.close();
+        return { ok: false, message: `The video could not be received: ${e instanceof Error ? e.message : String(e)}` };
+      }
+      sock.on('message', (msg) => this.onVideo(new Uint8Array(msg.buffer, msg.byteOffset, msg.byteLength)));
+      this.videoSocket = sock;
+    }
+    const reply = await this.enqueue(() => this.request('streamon', 3000));
+    if (reply !== 'ok') {
+      this.closeVideo();
+      return { ok: false, message: reply === 'timeout' ? 'The drone did not start its camera.' : `The drone said: ${reply}` };
+    }
+    return { ok: true, message: 'Camera on.' };
+  }
+
+  async stopVideo(): Promise<boolean> {
+    if (!this.videoSocket) return false;
+    if (this.connected) await this.enqueue(() => this.request('streamoff', 2000));
+    this.closeVideo();
+    return true;
+  }
+
+  private closeVideo(): void {
+    try {
+      this.videoSocket?.close();
+    } catch {
+      /* already closed */
+    }
+    this.videoSocket = undefined;
+  }
 
   async connect(): Promise<{ ok: boolean; message: string }> {
     if (this.connected) return { ok: true, message: 'Connected to the drone.' };
@@ -164,6 +209,7 @@ export class TelloService {
 
   private close(): void {
     this.cancelPending();
+    this.closeVideo();
     if (this.keepAlive) clearInterval(this.keepAlive);
     this.keepAlive = undefined;
     for (const s of [this.cmd, this.stateSocket]) {

@@ -9,12 +9,14 @@ import { displaysExtension } from './displays.js';
 import { communicationExtension } from './communication.js';
 import { iotExtension } from './iot.js';
 import { droneExtension } from './drone.js';
+import { mlExtension } from './ml-blocks.js';
 
 export { coreExtension, ioExtension, tariroBoardExtension, basicExtension, sensorsExtension, actuatorsExtension, displaysExtension, communicationExtension, iotExtension };
 export { registerBlockly, buildToolbox } from './blockly.js';
 export { EXAMPLES, type ExampleProject } from './examples.js';
 export { deriveCircuit, type DerivedCircuit, type WiringStep } from './circuit.js';
 export { compileVm, runsTariroVm, type VmCompileResult, type VmProblem } from './vm.js';
+export { mlContext, mlExtension } from './ml-blocks.js';
 
 export const FIRST_PARTY_EXTENSIONS = [
   coreExtension,
@@ -27,6 +29,7 @@ export const FIRST_PARTY_EXTENSIONS = [
   communicationExtension,
   iotExtension,
   droneExtension,
+  mlExtension,
 ] as const;
 
 /** Extensions every board always has; the rest are added per project from the extension library. */

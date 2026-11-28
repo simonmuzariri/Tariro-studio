@@ -28,7 +28,7 @@ describe('experience levels (A7)', () => {
     for (const t of ['basic_pid', 'enc_config', 'act_stepper_goto', 'serial_read_line', 'tariro_millis']) expect(beginner.has(t), t).toBe(false);
     const ids = at('beginner').map((c) => c.id);
     expect(ids).not.toContain('text');
-    expect(ids).not.toContain('functions');
+    expect(ids).toContain('functions'); // My Blocks: making your own block is for everyone
     expect(ids).not.toContain('serial');
     expect(ids).toContain('variables');
   });

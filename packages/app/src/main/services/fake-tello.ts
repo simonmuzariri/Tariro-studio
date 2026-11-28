@@ -14,6 +14,12 @@ export class FakeTello {
   private timers: NodeJS.Timeout[] = [];
   private client: { address: string; port: number } | undefined;
   private sdk = false;
+  /** Its camera is on ("streamon"). */
+  streaming = false;
+  /** Send camera bytes (H.264, Annex B) to the app's video port, as a Tello does while streaming. */
+  sendVideo(bytes: Uint8Array, videoPort: number): void {
+    if (this.streaming) this.socket.send(bytes, videoPort, this.host);
+  }
   /** Every command it received, for tests. */
   readonly received: string[] = [];
 
@@ -65,6 +71,10 @@ export class FakeTello {
     }
     if (!this.sdk) return; // a real Tello ignores everything until "command"
     if (word === 'battery?') return this.reply(String(Math.round(this.sim.state().battery)));
+    if (word === 'streamon' || word === 'streamoff') {
+      this.streaming = word === 'streamon';
+      return this.reply('ok');
+    }
     if (word === 'stop') {
       this.sim.cancel();
       return this.reply('ok');

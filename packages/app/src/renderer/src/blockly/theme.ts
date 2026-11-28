@@ -18,6 +18,7 @@ export const COLOURS = {
   sensors: '#2b8a9e',
   actuators: '#b5462e',
   displays: '#6d4fb3',
+  ml: '#00897b',
   communication: '#3b6fb6',
   iot: '#1e7d4f',
   // Creative Studio

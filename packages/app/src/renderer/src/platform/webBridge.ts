@@ -282,6 +282,22 @@ export const webBridge: StudioBridge = {
     heartbeat: async () => false,
     setLimits: async () => true,
     onState: none,
+    videoStart: async () => ({ ok: false, message: 'A real Tello\u2019s camera needs Tariro Studio on a computer. The simulator\u2019s camera works here.' }),
+    videoStop: async () => false,
+    onVideo: none,
+  },
+  // A phone sends its camera to a computer (PhoneCamera's sender), it does not receive one.
+  camlink: {
+    start: async () => ({ error: 'A phone sends its camera to a computer: use “Send this phone’s camera”.' }),
+    relay: async () => ({ ok: false, message: 'Only Tariro Studio on a computer receives a phone’s camera.' }),
+    stop: async () => true,
+    answer: async () => false,
+    onOffer: none,
+    onFrame: none,
+    onState: none,
+  },
+  media: {
+    save: (fileName, bytes) => deliver(fileName, bytes, /\.png$/i.test(fileName) ? 'image/png' : /\.tariromodel$/i.test(fileName) ? 'application/json' : /\.zip$/i.test(fileName) ? 'application/zip' : /\.mp4$/i.test(fileName) ? 'video/mp4' : 'video/webm'),
   },
   serial: {
     list: async () => [],

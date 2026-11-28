@@ -18,6 +18,8 @@ import {
 } from '@tariro-studio/core';
 import { Camera, LoaderCircle, Plus, Trash2, X, Zap } from '../ui/icons';
 import { camera, useCamera } from './camera';
+import { phoneLink } from './phoneLink';
+import { cameraSettings } from './CameraSettings';
 import { microphone, useMicrophone } from './microphone';
 import { loadPose, type PoseEngine } from './pose';
 import { loadTf } from './tf';
@@ -374,6 +376,16 @@ export default function ClassifierPanel({ kind = 'image', model: given, onChange
                     </option>
                   ))}
                 </select>
+              )}
+              {usesCamera && (
+                <button type="button" className="btn small ghost" onClick={() => cameraSettings.show(true)} data-testid="ai-camera-settings">
+                  Camera settings
+                </button>
+              )}
+              {usesCamera && document.documentElement.dataset['platform'] !== 'mobile' && (
+                <button type="button" className="btn small ghost" onClick={() => phoneLink.show(true)} data-tip="Use a phone's camera instead (Wi-Fi, hotspot or the internet)" data-testid="ai-phone-camera">
+                  {cam.external ? 'Phone camera linked' : 'Use a phone camera'}
+                </button>
               )}
               {usesCamera ? (
                 <button type="button" className="btn small" onClick={() => (cam.on ? camera.stop() : void camera.start())} data-testid="ai-camera-toggle">

@@ -75,6 +75,35 @@ export interface Probe {
   colour: number;
 }
 
+export type BenchQuality = 'low' | 'medium' | 'high';
+const QUALITY_KEY = 'tariro.benchQuality';
+function loadQuality(): BenchQuality | null {
+  try {
+    const q = localStorage.getItem(QUALITY_KEY);
+    return q === 'low' || q === 'medium' || q === 'high' ? q : null;
+  } catch {
+    return null;
+  }
+}
+function saveQuality(q: BenchQuality) {
+  try {
+    localStorage.setItem(QUALITY_KEY, q);
+  } catch {
+    /* chosen again next time */
+  }
+}
+/** Graphics drawn by the processor (no GPU driver): start on Low so the bench stays usable. */
+function softwareRenderer(r: THREE.WebGLRenderer): boolean {
+  try {
+    const gl = r.getContext();
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const name = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+    return /swiftshader|llvmpipe|software|softpipe/i.test(name);
+  } catch {
+    return false;
+  }
+}
+
 export interface BenchEvents {
   select(id: string | null): void;
   place(kind: PlaceableKind, row: number, col: number, rotation: PartTurn): void;
@@ -154,6 +183,10 @@ export class BenchScene {
   private readonly partsRoot = new THREE.Group();
   private readonly wiresRoot = new THREE.Group();
   private readonly marker: THREE.Mesh;
+  /** Rings on the holes a part's legs will go into, while it is placed or dragged. */
+  private readonly legMarkers: THREE.Mesh[] = [];
+  private keyLight: THREE.DirectionalLight | null = null;
+  private quality: BenchQuality = 'high';
   private readonly startMarker: THREE.Mesh;
   private readonly probesRoot = new THREE.Group();
   private ghost: THREE.Group | undefined;
@@ -251,6 +284,7 @@ export class BenchScene {
     Object.assign(key.shadow.camera, { left: -180, right: 180, top: 180, bottom: -180, near: 10, far: 600 });
     key.shadow.bias = -0.0005;
     this.scene.add(key);
+    this.keyLight = key;
 
     // The table is matte: it takes only a little of the room's reflection (metal parts take all of it).
     this.table = new THREE.Mesh(new THREE.PlaneGeometry(2400, 2400), new THREE.MeshStandardMaterial({ roughness: 0.92, envMapIntensity: 0.15 }));
@@ -281,6 +315,8 @@ export class BenchScene {
     };
     this.marker = ring(0x3fb950);
     this.startMarker = ring(0xffd166);
+    for (let i = 0; i < 8; i++) this.legMarkers.push(ring(0x3fb950));
+    this.setQuality(loadQuality() ?? (softwareRenderer(this.renderer) ? 'low' : 'high'));
     this.scene.add(this.probesRoot);
 
     this.resetView();
@@ -1600,6 +1636,73 @@ export class BenchScene {
     return hole ? parseHole(hole) : undefined;
   }
 
+  /** Rings on the breadboard holes the part's legs will go into: green when it fits, red when not. */
+  private showLegHoles(part: Parameters<typeof legHoles>[0] | undefined, ok: boolean): void {
+    let holes: string[] = [];
+    try {
+      holes = part ? (legHoles(part) ?? []) : [];
+    } catch {
+      holes = [];
+    }
+    this.legMarkers.forEach((m, i) => {
+      const id = holes[i];
+      const p = id ? this.pos(id) : undefined;
+      m.visible = !!p;
+      if (!p || !id) return;
+      m.position.set(p.x, this.connY(id) + 0.06, p.z);
+      (m.material as THREE.MeshBasicMaterial).color.setHex(ok ? 0x3fb950 : 0xff5252);
+    });
+  }
+
+  /**
+   * How much the view draws (CRUMB-style display quality): Low is for slow or software graphics
+   * (no shadows, one pixel per pixel); High is sharp with soft shadows. The parts are the same.
+   */
+  setQuality(q: BenchQuality): void {
+    this.quality = q;
+    saveQuality(q);
+    const dpr = window.devicePixelRatio || 1;
+    this.renderer.setPixelRatio(q === 'low' ? 1 : q === 'medium' ? Math.min(dpr, 1.5) : Math.min(dpr, 2));
+    const shadows = q !== 'low';
+    if (this.renderer.shadowMap.enabled !== shadows) {
+      this.renderer.shadowMap.enabled = shadows;
+      // Materials are compiled for shadows on or off.
+      this.scene.traverse((o) => {
+        const m = (o as THREE.Mesh).material;
+        for (const x of Array.isArray(m) ? m : m ? [m] : []) x.needsUpdate = true;
+      });
+    }
+    if (this.keyLight) {
+      const size = q === 'high' ? 2048 : 1024;
+      if (this.keyLight.shadow.mapSize.x !== size) {
+        this.keyLight.shadow.mapSize.set(size, size);
+        this.keyLight.shadow.map?.dispose();
+        this.keyLight.shadow.map = null;
+      }
+    }
+    this.scene.environmentIntensity = q === 'low' ? 0.45 : 0.6;
+    this.fit();
+    this.requestRender();
+  }
+  getQuality(): BenchQuality {
+    return this.quality;
+  }
+  /** Tests: the holes each part's legs are in. */
+  partLegHoles(): string[][] {
+    return this.layout.parts.map((p) => {
+      try {
+        return legHoles(p) ?? [];
+      } catch {
+        return [];
+      }
+    });
+  }
+  /** Tests: how many hole rings show now, and their colour ('ok' or 'no'). */
+  legMarkerHoles(): { count: number; ok: boolean; pixelRatio: number; shadows: boolean } {
+    const on = this.legMarkers.filter((m) => m.visible);
+    return { count: on.length, ok: on.every((m) => (m.material as THREE.MeshBasicMaterial).color.getHex() === 0x3fb950), pixelRatio: this.renderer.getPixelRatio(), shadows: this.renderer.shadowMap.enabled };
+  }
+
   private showMarker(id: string | undefined, ok: boolean): void {
     if (!id) {
       this.marker.visible = false;
@@ -1765,6 +1868,7 @@ export class BenchScene {
         view.group.position.set(pos.x, ok ? 2 : 3, pos.z);
         this.drag.target = ok ? spot : undefined;
         this.showMarker(`bb:${ROWS[spot.row]}${spot.col}`, ok);
+        this.showLegHoles({ ...part, row: spot.row, col: spot.col }, ok);
       }
       this.requestRender();
       return;
@@ -1779,9 +1883,11 @@ export class BenchScene {
         this.ghost.rotation.y = (-this.rotation * Math.PI) / 180 + (this.bb.turn * Math.PI) / 2;
         this.ghost.visible = true;
         this.showMarker(conn, ok);
+        this.showLegHoles({ kind: this.mode.part, ...spot, rotation: this.rotation }, ok);
       } else {
         this.ghost.visible = false;
         this.showMarker(undefined, false);
+        this.showLegHoles(undefined, false);
       }
     } else if (this.mode.kind === 'wire') {
       this.showMarker(conn, !!conn && conn !== this.wireStart);
@@ -1796,6 +1902,7 @@ export class BenchScene {
 
   private onUp = (e: PointerEvent): void => {
     this.controls.enabled = true;
+    this.showLegHoles(undefined, false);
     if (this.wireDrag) {
       const d = this.wireDrag;
       this.wireDrag = null;
@@ -1878,6 +1985,7 @@ export class BenchScene {
 
   private onLeave = (): void => {
     this.marker.visible = false;
+    this.showLegHoles(undefined, false);
     if (this.ghost) this.ghost.visible = false;
     this.events.hover(null);
     this.requestRender();

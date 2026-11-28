@@ -3,6 +3,7 @@
  * `LiveBoard` (Firmata). Works on the same Blockly JSON as the code generators. Each block type
  * has a `LiveHandler` supplied by its extension; blocks without one cannot run live.
  */
+import type { DataModel } from '../ml.js';
 import type { BoardDefinition } from '../types.js';
 import type { ExtensionRegistry } from '../registry.js';
 import { chain, fieldVariableId, inputBlock, isDisabled, walk, type BlockJson, type WorkspaceJson } from '../codegen/workspace.js';
@@ -31,6 +32,8 @@ export interface LiveHost {
   onBlock?(blockId: string | undefined): void;
   /** Drone Studio: the drone the program flies (the simulator or a real one). */
   drone?: DroneLink;
+  /** The project's machine-learning models, for the blocks that use them. */
+  dataModels?: readonly DataModel[];
   /** The debugger stopped the program before `blockId` (Phase 8c). A real board stops its motors here. */
   onPause?(blockId: string, reason: PauseReason): void | Promise<void>;
   /** The program goes on after a pause. */
@@ -60,6 +63,8 @@ export interface VariableWatch {
 export interface LiveContext {
   readonly board: BoardDefinition;
   readonly io: LiveBoard;
+  /** The project's machine-learning models. */
+  readonly dataModels: readonly DataModel[];
   readonly blockId: string;
   value(input: string, fallback: LiveValue): Promise<LiveValue>;
   number(input: string, fallback?: number): Promise<number>;
@@ -418,6 +423,7 @@ export class LiveRun {
     return {
       board: this.board,
       io: this.io,
+      dataModels: this.host.dataModels ?? [],
       blockId: b.id ?? '',
       value,
       number: async (input, fallback = 0) => toNumber(await value(input, fallback)),

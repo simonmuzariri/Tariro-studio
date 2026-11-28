@@ -7,6 +7,7 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
+        android:usesCleartextTraffic="true"
         android:theme="@style/AppTheme">
 
         <activity
@@ -38,6 +39,15 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- The camera: AI models, Tariro Vision, the stage, and the phone-camera link to a computer.
+         The web view asks for these at run time (Capacitor's BridgeWebChromeClient); without them
+         declared here Android refuses at once and offers no switch in the app's settings. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <!-- The microphone: the sound trainer and sound blocks. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <!-- Boards on a USB-OTG cable. -->
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <!-- Bluetooth: classic (HC-05) and Bluetooth LE (HM-10, ESP32). Not for finding where the phone is. -->

@@ -3,6 +3,8 @@ import {
   PYTHON_STARTER,
   defaultStage,
   type ImageModel,
+  type DataModel,
+  type Dataset,
   newImageModel,
   type Stage,
   DEFAULT_BOARD_ID,
@@ -211,6 +213,26 @@ export function useProject(appVersion: string, thumbnailArea: () => ThumbnailAre
       setDoc((d) => ({ ...d, project: { ...d.project, drone } })),
     [],
   );
+  /** Tariro Vision's image dataset (none stored while it is empty). */
+  const setDataset = useCallback(
+    (dataset: Dataset) =>
+      setDoc((d) => {
+        const rest = { ...d.project };
+        delete rest.dataset;
+        return { ...d, project: dataset.images.length || dataset.classes.join() !== 'Class 1,Class 2' ? { ...rest, dataset } : rest };
+      }),
+    [],
+  );
+  /** The machine-learning models trained on sensor readings (none stored when there are none). */
+  const setDataModels = useCallback(
+    (models: DataModel[]) =>
+      setDoc((d) => {
+        const rest = { ...d.project };
+        delete rest.dataModels;
+        return { ...d, project: models.length ? { ...rest, dataModels: models } : rest };
+      }),
+    [],
+  );
   /** Gesture and sound models (4f): stored once the learner has changed anything. */
   const setModel = useCallback(
     (key: 'sound' | 'gesture', m: ImageModel) =>
@@ -275,6 +297,7 @@ export function useProject(appVersion: string, thumbnailArea: () => ThumbnailAre
               }),
               ...(ex.stage ? { stage: structuredClone(ex.stage) } : {}),
               ...(ex.ai ? { ai: structuredClone(ex.ai) } : {}),
+              ...(ex.dataModels ? { dataModels: structuredClone(ex.dataModels) } : {}),
               ...(ex.layout ? { circuit: structuredClone(ex.layout) } : {}),
             },
             null,
@@ -335,6 +358,8 @@ export function useProject(appVersion: string, thumbnailArea: () => ThumbnailAre
     setPython,
     setStage,
     setAi,
+    setDataModels,
+    setDataset,
     setSound,
     setGesture,
     setDrone,

@@ -9,8 +9,9 @@ const config: CapacitorConfig = {
   appName: 'Tariro Studio',
   webDir: 'out/web',
   android: {
-    // Learners' phones often run older Android: keep the web view's own back/zoom behaviour simple.
-    allowMixedContent: false,
+    // The phone-camera link sends pictures to Tariro Studio on a computer on the same Wi-Fi or
+    // hotspot, at a plain http:// address on the local network (a computer there has no certificate).
+    allowMixedContent: true,
     captureInput: true,
   },
 };

@@ -2,6 +2,7 @@
  * Tariro Studio — core contracts.
  * Pure TypeScript, no DOM/Node imports. See IDE_DESIGN.md for rationale.
  */
+import type { DataModel } from './ml.js';
 
 import type { LiveHandler } from './live/interpreter.js';
 import type { ExperienceLevel } from './levels.js';
@@ -61,7 +62,8 @@ export type ExtensionCategory =
   | 'displays'
   | 'robotics'
   | 'iot'
-  | 'communication';
+  | 'communication'
+  | 'ml';
 
 /**
  * A block type known to the IDE. Custom blocks carry Blockly JSON; `builtin` marks blocks whose
@@ -163,6 +165,8 @@ export interface ProcedureInfo {
 
 export interface GeneratorOptions {
   serialBaud: number;
+  /** The project's machine-learning models (their trained numbers go into the program). */
+  dataModels?: readonly DataModel[];
 }
 
 export interface EmitContext {

@@ -9,6 +9,15 @@ import { rendererShared } from './vite.shared';
 
 export default defineConfig({
   ...rendererShared,
+  plugins: [
+    ...(rendererShared.plugins ?? []),
+    {
+      // The phone sends its camera to Tariro Studio on a computer (on the local network, http://)
+      // or to a relay (https://): only the phone's page may connect beyond itself.
+      name: 'tariro-phone-connect',
+      transformIndexHtml: (html: string) => html.replace("connect-src 'self' blob:", "connect-src 'self' blob: http: https:"),
+    },
+  ],
   base: '/',
   build: {
     outDir: resolve(__dirname, 'out/web'),

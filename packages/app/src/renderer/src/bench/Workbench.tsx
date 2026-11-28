@@ -82,7 +82,7 @@ import {
 import { deriveCircuit } from '@tariro-studio/extensions';
 import type { Simulation } from '../sim/useSimulation';
 import type { ThemeName } from '../ui/theme';
-import { BenchScene, BOARD_ID, BREADBOARD_ID, type BenchMode, type Probe } from './scene';
+import { BenchScene, BOARD_ID, BREADBOARD_ID, type BenchMode, type BenchQuality, type Probe } from './scene';
 import { Instruments, type ProbeSlot } from './Instruments';
 
 interface Props {
@@ -147,6 +147,8 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
   const layout = useMemo(() => stored ?? emptyLayout(), [stored]);
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<BenchScene | null>(null);
+  /** The view's display quality (the scene picks Low by itself on software graphics). */
+  const [quality, setQuality] = useState<BenchQuality>('high');
   const [failed, setFailed] = useState<string | null>(null);
   const [mode, setMode] = useState<BenchMode>({ kind: 'select' });
   const [wireColour, setWireColour] = useState<string>(WIRE_COLOURS[2]);
@@ -282,10 +284,13 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
       );
       // The palette (left) and the properties panel (right) float over the view.
       scene.current.setInsets(172, 284);
+      setQuality(scene.current.getQuality());
       // Test hook: where a hole or pin is on screen, so automated tests can click it in 3D.
       (window as unknown as { __tariroBench?: unknown }).__tariroBench = {
         screenOf: (id: string) => scene.current?.screenOf(id),
         screenOfBoard: () => scene.current?.screenOfBoard(),
+        legMarkers: () => scene.current?.legMarkerHoles(),
+        partLegs: () => scene.current?.partLegHoles(),
         screenOfBreadboard: () => scene.current?.screenOfBreadboard(),
         screenOfWire: (id: string) => scene.current?.screenOfWire(id),
         layout: () => scene.current?.currentLayout(),
@@ -665,6 +670,22 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
         <button type="button" className="btn small ghost icon-only" onClick={() => scene.current?.topView()} aria-label="View from above" data-tip="View from above">
           <Eye className="icon sm" />
         </button>
+        <select
+          className="bench-quality"
+          value={quality}
+          onChange={(e) => {
+            const q = e.target.value as BenchQuality;
+            setQuality(q);
+            scene.current?.setQuality(q);
+          }}
+          aria-label="Display quality"
+          data-tip="Display quality: Low is quicker on slower computers (no shadows), High is sharpest"
+          data-testid="bench-quality"
+        >
+          <option value="low">Low</option>
+          <option value="medium">Medium</option>
+          <option value="high">High</option>
+        </select>
         <button
           type="button"
           className="btn small ghost icon-only"

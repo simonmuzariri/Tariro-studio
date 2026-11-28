@@ -29,6 +29,8 @@ import { artSrc, drawStage, loadAllArt } from './draw';
 import { playNote, playSound } from './sound';
 import { StageLink } from './stageLink';
 import { AiSession, aiNeeds, aiStageHandlers, usesAi } from './aiSession';
+import { vision } from '../vision/engine';
+import { usesVision, visionStageHandlers } from '../vision/stageHandlers';
 import { camera } from '../ai/camera';
 
 interface Props {
@@ -46,6 +48,8 @@ interface Props {
   /** The AI image classifier (trained in the AI panel). */
   ai?: ImageModel | undefined;
   onOpenAi?: () => void;
+  /** Opens Tariro Vision. */
+  onOpenVision?: () => void;
   /** Gesture and sound models (4f), and the panels that teach them. */
   gesture?: ImageModel | undefined;
   sound?: ImageModel | undefined;
@@ -92,7 +96,7 @@ function randomSpot() {
 }
 
 /** Creative Studio: sprites, costumes, backdrops and sounds, programmed with event blocks. */
-export default function CreativeStudio({ stage, onChange, theme, board, extensions, level, port, blocked, onAddExtension, ai, onOpenAi, gesture, sound, onOpenTrainer }: Props) {
+export default function CreativeStudio({ stage, onChange, theme, board, extensions, level, port, blocked, onAddExtension, ai, onOpenAi, onOpenVision, gesture, sound, onOpenTrainer }: Props) {
   const [selected, setSelected] = useState<string | null>(stage.sprites[0]?.id ?? null);
   /** The tab above the editor: the sprite's blocks, its costumes, or the sounds. */
   const [tab, setTab] = useState<'blocks' | 'costumes' | 'sounds'>('blocks');
@@ -105,9 +109,9 @@ export default function CreativeStudio({ stage, onChange, theme, board, extensio
   const [boardNote, setBoardNote] = useState<{ message: string; ok: boolean } | null>(null);
   const link = useRef<StageLink | null>(null);
   const aiSession = useRef<AiSession | null>(null);
-  const settings = useRef({ board, extensions, level, port, blocked, ai, onOpenAi, gesture, sound, onOpenTrainer });
+  const settings = useRef({ board, extensions, level, port, blocked, ai, onOpenAi, onOpenVision, gesture, sound, onOpenTrainer });
   useLayoutEffect(() => {
-    settings.current = { board, extensions, level, port, blocked, ai, onOpenAi, gesture, sound, onOpenTrainer };
+    settings.current = { board, extensions, level, port, blocked, ai, onOpenAi, onOpenVision, gesture, sound, onOpenTrainer };
     creativeContext.aiClasses = ai?.trained?.classes ?? [];
     creativeContext.gestureClasses = gesture?.trained?.classes ?? [];
     creativeContext.soundClasses = sound?.trained?.classes ?? [];
@@ -177,6 +181,7 @@ export default function CreativeStudio({ stage, onChange, theme, board, extensio
     ws.current = w;
     const stopPalette = keepPaletteOpen(w);
     w.registerButtonCallback('tariro-ai-train', () => settings.current.onOpenAi?.());
+    w.registerButtonCallback('tariro-open-vision', () => settings.current.onOpenVision?.());
     w.registerButtonCallback('tariro-ai-gestures', () => settings.current.onOpenTrainer?.('gesture'));
     w.registerButtonCallback('tariro-ai-sounds', () => settings.current.onOpenTrainer?.('sound'));
     w.registerButtonCallback('tariro-ai-playground', () => settings.current.onOpenTrainer?.('playground'));
@@ -269,7 +274,9 @@ export default function CreativeStudio({ stage, onChange, theme, board, extensio
         setTimeout(() => setBoardNote({ message: 'The AI has not learned anything yet: open AI Vision → "Train an image model…" first.', ok: false }), 0);
     }
     const boardHandlers = stageBoardHandlers(l, b);
-    const handlers = { ...boardHandlers, ...aiStageHandlers(() => aiSession.current, { run: boardHandlers['tariro_motor_run'], stop: boardHandlers['tariro_motor_stop'] }) };
+    const motors = { run: boardHandlers['tariro_motor_run'], stop: boardHandlers['tariro_motor_stop'] };
+    const handlers = { ...boardHandlers, ...aiStageHandlers(() => aiSession.current, motors), ...visionStageHandlers(motors) };
+    const withVision = usesVision(st.sprites.map((sp) => sp.workspace));
     const rt = new CreativeRuntime(st, {
       sound: playSound,
       note: playNote,
@@ -280,7 +287,9 @@ export default function CreativeStudio({ stage, onChange, theme, board, extensio
     let failsafe = false;
     const checkAi = () => {
       const s = aiSession.current;
-      if (!s?.stalled || !l.inUse) {
+      // Tariro Vision stuck (camera unplugged, the phone gone) while it was running counts too.
+      const visionStalled = withVision && vision.isRunning && !vision.healthy && vision.lastResultAt > 0;
+      if ((!s?.stalled && !visionStalled) || !l.inUse) {
         failsafe = false;
         return;
       }
@@ -292,7 +301,7 @@ export default function CreativeStudio({ stage, onChange, theme, board, extensio
       } catch {
         /* a board without a motor driver: nothing to stop */
       }
-      setBoardNote({ message: 'Safety: the AI stopped seeing (is the camera off or stuck?), so the motors were stopped.', ok: false });
+      setBoardNote({ message: visionStalled ? 'Safety: Tariro Vision stopped getting pictures (is the camera or phone disconnected?), so the motors were stopped.' : 'Safety: the AI stopped seeing (is the camera off or stuck?), so the motors were stopped.', ok: false });
     };
     runtime.current = rt;
     setProblems([]);

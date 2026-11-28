@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { checkLive, LiveRun, type BoardDefinition, type LiveBoard, type LiveOp, type LiveProblem, type WorkspaceJson } from '@tariro-studio/core';
+import { mlContext } from '@tariro-studio/extensions';
 import { registry } from '../registry';
 import { debug } from '../debug/debugger';
 
@@ -11,7 +12,8 @@ export interface LiveStatus {
 }
 
 /** Every pin operation goes to the Firmata connection in the main process. */
-const remoteBoard: LiveBoard = (() => {
+/** The board on the live-mode link (connect it first with window.studio.live.connect). */
+export const remoteBoard: LiveBoard = (() => {
   const io = async (op: LiveOp): Promise<number | null> => {
     const r = await window.studio.live.io(op);
     if ('error' in r) throw new Error(r.error);
@@ -140,6 +142,7 @@ export function useLive({ log, onBlock, mirror }: Options) {
     twin?.reset();
     const live = new LiveRun(workspace, board, registry, {
       io: mirrored(remoteBoard, twin),
+      dataModels: mlContext.models,
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
       now: () => performance.now(),
       print: (text) => {

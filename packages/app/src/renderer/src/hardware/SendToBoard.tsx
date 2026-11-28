@@ -6,6 +6,7 @@ import {
   runnerInfo,
   sendToRunner,
   uploadMicroPython,
+  VM_FORMAT,
   type BoardDefinition,
   type WorkspaceJson,
 } from '@tariro-studio/core';
@@ -95,6 +96,12 @@ export function SendToBoard(props: Props) {
         // A USB cable resets an Arduino-type board as it opens: give the runner time to start.
         if (l.kind === 'usb') await sleep(1800);
         const info = await runnerInfo(l.link, l.received, sleep);
+        const format = Number(/format (\d+)/.exec(info ?? '')?.[1] ?? 0);
+        if (info && format < VM_FORMAT) {
+          if (l.kind === 'usb') setOfferRunner(d);
+          setResult({ ok: false, text: l.kind === 'usb' ? 'This board has an older Tariro runner. Update it (about 20 seconds) to run this program.' : 'This board has an older Tariro runner. Update it once over a USB cable.' });
+          return;
+        }
         if (!info) {
           if (l.kind === 'usb') setOfferRunner(d);
           setResult({ ok: false, text: l.kind === 'usb' ? 'The Tariro runner is not on this board yet. Install it once (about 20 seconds); after that programs go to the board in a second or two, by cable or Bluetooth.' : 'The board did not answer. The Tariro runner must be installed once over a USB cable, and the module must be on the board’s RX and TX pins.' });
@@ -219,7 +226,7 @@ export function SendToBoard(props: Props) {
               )}
               {offerRunner && (
                 <button type="button" className="btn primary" onClick={() => void installRunner(offerRunner)} disabled={!!busy} data-testid="send-install-runner">
-                  Install the Tariro runner
+                  Install (or update) the Tariro runner
                 </button>
               )}
             </>
