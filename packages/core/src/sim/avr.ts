@@ -9,7 +9,7 @@
  * high. Input pins and the analog inputs read the circuit's voltages between slices. Serial output
  * goes to the Output tab.
  */
-import { AVRADC, AVRIOPort, AVRTWI, AVRTimer, AVRUSART, CPU, PinState, adcConfig, avrInstruction, portBConfig, portCConfig, portDConfig, timer0Config, timer1Config, timer2Config, twiConfig, usart0Config, type TWIEventHandler } from 'avr8js';
+import { AVRADC, AVREEPROM, AVRIOPort, AVRTWI, EEPROMMemoryBackend, eepromConfig, AVRTimer, AVRUSART, CPU, PinState, adcConfig, avrInstruction, portBConfig, portCConfig, portDConfig, timer0Config, timer1Config, timer2Config, twiConfig, usart0Config, type TWIEventHandler } from 'avr8js';
 import type { LiveBoard } from '../live/firmata.js';
 
 export const AVR_FREQ = 16_000_000;
@@ -137,6 +137,11 @@ export class AvrBoard {
   private readonly slotTurns = new Map<number, number>();
   /** When each TRIG pin went high (cycles). */
   private readonly trigSince = new Map<number, number>();
+  /** Bytes waiting to arrive on the serial port (from the phone, a terminal…), one at a time as the line carries them. */
+  private readonly rxQueue: number[] = [];
+  private usart!: AVRUSART;
+  /** The chip's 1 KB EEPROM (kept for as long as this board object lives). */
+  readonly eeprom = new EEPROMMemoryBackend(1024);
   /** Colour sensors' OUT pins, which their square wave drives. */
   private colourSensors: NonNullable<ReturnType<NonNullable<AvrCircuit['colourSensors']>>> = [];
   /** OUT pins with a wave already running (its next edge is a clock event). */
@@ -153,7 +158,9 @@ export class AvrBoard {
     this.adc = new AVRADC(this.cpu, adcConfig);
     const twi = new AVRTWI(this.cpu, twiConfig, AVR_FREQ);
     twi.eventHandler = new TwiBus(twi, circuit);
+    new AVREEPROM(this.cpu, this.eeprom, eepromConfig);
     const usart = new AVRUSART(this.cpu, usart0Config, AVR_FREQ);
+    this.usart = usart;
     usart.onByteTransmit = (b) => onSerial(String.fromCharCode(b));
     // Time each pin spends high, for PWM.
     for (const [name, port] of Object.entries(this.ports) as Array<['B' | 'C' | 'D', AVRIOPort]>)
@@ -292,6 +299,15 @@ export class AvrBoard {
     }
   }
 
+  /** Send bytes to the chip's serial port (RX): they arrive at the speed the program set the port to. */
+  serialInput(bytes: Iterable<number>): void {
+    this.rxQueue.push(...bytes);
+  }
+
+  private feedSerial(): void {
+    if (this.rxQueue.length && !this.usart.rxBusy && this.usart.writeByte(this.rxQueue[0]!)) this.rxQueue.shift();
+  }
+
   /** Run `ms` of program time. */
   async run(ms: number): Promise<void> {
     const end = this.cpu.cycles + (ms / 1000) * AVR_FREQ;
@@ -315,6 +331,7 @@ export class AvrBoard {
           avrInstruction(cpu);
           cpu.tick();
         }
+        if (this.rxQueue.length) this.feedSerial();
         if (this.encoders.length) this.stepEncoders(1);
         if (this.slotSensors.length) this.stepSlotSensors(1);
       }

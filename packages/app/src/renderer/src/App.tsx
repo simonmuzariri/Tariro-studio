@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { Blocks, Box, Camera, ChevronDown, Drone, Home, Mic, CircleX, Code, Copy, FileCode2, GraduationCap, Languages, Minus, Moon, Octagon, Palette, Pencil, Square, Sun, Upload, TriangleAlert, Usb, X, Zap } from './ui/icons';
+import { SendToBoard } from './hardware/SendToBoard';
+import { Blocks, Box, Camera, ChevronDown, Drone, Home, Menu, Mic, Play, CircleX, Code, Copy, FileCode2, GraduationCap, Languages, Minus, Moon, Octagon, Palette, Pencil, Square, Sun, Upload, TriangleAlert, Usb, X, Zap } from './ui/icons';
 import {
   BOARDS,
   blockForLine,
@@ -95,6 +96,10 @@ export function App() {
   const [dockCollapsed, setDockCollapsed] = useState(false);
   /** On a phone one panel shows at a time: the main view (blocks, bench, stage…) or the code and output. */
   const [phonePane, setPhonePane] = useState<'main' | 'side'>('main');
+  /** On a phone the toolbar is a sheet that "More" opens. */
+  const [moreOpen, setMoreOpen] = useState(false);
+  /** The phone's "Send to board" window (USB-OTG cable or Bluetooth). */
+  const [sendOpen, setSendOpen] = useState(false);
   useEffect(() => {
     // Blockly, Monaco and the 3D bench size themselves to their box: tell them it changed.
     window.dispatchEvent(new Event('resize'));
@@ -477,6 +482,12 @@ export function App() {
           {proj.dirty && <span className="dirty" role="img" aria-label="Unsaved changes" data-tip="Unsaved changes" data-testid="dirty" />}
         </label>
         <div className="title-actions">
+          <button type="button" className="title-btn phone-only" onClick={() => setHomeOpen(true)} aria-label="Home" data-testid="phone-home">
+            <Home className="icon" />
+          </button>
+          <button type="button" className={`title-btn phone-only${moreOpen ? ' on' : ''}`} onClick={() => setMoreOpen((o) => !o)} aria-expanded={moreOpen} aria-label="More: file, board, connect and modes" data-testid="phone-more">
+            <Menu className="icon" />
+          </button>
           <button type="button" className="title-btn" onClick={toggleTheme} aria-label={theme === 'dark' ? 'Switch to the light theme' : 'Switch to the dark theme'} data-tip={theme === 'dark' ? 'Light theme' : 'Dark theme'} data-testid="theme-toggle">
             {theme === 'dark' ? <Sun className="icon" /> : <Moon className="icon" />}
           </button>
@@ -495,7 +506,8 @@ export function App() {
           )}
         </div>
       </header>
-      <div className="toolbar" role="toolbar" aria-label="Project">
+      {moreOpen && <div className="sheet-backdrop" onClick={() => setMoreOpen(false)} aria-hidden="true" />}
+      <div className={`toolbar${moreOpen ? ' open' : ''}`} role="toolbar" aria-label="Project">
         <button type="button" className="btn tb-btn home-btn" onClick={() => setHomeOpen(true)} data-tip="Home: choose Blocks, C++, Python or Drones" aria-label="Home" data-testid="home-button">
           <Home className="icon" aria-hidden="true" />
         </button>
@@ -789,9 +801,28 @@ export function App() {
         </button>
         <button type="button" className={phonePane === 'side' ? 'on' : ''} aria-pressed={phonePane === 'side'} onClick={() => setPhonePane('side')} data-testid="phone-side">
           <Code className="icon" aria-hidden="true" />
-          {codeMode ? 'Output' : 'Code & output'}
+          {codeMode ? 'Output' : 'Code'}
+        </button>
+        <button type="button" className="phone-send" onClick={() => setSendOpen(true)} aria-label={`Send the program to ${board.name}`} data-testid="phone-send">
+          <Upload className="icon" aria-hidden="true" />
+          Send
+        </button>
+        {/* The one action, under the thumb: run the program on the simulator. */}
+        <button
+          type="button"
+          className={`phone-run${simulation.running ? ' running' : ''}`}
+          onClick={() => (simulation.running ? simulation.stop() : void simulation.start())}
+          disabled={!simulation.running && !simulation.canRun}
+          aria-label={simulation.running ? 'Stop the program' : 'Run the program on the simulator'}
+          data-testid="phone-run"
+        >
+          {simulation.running ? <Square className="icon" aria-hidden="true" /> : <Play className="icon" aria-hidden="true" />}
+          {simulation.running ? 'Stop' : 'Run'}
         </button>
       </nav>
+      {/* Phones: send the program to a board over a USB-OTG cable or Bluetooth. (Loaded with the app: as
+          a separate chunk it changed how the shared code was bundled and the Stage's AI window froze.) */}
+      {sendOpen && <SendToBoard board={board} workspace={workspace} micropython={language === 'micropython' ? code : null} typedCpp={codeMode && language !== 'micropython'} onClose={() => setSendOpen(false)} />}
       <footer className="statusbar">
         <span className={`status-item ${port ? 'connected' : ''}`} data-tip={port ? 'A board is plugged in on the selected port' : 'Plug the board in with a USB cable'} data-testid="status-connection">
           <i className="dot" aria-hidden="true" />

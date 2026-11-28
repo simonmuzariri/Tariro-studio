@@ -24,6 +24,7 @@
     "serialport": "13.0.0"
   },
   "devDependencies": {
+    "@capacitor-community/bluetooth-le": "8.3.0",
     "@capacitor/android": "8.6.2",
     "@capacitor/cli": "8.6.2",
     "@capacitor/core": "8.6.2",

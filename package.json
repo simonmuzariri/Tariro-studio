@@ -22,7 +22,8 @@
     "test:e2e": "npm run build && npm run e2e -w @tariro-studio/app",
     "package": "npm run build && npm run package -w @tariro-studio/app",
     "ci": "npm run lint && npm run typecheck && npm run test && npm run build",
-    "test:compile": "vitest run --config vitest.compile.config.ts"
+    "test:compile": "vitest run --config vitest.compile.config.ts",
+    "firmware": "node scripts/build-firmware.mjs"
   },
   "overrides": {
     "vite": "8.3.5"

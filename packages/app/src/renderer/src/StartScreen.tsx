@@ -36,6 +36,13 @@ const GROUPS: Array<{ title: string; cards: Card[] }> = [
   },
 ];
 
+/** On a phone or tablet (no Electron), what differs from the computer. */
+const ON_DEVICE: Partial<Record<StartCard, string>> = {
+  python: 'Write and run Python on this device.',
+  drone: 'Program a drone with blocks and fly it in the simulator.',
+};
+const onDevice = () => document.documentElement.dataset['platform'] === 'mobile';
+
 interface Props {
   onChoose(card: StartCard): void;
   /** Keep the project and the environment as they are. */
@@ -78,7 +85,7 @@ export function StartScreen({ onChoose, onContinue, onOpen, fromHome = false }: 
                     </span>
                     <span className="start-words">
                       <b>{title}</b>
-                      <span>{text}</span>
+                      <span>{(onDevice() && ON_DEVICE[id]) || text}</span>
                     </span>
                   </button>
                 ))}

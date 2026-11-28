@@ -21,6 +21,8 @@ allprojects {
     repositories {
         google()
         mavenCentral()
+        // usb-serial-for-android (USB-OTG serial, incl. the CH340 on Malkon boards) is published there.
+        maven { url 'https://jitpack.io' }
     }
 }
 

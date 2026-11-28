@@ -14,6 +14,7 @@ export { coreExtension, ioExtension, tariroBoardExtension, basicExtension, senso
 export { registerBlockly, buildToolbox } from './blockly.js';
 export { EXAMPLES, type ExampleProject } from './examples.js';
 export { deriveCircuit, type DerivedCircuit, type WiringStep } from './circuit.js';
+export { compileVm, runsTariroVm, type VmCompileResult, type VmProblem } from './vm.js';
 
 export const FIRST_PARTY_EXTENSIONS = [
   coreExtension,
