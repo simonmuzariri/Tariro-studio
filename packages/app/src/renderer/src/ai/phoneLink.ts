@@ -1,6 +1,34 @@
 import { useSyncExternalStore } from 'react';
 import { CAMERA_LINK_PING, cameraLinkText, newCameraLinkCode, parseCameraLink, type CameraLinkTarget } from '@tariro-studio/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { camera } from './camera';
+
+/**
+ * In the Android app, requests to the computer go through the app's native side (TariroNetPlugin):
+ * the web view refuses requests from the app's secure page to a plain http:// address on the local
+ * network (the browser page is served by the computer itself, so it never meets this).
+ */
+interface TariroNet {
+  request(o: { url: string; method: 'GET' | 'POST'; data?: string; contentType?: string; timeout?: number }): Promise<{ status: number; text: string }>;
+}
+const TariroNet = registerPlugin<TariroNet>('TariroNet');
+
+async function linkRequest(url: string, o: { method?: 'GET' | 'POST'; body?: Blob; timeout?: number } = {}): Promise<{ ok: boolean; status: number; text: string }> {
+  const method = o.method ?? 'GET';
+  if (Capacitor.isNativePlatform()) {
+    let data: string | undefined;
+    if (o.body) {
+      const bytes = new Uint8Array(await o.body.arrayBuffer());
+      let bin = '';
+      for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      data = btoa(bin);
+    }
+    const r = await TariroNet.request({ url, method, ...(data ? { data, contentType: 'image/jpeg' } : {}), timeout: o.timeout ?? 8000 });
+    return { ok: r.status >= 200 && r.status < 300, status: r.status, text: r.text };
+  }
+  const r = await fetch(url, { method, ...(o.body ? { body: o.body, headers: { 'Content-Type': 'image/jpeg' } } : {}), signal: AbortSignal.timeout(o.timeout ?? 8000) });
+  return { ok: r.ok, status: r.status, text: method === 'GET' ? await r.text() : '' };
+}
 
 /**
  * The phone-camera link in the app: on a computer it receives a phone's pictures (and can be the
@@ -221,8 +249,8 @@ class PhoneLink {
     }
     this.set({ message: 'Connecting…' });
     try {
-      const ping = await fetch(`${target.base}/${target.code}/ping`, { signal: AbortSignal.timeout(6000) });
-      if (!ping.ok || (await ping.text()) !== CAMERA_LINK_PING) throw new Error(ping.status === 404 ? 'the code is not the one the computer shows' : `it answered ${ping.status}`);
+      const ping = await linkRequest(`${target.base}/${target.code}/ping`, { timeout: 6000 });
+      if (!ping.ok || ping.text !== CAMERA_LINK_PING) throw new Error(ping.status === 404 ? 'the code is not the one the computer shows' : `it answered ${ping.status}`);
     } catch (e) {
       this.set({ message: `The computer could not be reached (${e instanceof Error ? e.message : String(e)}). Check the phone and the computer are on the same Wi-Fi or hotspot, and that the link is the one the computer shows.` });
       return;
@@ -247,7 +275,7 @@ class PhoneLink {
         const blob = await new Promise<Blob | null>((ok) => c.toBlob(ok, 'image/jpeg', 0.7));
         if (blob && this.sending) {
           try {
-            const r = await fetch(`${target.base}/${target.code}/frame`, { method: 'POST', body: blob, headers: { 'Content-Type': 'image/jpeg' } });
+            const r = await linkRequest(`${target.base}/${target.code}/frame`, { method: 'POST', body: blob });
             if (!r.ok) throw new Error(String(r.status));
             failures = 0;
             this.countFrame();
