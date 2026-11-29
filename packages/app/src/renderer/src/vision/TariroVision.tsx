@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ImageModelSchema, ModelFileSchema, type Dataset, type ImageModel } from '@tariro-studio/core';
 import DatasetTab from './DatasetTab';
+import { parseNames } from './yolo';
 import { Camera, Eye, Play, Square, Upload, X } from '../ui/icons';
 import { camera, useCamera } from '../ai/camera';
 import { phoneLink } from '../ai/phoneLink';
@@ -93,6 +94,10 @@ export default function TariroVision({ dataset, onDatasetChange, onTrained, onCl
   const [note, setNote] = useState('');
   const [calibrating, setCalibrating] = useState<{ width: string; distance: string }>({ width: '6', distance: '50' });
   const modelFile = useRef<HTMLInputElement>(null);
+  const onnxFile = useRef<HTMLInputElement>(null);
+  const namesFile = useRef<HTMLInputElement>(null);
+  /** The detector's file, to reopen it with class names from a names file. */
+  const lastOnnx = useRef<{ bytes: Uint8Array; name: string } | null>(null);
   const settings = s.settings;
 
   // Draw the processed picture and the detections a few dozen times a second.
@@ -425,6 +430,68 @@ export default function TariroVision({ dataset, onDatasetChange, onTrained, onCl
 
             {tab === 'model' && (
               <div className="vision-pane">
+                <h3>Object detector (YOLO)</h3>
+                <p>Open a YOLO model exported to ONNX (YOLOv5 or YOLOv8 style). Each object it finds gets its class, confidence and box; the blocks read them like the other objects.</p>
+                <div className="vision-presets">
+                  <button type="button" className="btn small" onClick={() => onnxFile.current?.click()} disabled={s.detector.status === 'loading'} data-testid="vision-open-detector">
+                    <Upload className="icon sm" aria-hidden="true" />
+                    {s.detector.status === 'ready' ? 'Open another model' : 'Open a YOLO model (.onnx)'}
+                  </button>
+                  {s.detector.status === 'ready' && (
+                    <>
+                      <button type="button" className="btn small ghost" onClick={() => namesFile.current?.click()} data-tip="Class names from a data.yaml or a text file (one a line)" data-testid="vision-detector-names">
+                        Class names…
+                      </button>
+                      <button type="button" className="btn small ghost" onClick={() => vision.closeDetector()} data-testid="vision-close-detector">
+                        Close
+                      </button>
+                    </>
+                  )}
+                </div>
+                <input
+                  ref={onnxFile}
+                  type="file"
+                  accept=".onnx"
+                  hidden
+                  data-testid="vision-detector-file"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    if (f)
+                      void f.arrayBuffer().then((b) => {
+                        lastOnnx.current = { bytes: new Uint8Array(b).slice(), name: f.name };
+                        return vision.openDetector(new Uint8Array(b), f.name);
+                      });
+                  }}
+                />
+                <input
+                  ref={namesFile}
+                  type="file"
+                  accept=".yaml,.yml,.txt,.names"
+                  hidden
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    if (f && lastOnnx.current) void f.text().then((t) => vision.openDetector(lastOnnx.current!.bytes.slice(), lastOnnx.current!.name, parseNames(t)));
+                  }}
+                />
+                {s.detector.status !== 'none' && (
+                  <p className="ai-note" data-testid="vision-detector-status">
+                    {s.detector.status === 'loading'
+                      ? 'Opening the model…'
+                      : s.detector.status === 'error'
+                        ? s.detector.message
+                        : `${s.detector.name}: ${s.detector.classes.length} classes, ${s.detector.size} × ${s.detector.size} input${s.detector.ms ? `, ${(s.detector.ms / 1000).toFixed(1)} s a picture on this computer` : running ? ', working on the first picture…' : ' (press Start)'}.${s.detector.message ? ` ${s.detector.message}` : ''}`}
+                  </p>
+                )}
+                {s.detector.status === 'ready' && (
+                  <label className="vision-field">
+                    Least confidence <b>{Math.round(s.detector.minConfidence * 100)} %</b>
+                    <input type="range" min={0.05} max={0.95} step={0.05} value={s.detector.minConfidence} onChange={(e) => vision.setDetectorConfidence(Number(e.target.value))} data-testid="vision-detector-confidence" />
+                  </label>
+                )}
+                {s.detector.status === 'ready' && s.detector.ms > 1500 && <p className="ai-note">Tip: a model exported at 320 × 320 (imgsz=320) is about four times quicker.</p>}
+                <h3>Camera model (classifier)</h3>
                 <p>Run a trained camera model on the live picture (train one in the AI tools, or open a .tariromodel file).</p>
                 <label className="vision-field">
                   Model

@@ -28,6 +28,9 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
+import com.hoho.android.usbserial.driver.CdcAcmSerialDriver;
+import com.hoho.android.usbserial.driver.Ch34xSerialDriver;
+import com.hoho.android.usbserial.driver.ProbeTable;
 import com.hoho.android.usbserial.driver.UsbSerialDriver;
 import com.hoho.android.usbserial.driver.UsbSerialPort;
 import com.hoho.android.usbserial.driver.UsbSerialProber;
@@ -41,8 +44,8 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Serial links to a board for Tariro Studio on Android: a USB-OTG cable (CH340, CP210x, FTDI and
- * CDC chips, through usb-serial-for-android) or classic Bluetooth (an HC-05 module, the serial
+ * Serial links to a board for Tariro Studio on Android: a USB-OTG cable (CH340/CH341, CH9102/CH343,
+ * CP210x, FTDI, Prolific and CDC chips, through usb-serial-for-android) or classic Bluetooth (an HC-05 module, the serial
  * port profile). One link at a time; what the board sends arrives as "data" events (base64).
  * Bluetooth LE (HM-10, ESP32) goes through the bluetooth-le plugin instead.
  */
@@ -57,6 +60,8 @@ public class TariroSerialPlugin extends Plugin {
     private static final UUID SPP = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
 
     private UsbSerialPort usbPort;
+    private UsbDevice usbDevice;
+    private BroadcastReceiver usbEvents;
     private SerialInputOutputManager usbIo;
     private BluetoothSocket btSocket;
     private OutputStream btOut;
@@ -68,10 +73,61 @@ public class TariroSerialPlugin extends Plugin {
         return (UsbManager) getContext().getSystemService(Context.USB_SERVICE);
     }
 
+    /**
+     * The library's own table (CH340/CH341, CP210x, FTDI, Prolific, and any standard CDC-ACM
+     * board by its interface class), plus the boards Tariro Studio supports whose USB chips do not
+     * always describe themselves as standard CDC: the Tariro SMRS's bridge, CH9102/CH343 (WCH's
+     * CDC chips), the ESP32-S3's own USB, the Raspberry Pi Pico, and Arduino boards.
+     */
+    private static UsbSerialProber prober() {
+        ProbeTable table = UsbSerialProber.getDefaultProbeTable();
+        table.addProduct(0x0843, 0x5740, CdcAcmSerialDriver.class); // Tariro SMRS ("FIREPHX USB SER")
+        table.addProduct(0x1a86, 0x55d4, CdcAcmSerialDriver.class); // CH9102
+        table.addProduct(0x1a86, 0x55d3, CdcAcmSerialDriver.class); // CH343
+        table.addProduct(0x1a86, 0x7522, Ch34xSerialDriver.class); // CH340 (some clones)
+        table.addProduct(0x303a, 0x1001, CdcAcmSerialDriver.class); // ESP32-S3 USB serial/JTAG
+        table.addProduct(0x2e8a, 0x0005, CdcAcmSerialDriver.class); // Raspberry Pi Pico (MicroPython)
+        table.addProduct(0x2e8a, 0x000a, CdcAcmSerialDriver.class); // Raspberry Pi Pico (Arduino core)
+        for (int pid : new int[] { 0x0043, 0x0001, 0x0243, 0x0042, 0x0010, 0x0036, 0x8036, 0x8037 }) table.addProduct(0x2341, pid, CdcAcmSerialDriver.class);
+        for (int pid : new int[] { 0x0043, 0x0042 }) table.addProduct(0x2a03, pid, CdcAcmSerialDriver.class);
+        return new UsbSerialProber(table);
+    }
+
+    /** Plugging a board in or out: tell the page (its list of boards), and close a link that went. */
+    @Override
+    public void load() {
+        usbEvents = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                UsbDevice dev = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+                JSObject o = new JSObject();
+                if (dev != null) {
+                    o.put("id", dev.getDeviceId());
+                    o.put("vendorId", dev.getVendorId());
+                    o.put("productId", dev.getProductId());
+                }
+                if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(intent.getAction())) {
+                    notifyListeners("attached", o);
+                } else {
+                    notifyListeners("detached", o);
+                    if (dev != null && usbDevice != null && dev.getDeviceId() == usbDevice.getDeviceId()) {
+                        closeAll();
+                        lost("The USB cable was unplugged.");
+                    }
+                }
+            }
+        };
+        IntentFilter f = new IntentFilter();
+        f.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);
+        f.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
+        // The system sends these: the receiver must be exported to get them.
+        ContextCompat.registerReceiver(getContext(), usbEvents, f, ContextCompat.RECEIVER_EXPORTED);
+    }
+
     @PluginMethod
     public void listUsb(PluginCall call) {
         JSArray list = new JSArray();
-        for (UsbSerialDriver d : UsbSerialProber.getDefaultProber().findAllDrivers(usb())) {
+        for (UsbSerialDriver d : prober().findAllDrivers(usb())) {
             UsbDevice dev = d.getDevice();
             JSObject o = new JSObject();
             o.put("id", dev.getDeviceId());
@@ -91,7 +147,7 @@ public class TariroSerialPlugin extends Plugin {
         int id = call.getInt("id", -1);
         int baud = call.getInt("baud", 9600);
         UsbSerialDriver driver = null;
-        for (UsbSerialDriver d : UsbSerialProber.getDefaultProber().findAllDrivers(usb()))
+        for (UsbSerialDriver d : prober().findAllDrivers(usb()))
             if (d.getDevice().getDeviceId() == id) driver = d;
         if (driver == null) {
             call.reject("The board is no longer plugged in.");
@@ -128,6 +184,15 @@ public class TariroSerialPlugin extends Plugin {
             usbPort = driver.getPorts().get(0);
             usbPort.open(conn);
             usbPort.setParameters(baud, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE);
+            // As a computer's serial port does when it opens: DTR and RTS on. CDC boards (the
+            // ESP32-S3's own USB, the Pico, Leonardo-type boards) send nothing until DTR is on.
+            try {
+                usbPort.setDTR(true);
+                usbPort.setRTS(true);
+            } catch (IOException | UnsupportedOperationException ignored) {
+                // Some chips have no control lines.
+            }
+            usbDevice = driver.getDevice();
             usbIo = new SerialInputOutputManager(usbPort, new SerialInputOutputManager.Listener() {
                 @Override
                 public void onNewData(byte[] data) {
@@ -309,6 +374,7 @@ public class TariroSerialPlugin extends Plugin {
         }
         usbIo = null;
         usbPort = null;
+        usbDevice = null;
         try {
             if (btSocket != null) btSocket.close();
         } catch (IOException ignored) {
@@ -321,5 +387,12 @@ public class TariroSerialPlugin extends Plugin {
     @Override
     protected void handleOnDestroy() {
         closeAll();
+        if (usbEvents != null) {
+            try {
+                getContext().unregisterReceiver(usbEvents);
+            } catch (IllegalArgumentException ignored) {
+            }
+            usbEvents = null;
+        }
     }
 }

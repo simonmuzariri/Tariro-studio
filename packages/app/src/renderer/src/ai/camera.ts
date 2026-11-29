@@ -36,6 +36,12 @@ class Camera {
     this.video = document.createElement('video');
     this.video.muted = true;
     this.video.playsInline = true;
+    // A panel that shows the camera puts this video in the page and takes it out when it closes,
+    // and browsers pause a video taken out of the page: the camera would look "on" but its
+    // picture would freeze (the stage's video and the AI would see a still). Keep it playing.
+    this.video.addEventListener('pause', () => {
+      if (this.stream && this.state.on) void this.video.play().catch(() => {});
+    });
   }
 
   get snapshot(): CameraState {
@@ -192,6 +198,11 @@ class Camera {
     }
     if (!yes) this.stop();
     this.set({});
+  }
+
+  /** Make sure the picture is live (call before using the camera that was already on). */
+  resume(): void {
+    if (this.stream && this.video.paused) void this.video.play().catch(() => {});
   }
 
   /** Whether a frame is ready to read. */

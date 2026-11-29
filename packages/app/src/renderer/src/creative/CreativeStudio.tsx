@@ -11,6 +11,7 @@ import {
   STAGE_WIDTH,
   backdropById,
   costumeById,
+  costumeGroups,
   type BoardDefinition,
   type CreativeProblem,
   type ExperienceLevel,
@@ -32,6 +33,7 @@ import { AiSession, aiNeeds, aiStageHandlers, usesAi } from './aiSession';
 import { vision } from '../vision/engine';
 import { usesVision, visionStageHandlers } from '../vision/stageHandlers';
 import { camera } from '../ai/camera';
+import AiCodeHelper from './AiCodeHelper';
 
 interface Props {
   stage: Stage;
@@ -100,6 +102,15 @@ export default function CreativeStudio({ stage, onChange, theme, board, extensio
   const [selected, setSelected] = useState<string | null>(stage.sprites[0]?.id ?? null);
   /** The tab above the editor: the sprite's blocks, its costumes, or the sounds. */
   const [tab, setTab] = useState<'blocks' | 'costumes' | 'sounds'>('blocks');
+  /** "Use your AI model": the window that writes a script from the trained model's classes. */
+  const [aiHelper, setAiHelper] = useState(false);
+  /** Phones show the code or the stage, one at a time (the green flag goes to the stage). */
+  const [phoneView, setPhoneView] = useState<'code' | 'stage'>('code');
+  const showPhoneView = (v: 'code' | 'stage') => {
+    setPhoneView(v);
+    // Blockly measures itself when it becomes visible again.
+    if (v === 'code') requestAnimationFrame(() => ws.current && Blockly.svgResize(ws.current));
+  };
   const sprite = stage.sprites.find((s) => s.id === selected) ?? stage.sprites[0];
   const [running, setRunning] = useState(false);
   const [problems, setProblems] = useState<CreativeProblem[]>([]);
@@ -181,6 +192,7 @@ export default function CreativeStudio({ stage, onChange, theme, board, extensio
     ws.current = w;
     const stopPalette = keepPaletteOpen(w);
     w.registerButtonCallback('tariro-ai-train', () => settings.current.onOpenAi?.());
+    w.registerButtonCallback('tariro-ai-helper', () => setAiHelper(true));
     w.registerButtonCallback('tariro-open-vision', () => settings.current.onOpenVision?.());
     w.registerButtonCallback('tariro-ai-gestures', () => settings.current.onOpenTrainer?.('gesture'));
     w.registerButtonCallback('tariro-ai-sounds', () => settings.current.onOpenTrainer?.('sound'));
@@ -251,6 +263,7 @@ export default function CreativeStudio({ stage, onChange, theme, board, extensio
   }, [redraw, releaseBoard]);
 
   const go = () => {
+    setPhoneView('stage');
     const { blocked: why, board: b, port: p } = settings.current;
     if (why) {
       setBoardNote({ message: why, ok: false });
@@ -454,7 +467,20 @@ export default function CreativeStudio({ stage, onChange, theme, board, extensio
     );
 
   return (
-    <section className="cs" data-testid="creative-studio" aria-label="Creative Studio">
+    <section className="cs" data-view={phoneView} data-testid="creative-studio" aria-label="Creative Studio">
+      <div className="cs-phone-switch" role="tablist" aria-label="Show">
+        <button type="button" role="tab" aria-selected={phoneView === 'code'} className={phoneView === 'code' ? 'on' : ''} onClick={() => showPhoneView('code')} data-testid="cs-show-code">
+          <BlocksIcon className="icon sm" aria-hidden="true" />
+          Code
+        </button>
+        <button type="button" role="tab" aria-selected={phoneView === 'stage'} className={phoneView === 'stage' ? 'on' : ''} onClick={() => showPhoneView('stage')} data-testid="cs-show-stage">
+          <Play className="icon sm" aria-hidden="true" />
+          Stage
+        </button>
+        <button type="button" className="cs-phone-go" onClick={go} aria-label="Start" data-testid="cs-phone-go">
+          <Flag className="icon sm" aria-hidden="true" />
+        </button>
+      </div>
       <div className="cs-main">
         <div className="cs-tabs" role="tablist" aria-label="Sprite">
           {(
@@ -556,6 +582,9 @@ export default function CreativeStudio({ stage, onChange, theme, board, extensio
               Teach AI
             </button>
           )}
+          <button type="button" className="btn small cs-ai" onClick={() => setAiHelper(true)} data-tip="Choose what the sprite does when the AI sees each thing; the script is written for you" data-testid="cs-use-ai">
+            Use AI
+          </button>
           {onOpenTrainer && (
             <button type="button" className="btn small cs-ai" onClick={() => onOpenTrainer('playground')} data-tip="See what each AI tool finds in the camera picture" data-testid="cs-open-playground">
               Playground
@@ -690,6 +719,30 @@ export default function CreativeStudio({ stage, onChange, theme, board, extensio
           </label>
         </div>
       </aside>
+      {aiHelper && sprite && (
+        <AiCodeHelper
+          classes={ai?.trained?.classes ?? []}
+          groups={costumeGroups(sprite.costumes)}
+          costumes={sprite.costumes.map((id) => ({ id, name: costumeById(id)?.name ?? id }))}
+          spriteName={sprite.name}
+          onTrain={() => {
+            setAiHelper(false);
+            onOpenAi?.();
+          }}
+          onInsert={(script) => {
+            const w = ws.current;
+            setAiHelper(false);
+            setTab('blocks');
+            if (!w) return;
+            // Below the sprite's other scripts, so nothing is covered.
+            const bottom = Math.max(20, ...w.getTopBlocks(false).map((b) => b.getRelativeToSurfaceXY().y + b.getHeightWidth().height + 30));
+            const block = Blockly.serialization.blocks.append({ ...script, x: 20, y: bottom } as Blockly.serialization.blocks.State, w) as Blockly.BlockSvg;
+            block.select();
+            w.scrollBoundsIntoView(block.getBoundingRectangle());
+          }}
+          onClose={() => setAiHelper(false)}
+        />
+      )}
     </section>
   );
 }

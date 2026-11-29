@@ -340,6 +340,7 @@ export const CREATIVE_TOOLBOX = {
       toolboxitemid: 'cs-vision',
       contents: [
         { kind: 'button', text: 'Train an image model…', callbackKey: 'tariro-ai-train' },
+        { kind: 'button', text: 'Use your model in code…', callbackKey: 'tariro-ai-helper' },
         { kind: 'button', text: 'Open the AI Playground…', callbackKey: 'tariro-ai-playground' },
         b('ai_when'),
         b('ai_video'),

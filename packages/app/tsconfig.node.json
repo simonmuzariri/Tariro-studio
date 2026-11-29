@@ -9,7 +9,7 @@
     "tsBuildInfoFile": "../../node_modules/.cache/tsc/app-node.tsbuildinfo"
   },
   // Run directly by Node (with type stripping, .ts imports) for the OpenCV tests, not compiled.
-  "exclude": ["test/fixtures/vision-run.ts"],
+  "exclude": ["test/fixtures/vision-run.ts", "test/fixtures/yolo-run.ts"],
   "include": [
     "src/main",
     "src/preload",
@@ -23,6 +23,7 @@
     "src/renderer/src/hardware/plot.ts",
     "src/renderer/src/vision/pipeline.ts",
     "src/renderer/src/vision/loadOpenCv.ts",
+    "src/renderer/src/vision/yolo.ts",
     "src/renderer/src/i18n"
   ],
   "references": [

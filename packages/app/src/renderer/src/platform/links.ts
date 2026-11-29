@@ -19,6 +19,7 @@ interface TariroSerial {
   close(): Promise<void>;
   addListener(event: 'data', cb: (e: { data: string }) => void): Promise<PluginListenerHandle>;
   addListener(event: 'closed', cb: (e: { message: string }) => void): Promise<PluginListenerHandle>;
+  addListener(event: 'attached' | 'detached', cb: (e: { id?: number; vendorId?: number; productId?: number }) => void): Promise<PluginListenerHandle>;
 }
 const TariroSerial = registerPlugin<TariroSerial>('TariroSerial');
 
@@ -42,6 +43,17 @@ export interface BoardLink {
 }
 
 export const listUsb = async () => (await TariroSerial.listUsb()).devices;
+
+/** Call `changed` whenever a USB board is plugged in or out (the list of boards to offer changes). */
+export async function watchUsb(changed: () => void): Promise<() => void> {
+  if (!linksAvailable()) return () => {};
+  const a = await TariroSerial.addListener('attached', changed);
+  const d = await TariroSerial.addListener('detached', changed);
+  return () => {
+    void a.remove();
+    void d.remove();
+  };
+}
 export const listPaired = async () => (await TariroSerial.listPaired()).devices;
 
 /** The plugin's link (USB or classic Bluetooth): bytes arrive as "data" events. */

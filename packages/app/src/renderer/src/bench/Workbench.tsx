@@ -283,7 +283,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
         theme,
       );
       // The palette (left) and the properties panel (right) float over the view.
-      scene.current.setInsets(172, 284);
+      scene.current.setInsets(148, 240);
       setQuality(scene.current.getQuality());
       // Test hook: where a hole or pin is on screen, so automated tests can click it in 3D.
       (window as unknown as { __tariroBench?: unknown }).__tariroBench = {
@@ -314,7 +314,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
   const [partsOpen, setPartsOpen] = useStoredOpen('tariro.bench.parts');
   const [propsOpen, setPropsOpen] = useStoredOpen('tariro.bench.props');
   // The bench centres in the room the open panels leave (the instruments take the properties panel's place).
-  useEffect(() => scene.current?.setInsets(partsOpen ? 172 : 12, instrumentsOpen ? 12 : propsOpen ? 284 : 12), [instrumentsOpen, partsOpen, propsOpen]);
+  useEffect(() => scene.current?.setInsets(partsOpen ? 148 : 8, instrumentsOpen ? 8 : propsOpen ? 240 : 8), [instrumentsOpen, partsOpen, propsOpen]);
   useEffect(() => scene.current?.setTheme(theme), [theme]);
   useEffect(() => scene.current?.setBoard(board), [board]);
   useEffect(() => scene.current?.setLayout(layout), [layout]);

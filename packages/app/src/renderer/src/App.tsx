@@ -98,8 +98,10 @@ export function App() {
   const [level, setLevel] = useLevel();
   const win = useWindowSize();
   // The block workspace is the hero: the code column starts at about a third of the window.
-  const [rightW, setRightW] = useStoredNumber('tariro.layout.codeWidth', Math.round(Math.min(560, Math.max(380, window.innerWidth * 0.34))));
-  const [dockH, setDockH] = useStoredNumber('tariro.layout.dockHeight', 250);
+  // Compact pass: a narrower code panel and a lower dock by default (new keys, so the new
+  // defaults apply once; resizing is still remembered).
+  const [rightW, setRightW] = useStoredNumber('tariro.layout.codeWidth.v2', Math.round(Math.min(460, Math.max(320, window.innerWidth * 0.28))));
+  const [dockH, setDockH] = useStoredNumber('tariro.layout.dockHeight.v2', 190);
   const [dockCollapsed, setDockCollapsed] = useState(false);
   /** On a phone one panel shows at a time: the main view (blocks, bench, stage…) or the code and output. */
   const [phonePane, setPhonePane] = useState<'main' | 'side'>('main');
@@ -489,7 +491,8 @@ export function App() {
   };
   const errorCount = problems.filter((p) => p.severity === 'error').length;
   const isMac = info?.platform === 'darwin';
-  const codeWidth = Math.max(320, Math.min(rightW, win.w - 420));
+  // The workbench gets the room: the code column narrows while it is open.
+  const codeWidth = Math.max(300, Math.min(rightW, win.w - 420, centre === 'bench' ? 340 : Infinity));
   const panelHeight = Math.max(120, Math.min(dockH, win.h - 320));
 
   return (

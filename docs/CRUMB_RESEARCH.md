@@ -86,7 +86,7 @@ Status labels: **Done** means implemented and covered by automated tests (unit a
 | Camera settings (permission state, consent, front/back, resolution, test, retry) | Done | e2e "VISION DATASET" covers the desktop. The front/back switch shows only on phones. |
 | Datasets (capture, gallery upload, labels, boxes, train/test split, YOLO export, training) | Done | Unit tests (YOLO zip); e2e "VISION DATASET" (trains at 100 % on held-out pictures). |
 | Live model inference, model switching, object identification | Done | The Model tab; per-object naming crops each found object. |
-| YOLO / ONNX / TFLite detectors | Not yet (by decision) | OpenCV's DNN module (`readNet`) is in the bundled build. |
+| YOLO / ONNX detectors | Done | YOLOv5/v8 ONNX through OpenCV's DNN module in its own worker; unit tests (decoding, NMS, metadata) and a real-model run (YOLOv5n finds a stop sign at 95 %), and e2e "VISION YOLO" in the app. TFLite is not supported. |
 
 ### New and changed files (this upgrade)
 - New: `packages/app/models/opencv-4.10.0/` (OpenCV.js and its README), `src/renderer/src/vision/{pipeline,loadOpenCv,vision.worker,engine,TariroVision,DatasetTab,stageHandlers}.ts(x)`, `src/renderer/src/ai/{CameraSettings,PhoneCamera,phoneLink}.tsx/ts`, `src/main/services/{camlink,camPage,selfsigned}.ts`, `packages/core/src/{dataset,camlink}.ts`, `packages/core/src/vision/qr-encode.ts` (QR versions 2–4), `scripts/camera-relay.mjs`, tests `app/test/{vision-pipeline,selfsigned,camlink}.test.ts`, `app/test/fixtures/vision-run.ts`, `core/test/{dataset,camlink}.test.ts`.
@@ -96,5 +96,4 @@ Status labels: **Done** means implemented and covered by automated tests (unit a
 1. Try the phone link on real phones (Android Chrome and the app; iPhone Safari) over a school Wi-Fi and a hotspot. Some school networks block devices from reaching each other ("client isolation"); there the relay is the way.
 2. Rebuild and install the APK, then confirm the Android camera permission prompt and the gallery upload.
 3. Part model re-modelling and glTF compression, reviewed visually part by part.
-4. YOLO/ONNX detection through OpenCV's DNN module, with a model file chosen by the user.
 5. Distance needs a calibration per kind of object and per camera. Accuracy depends on the camera's lens and the object facing it.

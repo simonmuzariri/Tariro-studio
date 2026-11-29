@@ -2847,3 +2847,111 @@ test('BENCH QUALITY: dragging a part lights the holes its legs will go into; the
   q = await page.evaluate<{ pixelRatio: number; shadows: boolean }>('window.__tariroBench.legMarkers()');
   expect(q.shadows).toBe(true);
 });
+
+test('VISION YOLO: a YOLO model (ONNX) opened in Vision finds a stop sign in the camera picture, in its own worker', async () => {
+  const model = process.env['TARIRO_YOLO_MODEL'];
+  test.skip(!model || !existsSync(model), 'set TARIRO_YOLO_MODEL to a YOLO .onnx file (YOLO models are AGPL-3.0, so none is in the repository)');
+  test.setTimeout(180_000);
+  await app?.close();
+  await launch({ TARIRO_CAMLINK_PORT: '18950' });
+  await page.getByTestId('vision-toggle').click();
+  await page.getByTestId('vision-phone').click();
+  const code = (await page.getByTestId('phone-code').textContent())!;
+  // "The phone" sends a picture of a stop sign on a pole.
+  const jpeg = Buffer.from(
+    (await page.evaluate(`(() => {
+      const c = document.createElement('canvas'); c.width = 640; c.height = 480; const g = c.getContext('2d');
+      g.fillStyle = 'rgb(220,210,200)'; g.fillRect(0, 0, 640, 480);
+      g.fillStyle = '#787878'; g.fillRect(164, 180, 12, 300);
+      const oct = (r, colour) => { g.beginPath(); for (let i = 0; i < 8; i++) { const a = Math.PI / 8 + i * Math.PI / 4; g.lineTo(170 + r * Math.cos(a), 180 + r * Math.sin(a)); } g.closePath(); g.fillStyle = colour; g.fill(); };
+      oct(95, '#fff'); oct(87, 'rgb(200,20,30)');
+      g.fillStyle = '#fff'; g.font = 'bold 54px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('STOP', 170, 182);
+      return c.toDataURL('image/jpeg', 0.92).split(',')[1];
+    })()`)) as string,
+    'base64',
+  );
+  const send = async () => expect((await fetch(`http://127.0.0.1:18950/${code}/frame`, { method: 'POST', body: jpeg })).status).toBe(204);
+  await send();
+  await expect(page.getByTestId('phone-status')).toContainText('linked');
+  await page.getByTestId('phone-as-camera').check();
+  await page.getByTestId('phone-close').click();
+  const sending = setInterval(() => void send().catch(() => {}), 200);
+  try {
+    // The usual detectors keep running while the model works (markers preset: nothing else to find).
+    await page.getByTestId('vision-preset-markers').click();
+    // Vision runs first (the usual detectors), then the model is opened while it runs.
+    await page.getByTestId('vision-start').click();
+    await expect.poll(async () => parseInt((await page.getByTestId('vision-fps').textContent()) ?? '0', 10), { timeout: 30_000 }).toBeGreaterThan(0);
+    await page.getByTestId('vision-tab-model').click();
+    await page.getByTestId('vision-detector-file').setInputFiles(model!);
+    await expect(page.getByTestId('vision-detector-status')).toContainText('80 classes, 640 × 640 input', { timeout: 30_000 });
+    await page.getByTestId('vision-detector-confidence').fill('0.5');
+    await page.getByTestId('vision-tab-objects').click();
+    const row = page.getByTestId('vision-objects').locator('tr', { hasText: 'stop sign' }).first();
+    await expect(row).toBeVisible({ timeout: 90_000 });
+    // Its centre, in the 480-px-wide processed picture: (170, 180) × 0.75.
+    await expect(row).toContainText(/12\d, 13\d/);
+    // The classic pipeline was not held up by the detector.
+    expect(parseInt((await page.getByTestId('vision-fps').textContent()) ?? '0', 10)).toBeGreaterThan(1);
+    await page.getByTestId('vision-tab-model').click();
+    await expect(page.getByTestId('vision-detector-status')).toContainText(/s a picture on this computer/);
+  } finally {
+    clearInterval(sending);
+  }
+});
+
+test('AI HELPER: after training, "Use AI" writes the script, and the green flag shows the live camera (not a frozen picture)', async () => {
+  test.setTimeout(180_000);
+  await app?.close();
+  await launch({ TARIRO_FAKE_CAMERA: '1' });
+  await page.getByTestId('mode-stage').click();
+  // Before training, the window offers to train first.
+  await page.getByTestId('cs-use-ai').click();
+  await expect(page.getByTestId('ai-helper')).toContainText('Train a model first');
+  await page.getByTestId('ai-helper-close').click();
+  // Train two classes (as a learner does), then close the trainer: the camera stays on.
+  await page.getByTestId('cs-open-ai').click();
+  await page.getByTestId('camera-allow').click();
+  const record = async (id: string) => {
+    const button = page.getByTestId(`ai-record-${id}`);
+    await expect(button).toBeEnabled({ timeout: 60_000 });
+    const box = (await button.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(1800);
+    await page.mouse.up();
+  };
+  await page.getByTestId('ai-name-class-1').fill('bottle');
+  await record('class-1');
+  await page.getByTestId('ai-name-class-2').fill('hat');
+  await record('class-2');
+  await page.getByTestId('ai-train').click();
+  await expect(page.getByTestId('ai-train-note')).toContainText(/Learned from/, { timeout: 60_000 });
+  await page.getByTestId('ai-close').click();
+
+  // "Use AI": bottle → wave, hat → walk, otherwise → say something.
+  await page.getByTestId('cs-use-ai').click();
+  const helper = page.getByTestId('ai-helper');
+  await expect(helper).toContainText('When it sees bottle');
+  await expect(helper).toContainText('When it sees hat');
+  await helper.getByTestId('ai-helper-do-0').selectOption('move:wave');
+  await helper.getByTestId('ai-helper-do-1').selectOption('move:walk');
+  await helper.getByTestId('ai-helper-otherwise').selectOption('say');
+  await helper.getByTestId('ai-helper-insert').click();
+  await expect(helper).toHaveCount(0);
+  const canvas = page.locator('[data-testid=cs-blocks] svg.blocklySvg .blocklyBlockCanvas');
+  await expect(canvas).toContainText(/AI\s*sees/);
+  await expect(canvas).toContainText(/bottle/);
+  await expect(canvas).toContainText(/turn\s*video/);
+
+  // Green flag: the stage shows the camera, and it moves (the fake camera's picture changes).
+  await page.getByTestId('cs-go').click();
+  const sample = () =>
+    page.evaluate(`(() => { const c = document.querySelector('[data-testid=cs-stage]') || document.querySelector('.cs-stage'); const x = document.createElement('canvas'); x.width = 64; x.height = 48; const g = x.getContext('2d'); g.drawImage(c, 0, 0, 64, 48); return Array.from(g.getImageData(0, 0, 64, 48).data).join(','); })()`);
+  await page.waitForTimeout(1500);
+  const a = await sample();
+  await page.waitForTimeout(1200);
+  const b = await sample();
+  expect(a).not.toBe(b);
+  await page.getByTestId('cs-stop').click();
+});

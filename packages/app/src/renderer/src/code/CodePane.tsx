@@ -106,24 +106,28 @@ export function CodePane({ program, boardName, language, theme, highlightBlockId
       domReadOnly: true,
       minimap: { enabled: false },
       fontFamily: "'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'Cascadia Mono', 'Ubuntu Mono', Menlo, monospace",
-      fontSize: 13,
-      lineHeight: 21,
+      fontSize: 12,
+      lineHeight: 18,
+      // The whole program in one window: long lines wrap instead of scrolling sideways.
+      wordWrap: 'on',
+      wrappingIndent: 'indent',
+      padding: { top: 6, bottom: 6 },
       fontLigatures: false,
-      lineNumbersMinChars: 3,
+      lineNumbersMinChars: 2,
+      lineDecorationsWidth: 6,
       scrollBeyondLastLine: false,
       automaticLayout: true,
       renderLineHighlight: 'all',
-      folding: true,
+      folding: false,
       showFoldingControls: 'mouseover',
       guides: { indentation: true, bracketPairs: false },
       bracketPairColorization: { enabled: true },
       smoothScrolling: true,
       cursorBlinking: 'smooth',
       roundedSelection: true,
-      padding: { top: 10, bottom: 10 },
       overviewRulerBorder: false,
       stickyScroll: { enabled: false },
-      scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10, useShadows: false },
+      scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8, useShadows: false },
       tabSize: 2,
       theme: editorTheme(theme),
     });
@@ -202,28 +206,26 @@ export function CodePane({ program, boardName, language, theme, highlightBlockId
     <section className="code-pane" aria-label="Generated code" hidden={views !== undefined && views.view !== 'code'}>
       <header className="pane-header">
         {views ? (
-          <PaneTabs view={views.view} onView={views.onView} codeLabel={`${language === 'micropython' ? 'MicroPython' : 'Arduino C++'} · ${boardName}`} />
+          <PaneTabs view={views.view} onView={views.onView} codeLabel={language === 'micropython' ? 'MicroPython' : 'Arduino C++'} />
         ) : (
           <span className="pane-tab active" data-testid="code-title">
             <FileCode2 className="icon sm" aria-hidden="true" />
-            <span>
-              {language === 'micropython' ? 'MicroPython' : 'Arduino C++'} · {boardName}
-            </span>
+            <span>{language === 'micropython' ? 'MicroPython' : 'Arduino C++'}</span>
           </span>
         )}
         {isEditable ? (
-          <span className="pane-hint">
+          <span className="pane-hint" data-tip={t('code.editable')}>
             <PencilLine className="icon sm" aria-hidden="true" />
-            <span>{t('code.editable')}</span>
+            <span className="pane-hint-words">Editing · {boardName}</span>
           </span>
         ) : (
-          <span className="pane-hint">
+          <span className="pane-hint" data-tip={`${boardName} · ${t('code.readonly')}`}>
             <Lock className="icon sm" aria-hidden="true" />
-            <span>{t('code.readonly')}</span>
+            <span className="pane-hint-words">{boardName}</span>
             {onEditAsCode && (
               <button type="button" className="btn small" onClick={onEditAsCode} data-tip="Type the code yourself instead of using blocks" data-testid="edit-as-code">
                 <PencilLine className="icon sm" />
-                {t('code.editAsCode')}
+                Edit
               </button>
             )}
           </span>

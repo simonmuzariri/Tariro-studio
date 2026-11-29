@@ -12,7 +12,7 @@ import {
 } from '@tariro-studio/core';
 import { compileVm, runsTariroVm } from '@tariro-studio/extensions';
 import runnerHex from '../assets/firmware/tariro-runner.uno.hex?raw';
-import { linksAvailable, listPaired, listUsb, openBle, openBluetooth, openUsb, sleep, type BoardLink, type LinkKind } from '../platform/links';
+import { linksAvailable, listPaired, listUsb, openBle, openBluetooth, openUsb, sleep, watchUsb, type BoardLink, type LinkKind } from '../platform/links';
 import { Bluetooth, CircleCheck, CircleX, Usb, X } from '../ui/icons';
 
 interface Props {
@@ -57,6 +57,21 @@ export function SendToBoard(props: Props) {
   const linkRef = useRef<BoardLink | null>(null);
 
   useEffect(() => () => void linkRef.current?.close().catch(() => undefined), []);
+  // A board plugged in or out over USB-OTG: the list of USB boards follows it.
+  useEffect(() => {
+    if (via !== 'usb') return;
+    let stop = () => {};
+    let live = true;
+    void watchUsb(() => {
+      void listUsb()
+        .then((list) => live && setDevices(list.map((d) => ({ kind: 'usb' as const, id: String(d.id), name: d.name, detail: d.chip }))))
+        .catch(() => undefined);
+    }).then((s) => (live ? (stop = s) : s()));
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [via]);
   useEffect(() => {
     const esc = (e: KeyboardEvent) => e.key === 'Escape' && !busy && onClose();
     window.addEventListener('keydown', esc);

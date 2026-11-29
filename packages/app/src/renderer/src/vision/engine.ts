@@ -4,6 +4,8 @@ import { camera } from '../ai/camera';
 import { loadVision } from '../ai/vision';
 import { calibrate, DEFAULT_VISION, Tracker, withDistances, type Calibration, type Detection, type VisionSettings } from './pipeline';
 import type { FromWorker, ToWorker } from './vision.worker';
+import type { FromDetector, ToDetector } from './vision.worker';
+import type { YoloInfo } from './yolo';
 
 /**
  * Tariro Vision's engine: takes pictures from the shared camera (this computer's, or a linked
@@ -14,6 +16,19 @@ import type { FromWorker, ToWorker } from './vision.worker';
 export interface VisionModel {
   name: string;
   model: ImageModel;
+}
+
+export interface DetectorState {
+  status: 'none' | 'loading' | 'ready' | 'error';
+  name: string;
+  classes: string[];
+  /** The model's square input size. */
+  size: number;
+  /** Least confidence for an object to count (0–1). */
+  minConfidence: number;
+  /** How long the last picture took (ms). */
+  ms: number;
+  message: string;
 }
 
 export interface VisionState {
@@ -30,6 +45,8 @@ export interface VisionState {
   activeModel: string | null;
   /** Name each object found with the active model (object identification). */
   identify: boolean;
+  /** A YOLO object detector (ONNX) opened by the learner, run in its own worker. */
+  detector: DetectorState;
   calibrations: Calibration[];
   /** Pictures kept with "capture" (JPEG data URLs, newest last), to save or add to a dataset. */
   captures: string[];
@@ -67,6 +84,7 @@ class VisionEngine {
     models: [],
     activeModel: null,
     identify: false,
+    detector: { status: 'none', name: '', classes: [], size: 0, minConfidence: 0.4, ms: 0, message: '' },
     calibrations: load<{ list: Calibration[] }>(CAL_KEY, { list: [] }).list,
     captures: [],
     fps: 0,
@@ -127,11 +145,13 @@ class VisionEngine {
       this.set({ status: 'error', message: e instanceof Error ? e.message : String(e) });
       return false;
     }
+    camera.resume();
     if (!camera.snapshot.on && !(await camera.start())) {
       this.set({ status: 'error', message: camera.snapshot.error ?? 'The camera did not start.' });
       return false;
     }
     this.running = true;
+    if (this.state.detector.status === 'ready') void this.detectLoop();
     this.set({ status: 'running', message: '' });
     void this.loop();
     return true;
@@ -188,7 +208,7 @@ class VisionEngine {
       const tracked = withDistances(this.tracker.update(result.detections, result.width), this.state.calibrations, result.width);
       const now = performance.now();
       this.times = [...this.times.filter((t) => now - t < 2000), now];
-      this.set({ width: result.width, height: result.height, detections: [...tracked, ...this.modelDetections(tracked)], fps: Math.round(this.times.length / 2), ms: result.ms, message: '' });
+      this.set({ width: result.width, height: result.height, detections: [...tracked, ...this.modelDetections(tracked), ...this.detected(result.width)], fps: Math.round(this.times.length / 2), ms: result.ms, message: '' });
       void this.classify(tracked, result.width);
       // No pause: waiting for the worker already leaves the interface free (and a timer would be
       // slowed to once a second while the window is in the background).
@@ -256,6 +276,108 @@ class VisionEngine {
     this.set({ activeModel: name, prediction: null });
     this.named = [];
   }
+  // ───────── the YOLO object detector ─────────
+
+  private detectorWorker: Worker | null = null;
+  private detectorLoop = false;
+  private yolo: { detections: Detection[]; width: number; at: number } | null = null;
+  private yoloTracker = new Tracker();
+
+  private updateDetector(change: Partial<DetectorState>) {
+    this.set({ detector: { ...this.state.detector, ...change } });
+  }
+
+  /** Open a YOLO model (an .onnx file), with class names from its metadata or a names file. */
+  openDetector(bytes: Uint8Array, name: string, names?: string[]): Promise<boolean> {
+    if (!this.detectorWorker) {
+      // A second copy of the vision worker, for the detector alone.
+      const created = new Worker(new URL('./vision.worker.ts', import.meta.url), { type: 'module' });
+      // A worker that cannot start (or crashes) must not leave "Opening the model…" for ever.
+      created.onerror = (e) => {
+        console.error('Object detector worker:', e.message);
+        this.updateDetector({ status: 'error', message: `The object detector stopped: ${e.message || 'its worker could not start'}.` });
+        this.detectorWorker = null;
+      };
+      this.detectorWorker = created;
+    }
+    const w = this.detectorWorker;
+    this.updateDetector({ status: 'loading', name, message: 'Opening the model…', classes: [], ms: 0 });
+    this.yolo = null;
+    return new Promise((resolve) => {
+      const on = (e: MessageEvent<FromDetector>) => {
+        const m = e.data;
+        if (m.type === 'loaded') {
+          w.removeEventListener('message', on);
+          const info: YoloInfo = m.info;
+          this.updateDetector({ status: 'ready', classes: info.names, size: info.size, message: info.names.length ? '' : 'The model has no class names: open its data.yaml or a names file to name the classes.' });
+          if (this.running) void this.detectLoop();
+          resolve(true);
+        } else if (m.type === 'error' && m.id === undefined) {
+          w.removeEventListener('message', on);
+          this.updateDetector({ status: 'error', message: m.message });
+          resolve(false);
+        }
+      };
+      w.addEventListener('message', on);
+      w.postMessage({ type: 'load', bytes, name, names } satisfies ToDetector, [bytes.buffer]);
+    });
+  }
+
+  closeDetector() {
+    this.detectorWorker?.terminate();
+    this.detectorWorker = null;
+    this.yolo = null;
+    this.updateDetector({ status: 'none', name: '', classes: [], size: 0, ms: 0, message: '' });
+  }
+
+  setDetectorConfidence(v: number) {
+    this.updateDetector({ minConfidence: Math.min(0.95, Math.max(0.05, v)) });
+  }
+
+  /** The detector's last objects, in the processed picture's pixels (kept until the next answer). */
+  private detected(width: number): Detection[] {
+    if (!this.yolo || this.state.detector.status !== 'ready') return [];
+    const k = width / this.yolo.width;
+    return this.yolo.detections.map((d) => ({ ...d, x: d.x * k, y: d.y * k, box: { x: d.box.x * k, y: d.box.y * k, w: d.box.w * k, h: d.box.h * k } }));
+  }
+
+  /** Run the detector on the latest picture, again as soon as it answers (its own pace). */
+  private async detectLoop() {
+    if (this.detectorLoop) return;
+    this.detectorLoop = true;
+    let id = 0;
+    try {
+      while (this.running && this.state.detector.status === 'ready' && this.detectorWorker) {
+        const w = this.detectorWorker;
+        if (!camera.ready) {
+          await new Promise((r) => setTimeout(r, 200));
+          continue;
+        }
+        const bitmap = await createImageBitmap(camera.source);
+        const n = ++id;
+        const m = await new Promise<FromDetector>((resolve) => {
+          const on = (e: MessageEvent<FromDetector>) => {
+            if ('id' in e.data && e.data.id === n) {
+              w.removeEventListener('message', on);
+              resolve(e.data);
+            }
+          };
+          w.addEventListener('message', on);
+          w.postMessage({ type: 'detect', id: n, bitmap, minConfidence: this.state.detector.minConfidence } satisfies ToDetector, [bitmap]);
+        });
+        if (m.type === 'detected') {
+          this.yolo = { detections: this.yoloTracker.update(m.detections, m.width), width: m.width, at: performance.now() };
+          this.updateDetector({ ms: m.ms, message: '' });
+        } else if (m.type === 'error') {
+          this.updateDetector({ message: m.message });
+          await new Promise((r) => setTimeout(r, 1000));
+        }
+      }
+    } finally {
+      this.detectorLoop = false;
+    }
+  }
+
   setIdentify(on: boolean) {
     this.named = [];
     this.set({ identify: on });

@@ -83,6 +83,8 @@ export class AiSession {
         }, 150);
       }
     }
+    // A camera already on (from training a model) may have been paused: make its picture live.
+    camera.resume();
     if (!camera.snapshot.on) {
       this.startedCamera = await camera.start();
       if (!this.startedCamera) {
