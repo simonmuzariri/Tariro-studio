@@ -171,9 +171,9 @@ button, input, select { font-family: inherit; }
 
 /* Title bar: neutral, the logo with a short Tariro-red line beneath it (the one place red is the brand, not an action). */
 .titlebar { display: flex; align-items: center; gap: var(--s3); padding-left: var(--s3); border-bottom: 1px solid var(--border); background: var(--title-bg); color: var(--title-text); -webkit-app-region: drag; user-select: none; }
-.brand { position: relative; display: flex; align-items: center; height: 32px; padding: 0 8px; border-radius: 8px; background: #fff; }
+.brand { position: relative; display: flex; align-items: center; height: 32px; padding: 0 10px; border-radius: 8px; background: #000; }
 .brand::after { content: ''; position: absolute; left: 8px; right: 8px; bottom: -7px; height: 3px; border-radius: 2px; background: var(--brand); }
-.brand img { display: block; height: 24px; width: auto; }
+.brand img { display: block; height: 26px; width: auto; }
 .title-sep { display: none; }
 .title-swoosh { display: none; }
 .project-name { display: inline-flex; align-items: center; gap: var(--s2); flex: 0 1 auto; min-width: 0; color: var(--title-muted); -webkit-app-region: no-drag; }
@@ -1253,8 +1253,8 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
   .shell { grid-template-rows: var(--titlebar-h) minmax(0, 1fr) auto; }
   .statusbar { display: none; }
   .titlebar { gap: var(--s2); padding-left: var(--s2); }
-  .brand { height: 28px; padding: 0 4px; }
-  .brand img { height: 20px; }
+  .brand { height: 28px; padding: 0 6px; }
+  .brand img { height: 22px; }
   .brand::after { bottom: -10px; }
   .project-name { min-width: 0; }
   .project-name input { max-width: 40vw; font-size: var(--fs-md); }
@@ -1433,4 +1433,42 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
   .bench-top.shifted { --bt-left: var(--s2); }
   .bench-top.props-open { --bt-right: 240px; }
   .bench-top .tb-sep { display: none; }
+}
+
+/* ───────── Start-up animation (Splash.tsx) ─────────
+   The logo is laid out on the horizontal logo's own grid (786 × 238), so the pieces line up
+   exactly: pyramid, divider, wordmark, and the red dot on the "i". */
+.splash {
+  position: fixed; inset: 0; z-index: 10000; pointer-events: none;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: clamp(18px, 4vh, 36px);
+  background: #000; transition: opacity 500ms ease;
+}
+.splash.leaving { opacity: 0; }
+.splash-logo { position: relative; width: min(74vw, 520px); aspect-ratio: 786 / 238; }
+.splash-pyramid { position: absolute; left: 0.5%; top: 0; height: 100%; width: auto; opacity: 0; transform-origin: 50% 100%;
+  animation: splash-rise 700ms cubic-bezier(.2,.8,.2,1) 120ms forwards; }
+.splash-divider { position: absolute; left: 37.8%; top: 20.2%; width: 0.76%; height: 70.2%; background: #f2f2f2; border-radius: 1px;
+  transform: scaleY(0); animation: splash-draw 380ms ease-out 620ms forwards; }
+.splash-wordmark { position: absolute; left: 41.73%; top: 0; height: 100%; width: auto; clip-path: inset(0 100% 0 0);
+  animation: splash-reveal 620ms cubic-bezier(.6,0,.2,1) 820ms forwards; }
+.splash-dot { position: absolute; left: 76.4%; top: 23.95%; width: 3.7%; aspect-ratio: 1; border-radius: 50%; translate: -50% -50%;
+  background: radial-gradient(circle at 38% 35%, #ff8a8f 0 18%, #ff1a24 42%, #b3000a 100%); opacity: 0; scale: 0.2;
+  animation: splash-led 700ms ease-out 1380ms forwards; }
+.splash-tagline { margin: 0; min-height: 1.4em; color: #d9dbde; font-size: clamp(13px, 2.2vw, 19px); font-weight: 600; letter-spacing: 0.14em; text-transform: none; white-space: nowrap; }
+.splash-caret { display: inline-block; width: 2px; height: 1.05em; margin-left: 3px; vertical-align: -0.15em; background: #e50914;
+  animation: splash-blink 900ms steps(1) infinite; }
+.splash-caret.done { animation: splash-blink 900ms steps(1) infinite, splash-fade 300ms ease 600ms forwards; }
+@keyframes splash-rise { from { opacity: 0; transform: translateY(14%) scale(0.92); } to { opacity: 1; transform: none; } }
+@keyframes splash-draw { to { transform: scaleY(1); } }
+@keyframes splash-reveal { to { clip-path: inset(0 0 0 0); } }
+@keyframes splash-led {
+  0% { opacity: 0; scale: 0.2; box-shadow: none; }
+  45% { opacity: 1; scale: 1.25; box-shadow: 0 0 18px 6px #ff1a24cc, 0 0 44px 14px #e5091455; }
+  100% { opacity: 1; scale: 1; box-shadow: 0 0 8px 2px #ff1a2466; }
+}
+@keyframes splash-blink { 50% { opacity: 0; } }
+@keyframes splash-fade { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .splash-pyramid, .splash-divider, .splash-wordmark, .splash-dot, .splash-caret { animation: none; opacity: 1; transform: none; clip-path: none; scale: 1; }
+  .splash-caret { display: none; }
 }

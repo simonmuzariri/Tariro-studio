@@ -408,7 +408,7 @@ function createMainWindow(): BrowserWindow {
     // The app draws its own title bar. macOS keeps its traffic lights; elsewhere the window has
     // no native frame and the title bar provides minimise / maximise / close.
     ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const } : { frame: false }),
-    backgroundColor: '#111111',
+    backgroundColor: '#000000',
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
       sandbox: true,

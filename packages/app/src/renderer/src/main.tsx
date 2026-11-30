@@ -3,6 +3,7 @@ import './platform/install';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { Splash } from './Splash';
 import '@fontsource-variable/nunito';
 import '@fontsource-variable/jetbrains-mono';
 import './styles.css';
@@ -12,5 +13,6 @@ if (!root) throw new Error('Missing #root element');
 createRoot(root).render(
   <StrictMode>
     <App />
+    <Splash />
   </StrictMode>,
 );
