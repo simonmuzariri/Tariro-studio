@@ -640,7 +640,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
         </button>
       )}
 
-      <div className={`bench-top${partsOpen ? '' : ' shifted'}`}>
+      <div className={`bench-top${partsOpen ? '' : ' shifted'}${propsOpen && !instrumentsOpen ? ' props-open' : ''}`} role="toolbar" aria-label="Bench">
         {sim.running ? (
           <button type="button" className="btn small primary" onClick={sim.stop} data-testid="bench-stop">
             <Square className="icon sm" fill="currentColor" />
@@ -662,7 +662,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
         <span className="tb-sep" />
         <button type="button" className="btn small ghost" onClick={buildFromBlocks} disabled={sim.running} data-tip="Lay out the parts your blocks use, with their wires" data-testid="bench-build">
           <Wand2 className="icon sm" />
-          Build from blocks
+          <span className="bench-top-label">Build from blocks</span>
         </button>
         <button type="button" className="btn small ghost icon-only" onClick={() => scene.current?.resetView()} aria-label="Reset the view" data-tip="Reset the view">
           <Box className="icon sm" />

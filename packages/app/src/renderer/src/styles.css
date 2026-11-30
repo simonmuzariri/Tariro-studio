@@ -562,9 +562,6 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 .bench-top .btn[aria-pressed="true"] { background: var(--brand-soft); color: var(--brand-text); }
 .bench-top.shifted { left: 104px; }
 /* Never under the Properties panel (260 px wide, on the right): wrap onto a second row instead. */
-.bench-top { flex-wrap: wrap; max-width: calc(100% - 148px - 224px - 2 * var(--s2) - 8px); }
-.bench-top.shifted { max-width: calc(100% - 104px - 224px - 2 * var(--s2) - 8px); }
-.bench.inst-open .bench-top { max-width: none; }
 .bench-heading-row { display: flex; align-items: center; justify-content: space-between; }
 .bench-heading-row .btn { margin: -4px -4px -4px 0; }
 .bench-reopen { position: absolute; top: var(--s2); z-index: 2; box-shadow: var(--shadow-2); }
@@ -1411,3 +1408,29 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 .pane-header .pane-tab { flex: 0 0 auto; padding: 0 10px; gap: 6px; }
 .pane-header .pane-tabs { flex: 0 1 auto; }
 .pane-header .pane-hint { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+
+/*
+ * The bench's toolbar (unslop): always one row. Its room is what the open panels leave (the parts
+ * list or its "Parts" button on the left, the details panel or its "Details" button on the right);
+ * if that is not enough it scrolls sideways rather than wrapping into a column.
+ */
+.bench { container-type: inline-size; }
+.bench-top { --bt-left: 148px; --bt-right: 112px; flex-wrap: nowrap; max-width: calc(100% - var(--bt-left) - var(--bt-right)); overflow-x: auto; scrollbar-width: none; }
+.bench-top::-webkit-scrollbar { display: none; }
+.bench-top.shifted { --bt-left: 104px; }
+.bench-top.props-open { --bt-right: 240px; }
+.bench-top > * { flex: none; }
+.bench-top .tb-sep { width: 1px; height: 18px; margin: 0 2px; background: var(--border-strong); }
+.bench-top .bench-quality { height: 28px; }
+/* A narrow bench (a phone, or a small window): words go (tooltips stay), and the bar takes its own
+   row under the "Parts" and "Details" buttons, beside the side panels when they are open. */
+@container (max-width: 760px) {
+  .bench-top-label { display: none; }
+  .bench-top .btn.small:not(.primary) { width: 28px; padding: 0; }
+  .bench-top .bench-quality { width: 68px; padding: 0 2px; }
+  .bench-top .btn.small.primary { padding: 0 10px; }
+  .bench-top, .bench-top.shifted { --bt-right: 8px; top: 48px; left: var(--bt-left); }
+  .bench-top.shifted { --bt-left: var(--s2); }
+  .bench-top.props-open { --bt-right: 240px; }
+  .bench-top .tb-sep { display: none; }
+}
