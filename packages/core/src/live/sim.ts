@@ -4,6 +4,7 @@
  * told to do. It is not used with real boards.
  */
 import { FIRMATA } from './firmata.js';
+import { SENSOR_KIND, TARIRO_FIRMATA_NAME, TARIRO_SENSOR } from './tariroFirmata.js';
 
 const MODE_NAME: Record<number, string> = { 0: 'input', 1: 'output', 2: 'analog', 3: 'pwm', 4: 'servo', 11: 'input_pullup' };
 const sevenBit = (text: string): number[] => [...text].flatMap((c) => [c.charCodeAt(0) & 0x7f, (c.charCodeAt(0) >> 7) & 0x7f]);
@@ -24,9 +25,26 @@ export class SimulatedFirmataBoard {
   private readonly reportChannels = new Set<number>();
   private buffer: number[] = [];
   resets = 0;
+  /** The Tariro live firmware's sensors: each TRIG pin's distance (mm), each encoder pin's count. */
+  private readonly distances = new Map<number, number>();
+  private readonly counts = new Map<number, number>();
 
   /** `send` delivers bytes to the PC. 20 pins: D0–D13, A0–A5 as 14–19. */
-  constructor(private readonly send: (bytes: Uint8Array) => void) {}
+  constructor(
+    private readonly send: (bytes: Uint8Array) => void,
+    /** StandardFirmata, or the Tariro live firmware (which also answers sensor requests). */
+    private readonly firmware: 'StandardFirmata' | 'TariroFirmata' = 'StandardFirmata',
+  ) {}
+
+  /** What an ultrasonic sensor triggered on `trig` measures (mm; 0 = no echo). Tariro firmware only. */
+  setDistance(trig: number, mm: number): void {
+    this.distances.set(trig, mm);
+  }
+
+  /** An encoder's pulse count on `pin`. Tariro firmware only. */
+  setEncoderCount(pin: number, count: number): void {
+    this.counts.set(pin, count);
+  }
 
   private out(...bytes: number[]): void {
     this.send(Uint8Array.from(bytes));
@@ -35,7 +53,7 @@ export class SimulatedFirmataBoard {
   /** What the firmware sends when the board starts. */
   powerUp(): void {
     this.out(FIRMATA.REPORT_VERSION, 2, 5);
-    this.out(FIRMATA.START_SYSEX, FIRMATA.REPORT_FIRMWARE, 2, 5, ...sevenBit('StandardFirmata.ino'), FIRMATA.END_SYSEX);
+    this.out(FIRMATA.START_SYSEX, FIRMATA.REPORT_FIRMWARE, 2, 5, ...sevenBit(`${this.firmware === 'TariroFirmata' ? TARIRO_FIRMATA_NAME : 'StandardFirmata'}.ino`), FIRMATA.END_SYSEX);
   }
 
   /** Change what a digital input pin sees. */
@@ -119,5 +137,14 @@ export class SimulatedFirmataBoard {
     else if (cmd === FIRMATA.ANALOG_MAPPING_QUERY)
       this.out(FIRMATA.START_SYSEX, FIRMATA.ANALOG_MAPPING_RESPONSE, ...Array.from({ length: 20 }, (_, pin) => (pin >= 14 ? pin - 14 : 127)), FIRMATA.END_SYSEX);
     else if (cmd === FIRMATA.EXTENDED_ANALOG && rest.length >= 3) this.write(rest[0]!, rest[1]! | (rest[2]! << 7));
+    else if (cmd === TARIRO_SENSOR && this.firmware === 'TariroFirmata' && rest.length >= 2) {
+      const [kind, pin] = [rest[0]!, rest[1]!];
+      const reply = (k: number, v: number) => this.out(FIRMATA.START_SYSEX, TARIRO_SENSOR, k, pin, v & 0x7f, (v >> 7) & 0x7f, (v >> 14) & 0x7f, (v >> 21) & 0x7f, FIRMATA.END_SYSEX);
+      if (kind === SENSOR_KIND.ultrasonic) reply(kind, this.distances.get(pin) ?? 0);
+      else if (kind === SENSOR_KIND.encoder) {
+        if (pin === 2 || pin === 3) reply(kind, this.counts.get(pin) ?? 0);
+        else reply(SENSOR_KIND.unsupported, 0);
+      }
+    }
   }
 }

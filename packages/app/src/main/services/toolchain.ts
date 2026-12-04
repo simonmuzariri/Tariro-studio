@@ -99,7 +99,7 @@ export class ToolchainService {
    * Compile and upload an example sketch that ships inside an Arduino library (live mode uses
    * the Firmata library's own StandardFirmata). The library is installed first if it is missing.
    */
-  async uploadLibraryExample(req: { fqbn: string; port: string; projectId: string; library: { name: string; version: string }; example: string; libraries?: Array<{ name: string; version: string }> }): Promise<BuildResult> {
+  async uploadLibraryExample(req: { fqbn: string; port: string; projectId: string; library: { name: string; version: string }; example: string; libraries?: Array<{ name: string; version: string }>; transform?: (code: string) => string }): Promise<BuildResult> {
     return this.exclusive(async () => {
       const cli = this.opts.cliPath;
       const fail = (message: string): BuildResult => this.finish({ ok: false, phase: 'error', message, diagnostics: [] });
@@ -118,6 +118,12 @@ export class ToolchainService {
         /* reported below */
       }
       if (code === undefined) return fail(`The ${req.example} sketch was not found in the ${req.library.name} library.`);
+      if (req.transform)
+        try {
+          code = req.transform(code);
+        } catch (e) {
+          return fail(e instanceof Error ? e.message : String(e));
+        }
       const compileReq = { code, fqbn: req.fqbn, projectId: req.projectId, libraries };
       const built = await this.doCompile(compileReq);
       if (!built.ok) return built;

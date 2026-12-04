@@ -201,6 +201,9 @@ export const DRIVE_MOVES: Record<string, [boolean, number, boolean, number]> = {
   SPIN_LEFT: [false, 1, true, 1],
   SPIN_RIGHT: [true, 1, false, 1],
 };
+/** Without encoders, how long a distance takes (ms): about 50 cm a second at full power (as the C++). */
+const robotTimeMs = (cm: number, speed: number) => (cm / (50 * (Math.min(Math.max(speed, 1), 100) / 100))) * 1000;
+
 export const tariroLive: Record<string, LiveHandler> = {
   tariro_drive: statement(async (ctx) => {
     const pins = motorPins(ctx);
@@ -210,6 +213,45 @@ export const tariroLive: Record<string, LiveHandler> = {
     await motorRun(ctx, pins, 'B', rf, speed * rk);
   }),
   tariro_motor_run: statement(async (ctx) => motorRun(ctx, motorPins(ctx), ctx.field('MOTOR') === 'B' ? 'B' : 'A', ctx.field('DIRECTION') !== 'BACKWARD', await ctx.number('SPEED'))),
+  // Smart driving over the USB link: the computer cannot count encoder pulses through it, so the moves
+  // go by time (as the uploaded program does without encoders). "My robot has wheel encoders" has no
+  // live handler: a program with it is uploaded (or compiled for the simulated chip), where it counts.
+  robot_move: statement(async (ctx) => {
+    const pins = motorPins(ctx);
+    const forward = ctx.field('DIR') !== 'BACKWARD';
+    const amount = await ctx.number('AMOUNT', 20);
+    const speed = await ctx.number('SPEED', 50);
+    await motorRun(ctx, pins, 'A', forward, speed);
+    await motorRun(ctx, pins, 'B', forward, speed);
+    await ctx.wait(ctx.field('UNIT') === 'SECONDS' ? amount * 1000 : robotTimeMs(amount, speed));
+    await motorStop(ctx, pins, 'A');
+    await motorStop(ctx, pins, 'B');
+  }),
+  robot_turn: statement(async (ctx) => {
+    const pins = motorPins(ctx);
+    const left = ctx.field('DIR') === 'LEFT';
+    const deg = await ctx.number('DEG', 90);
+    const speed = await ctx.number('SPEED', 40);
+    const track = 12.6;
+    await motorRun(ctx, pins, 'A', !left, speed);
+    await motorRun(ctx, pins, 'B', left, speed);
+    await ctx.wait(robotTimeMs((Math.PI * track * Math.abs(deg)) / 360, speed));
+    await motorStop(ctx, pins, 'A');
+    await motorStop(ctx, pins, 'B');
+  }),
+  robot_go: statement(async (ctx) => {
+    const pins = motorPins(ctx);
+    const forward = ctx.field('DIR') !== 'BACKWARD';
+    const speed = await ctx.number('SPEED', 50);
+    await motorRun(ctx, pins, 'A', forward, speed);
+    await motorRun(ctx, pins, 'B', forward, speed);
+  }),
+  robot_gripper: statement(async (ctx) => ctx.io.servoWrite(await ctx.pin(), ctx.field('STATE') === 'CLOSE' ? 20 : 90)),
+  robot_stop: statement(async (ctx) => {
+    const pins = motorPins(ctx);
+    await motorStop(ctx, pins, 'A');
+    await motorStop(ctx, pins, 'B');
+  }),
   tariro_motor_stop: statement(async (ctx) => {
     const pins = motorPins(ctx);
     const m = ctx.field('MOTOR');
@@ -246,7 +288,9 @@ export const sensorsLive: Record<string, LiveHandler> = {
   sensor_ultrasonic_cm: value(async (ctx) => {
     const trig = await ctx.pin('TRIG');
     const echo = await ctx.pin('ECHO');
-    if (!ctx.io.distanceCm) ctx.fail('Live mode cannot read an ultrasonic sensor (Firmata cannot time its echo). Use Upload, or the simulator.');
+    // A real board with the Tariro live firmware times the echo itself.
+    if (ctx.io.ultrasonicCm) return ctx.io.ultrasonicCm(trig, echo);
+    if (!ctx.io.distanceCm) ctx.fail('Live mode cannot read an ultrasonic sensor with this firmware (StandardFirmata cannot time its echo). Install the Tariro live firmware, or use Upload or the simulator.');
     // The trigger pulse leaves TRIG LOW; ECHO is an input.
     await ctx.io.digitalWrite(trig, false);
     await ctx.io.digitalRead(echo, false);

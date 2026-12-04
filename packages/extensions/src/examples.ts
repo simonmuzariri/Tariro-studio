@@ -182,5 +182,7 @@ import { KIT_EXAMPLES } from './examples-kits.js';
 import { ROBOTICS_EXAMPLES } from './examples-robotics.js';
 import { AI_EXAMPLES, AUTONOMY_EXAMPLES } from './examples-ai.js';
 import { DEBUG_EXAMPLES } from './examples-debug.js';
+import { SMART_EXAMPLES } from './examples-smart.js';
+import { VISION_EXAMPLES } from './examples-vision.js';
 
-export const EXAMPLES: ExampleProject[] = [blink, tariroMotors, nightLight, ...KIT_EXAMPLES, ...ROBOTICS_EXAMPLES, ...AUTONOMY_EXAMPLES, ...AI_EXAMPLES, ...DEBUG_EXAMPLES];
+export const EXAMPLES: ExampleProject[] = [blink, tariroMotors, nightLight, ...KIT_EXAMPLES, ...ROBOTICS_EXAMPLES, ...AUTONOMY_EXAMPLES, ...AI_EXAMPLES, ...SMART_EXAMPLES, ...VISION_EXAMPLES, ...DEBUG_EXAMPLES];

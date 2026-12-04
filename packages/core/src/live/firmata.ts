@@ -6,6 +6,8 @@
  * Protocol reference: https://github.com/firmata/protocol (protocol version 2.5+).
  */
 
+import { SENSOR_KIND, TARIRO_FIRMATA_NAME, TARIRO_SENSOR } from './tariroFirmata.js';
+
 export const FIRMATA = {
   DIGITAL_MESSAGE: 0x90,
   REPORT_ANALOG: 0xc0,
@@ -35,7 +37,9 @@ export type FirmataMessage =
   | { type: 'analog'; channel: number; value: number }
   | { type: 'digital'; port: number; mask: number }
   | { type: 'analog-mapping'; channels: number[] }
-  | { type: 'string'; text: string };
+  | { type: 'string'; text: string }
+  /** The Tariro live firmware's sensor reply (see tariroFirmata.ts). */
+  | { type: 'sensor'; kind: number; pin: number; value: number };
 
 const pairs = (data: number[]): string => {
   let out = '';
@@ -97,6 +101,7 @@ export class FirmataParser {
     if (cmd === FIRMATA.REPORT_FIRMWARE && rest.length >= 2) return { type: 'firmware', major: rest[0]!, minor: rest[1]!, name: pairs(rest.slice(2)) };
     if (cmd === FIRMATA.ANALOG_MAPPING_RESPONSE) return { type: 'analog-mapping', channels: rest };
     if (cmd === FIRMATA.STRING_DATA) return { type: 'string', text: pairs(rest) };
+    if (cmd === TARIRO_SENSOR && rest.length >= 6) return { type: 'sensor', kind: rest[0]!, pin: rest[1]!, value: rest.slice(2, 6).reduce((v, b, i) => v + (b & 0x7f) * 2 ** (7 * i), 0) };
     return undefined;
   }
 }
@@ -115,6 +120,8 @@ export interface LiveBoard {
   analogPin(channel: number): Promise<number | undefined>;
   /** An HC-SR04's reading in cm (0 = no echo). The simulator has it; Firmata cannot time an echo. */
   distanceCm?(trig: number, echo: number): number;
+  /** The same, read from a real board running the Tariro live firmware (it times the echo itself). */
+  ultrasonicCm?(trig: number, echo: number): Promise<number>;
   /** Bytes written over I²C to `address` (the simulator's LCD); false when nothing answered. */
   i2cWrite?(address: number, bytes: number[]): boolean;
   /** How long a TCS3200's OUT on `pin` stays LOW in one period, µs (0 = no pulse), as pulseIn measures it. */
@@ -138,6 +145,8 @@ export class FirmataBoard implements LiveBoard {
   private readonly reportingPorts = new Set<number>();
   private readonly analogValues = new Map<number, number>();
   private readonly reportingChannels = new Set<number>();
+  /** The Tariro firmware's latest sensor replies, by "kind:pin" (the kind is 0x7F when the pin cannot do it). */
+  private readonly sensorReplies = new Map<string, { kind: number; value: number }>();
   /** Index = pin, value = analog channel or 127. */
   private mapping: number[] | undefined;
   firmware: { name: string; version: string } | undefined;
@@ -153,6 +162,7 @@ export class FirmataBoard implements LiveBoard {
       else if (m.type === 'analog') this.analogValues.set(m.channel, m.value);
       else if (m.type === 'digital') this.digitalPorts.set(m.port, m.mask);
       else if (m.type === 'analog-mapping') this.mapping = m.channels;
+      else if (m.type === 'sensor') this.sensorReplies.set(`${m.kind === SENSOR_KIND.unsupported ? SENSOR_KIND.encoder : m.kind}:${m.pin}`, { kind: m.kind, value: m.value });
     }
   }
 
@@ -266,5 +276,39 @@ export class FirmataBoard implements LiveBoard {
     const v = await this.until(() => this.analogValues.get(channel), this.timing.replyMs);
     if (v === undefined) throw new FirmataError('The board did not answer. Check the USB cable.');
     return v;
+  }
+
+  /** Whether the board runs the Tariro live firmware (it can time an ultrasonic echo and count encoder pulses). */
+  get hasSensors(): boolean {
+    return !!this.firmware?.name.replace(/\.ino$/, '').endsWith(TARIRO_FIRMATA_NAME);
+  }
+
+  private async sensor(kind: number, pin: number, ...args: number[]): Promise<{ kind: number; value: number }> {
+    if (!this.hasSensors) throw new FirmataError('Reading this sensor live needs the Tariro live firmware on the board (an update of the live firmware). Install it, then try again.');
+    const key = `${kind}:${pin}`;
+    this.sensorReplies.delete(key);
+    await this.send(FIRMATA.START_SYSEX, TARIRO_SENSOR, kind, pin, ...args, FIRMATA.END_SYSEX);
+    const reply = await this.until(() => this.sensorReplies.get(key), this.timing.replyMs);
+    if (!reply) throw new FirmataError('The board did not answer. Check the USB cable.');
+    return reply;
+  }
+
+  /** An HC-SR04's distance in mm, timed by the board (0 = no echo: nothing within about 4 m). */
+  async ultrasonicMm(trig: number, echo: number): Promise<number> {
+    this.checkPin(trig);
+    this.checkPin(echo);
+    // The firmware sets these pins' modes itself.
+    this.modes.delete(trig);
+    this.modes.delete(echo);
+    return (await this.sensor(SENSOR_KIND.ultrasonic, trig, echo)).value;
+  }
+
+  /** A wheel encoder's pulses on an interrupt pin, counted by the board since the pin was first read. */
+  async encoderCount(pin: number): Promise<number> {
+    this.checkPin(pin);
+    this.modes.delete(pin);
+    const r = await this.sensor(SENSOR_KIND.encoder, pin);
+    if (r.kind === SENSOR_KIND.unsupported) throw new FirmataError(`Pin ${pin} cannot count encoder pulses: use an interrupt pin (2 or 3 on the Tariro and Uno).`);
+    return r.value;
   }
 }

@@ -14,6 +14,7 @@ import { mlExtension } from './ml-blocks.js';
 export { coreExtension, ioExtension, tariroBoardExtension, basicExtension, sensorsExtension, actuatorsExtension, displaysExtension, communicationExtension, iotExtension };
 export { registerBlockly, buildToolbox } from './blockly.js';
 export { EXAMPLES, type ExampleProject } from './examples.js';
+export { AI_CAR_TASKS, type AiCarTask } from './examples-smart.js';
 export { deriveCircuit, type DerivedCircuit, type WiringStep } from './circuit.js';
 export { compileVm, runsTariroVm, type VmCompileResult, type VmProblem } from './vm.js';
 export { mlContext, mlExtension } from './ml-blocks.js';

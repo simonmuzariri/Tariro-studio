@@ -26,6 +26,8 @@ export const remoteBoard: LiveBoard = (() => {
     digitalRead: async (pin, pullup) => (await io({ op: 'digitalRead', pin, pullup })) === 1,
     analogRead: async (channel) => (await io({ op: 'analogRead', channel })) ?? 0,
     analogPin: async (channel) => (await io({ op: 'analogPin', channel })) ?? undefined,
+    // The Tariro live firmware times the echo on the board (mm → cm, like the uploaded program's reading).
+    ultrasonicCm: async (trig, echo) => ((await io({ op: 'ultrasonic', trig, echo })) ?? 0) / 10,
   };
 })();
 
@@ -127,6 +129,16 @@ export function useLive({ log, onBlock, mirror }: Options) {
       return false;
     }
     log(connected.message, 'info');
+    // Ultrasonic and encoder readings need the Tariro live firmware (a board may still have StandardFirmata): offer the update.
+    if (/"type":"(sensor_ultrasonic_cm|enc_read)"/.test(JSON.stringify(workspace)) && !connected.message.includes('Tariro live firmware')) {
+      await window.studio.live.disconnect(false);
+      const message = 'This program reads an ultrasonic sensor or wheel encoders: live mode needs the Tariro live firmware on the board for that.';
+      setPhase('idle');
+      setStatus({ ok: false, message });
+      log(message, 'stderr');
+      setNeedsFirmware(port);
+      return false;
+    }
 
     let pending = '';
     let lastBlock: string | null = null;

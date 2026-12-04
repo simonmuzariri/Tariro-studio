@@ -116,7 +116,7 @@ export class LiveService {
     this.safety.heartbeat(Date.now()); // the watchdog starts now
     // Firmata reports the sketch file name; ours is compiled as "sketch.ino".
     const sketch = firmware.name.replace(/\.ino$/, '');
-    const name = `${sketch === 'sketch' ? 'StandardFirmata' : sketch} ${firmware.version}`;
+    const name = `${sketch === 'sketch' ? 'StandardFirmata' : sketch === 'TariroFirmata' ? 'Tariro live firmware' : sketch} ${firmware.version}`;
     this.events.state({ connected: true, port: path, firmware: name });
     return { ok: true, needsFirmware: false, message: `Connected to ${name} on ${path}.` };
   }
@@ -168,6 +168,10 @@ export class LiveService {
           return { value: await board.analogRead(op.channel) };
         case 'analogPin':
           return { value: (await board.analogPin(op.channel)) ?? null };
+        case 'ultrasonic':
+          return { value: await board.ultrasonicMm(op.trig, op.echo) };
+        case 'encoder':
+          return { value: await board.encoderCount(op.pin) };
       }
     } catch (err) {
       return { error: err instanceof Error ? err.message : String(err) };

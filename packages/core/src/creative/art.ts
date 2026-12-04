@@ -59,6 +59,16 @@ const butterfly = (open: boolean) =>
       `<ellipse cx="36" cy="50" rx="8" ry="10" fill="#ff6bb5" stroke="#3d434f" stroke-width="3"/><ellipse cx="52" cy="50" rx="8" ry="10" fill="#ff6bb5" stroke="#3d434f" stroke-width="3"/>`) +
   `<rect x="40" y="14" width="8" height="46" rx="4" fill="#3d434f"/><path d="M42 14 Q36 4 30 4 M46 14 Q52 4 58 4" fill="none" stroke="#3d434f" stroke-width="2.5" stroke-linecap="round"/>`;
 
+/** A robot car seen from above, facing right (direction 90). `lights`: headlights on. */
+const car = (lights: boolean) =>
+  (lights ? `<path d="M96 22 L120 8 V64 L96 50 Z" fill="#fff6b0" opacity="0.75"/>` : '') +
+  `<rect x="14" y="4" width="26" height="12" rx="4" fill="#2b2f36"/><rect x="62" y="4" width="26" height="12" rx="4" fill="#2b2f36"/>` +
+  `<rect x="14" y="56" width="26" height="12" rx="4" fill="#2b2f36"/><rect x="62" y="56" width="26" height="12" rx="4" fill="#2b2f36"/>` +
+  `<rect x="6" y="12" width="90" height="48" rx="10" fill="#e50914" stroke="#3d434f" stroke-width="3"/>` +
+  `<rect x="24" y="22" width="34" height="28" rx="4" fill="#1f6f43" stroke="#3d434f" stroke-width="2"/>` +
+  `<circle cx="70" cy="36" r="5" fill="#ffd166"/><rect x="86" y="20" width="8" height="32" rx="3" fill="#d9dde3" stroke="#3d434f" stroke-width="2"/>` +
+  `<circle cx="96" cy="26" r="3" fill="${lights ? '#fff6b0' : '#c7ccd4'}"/><circle cx="96" cy="46" r="3" fill="${lights ? '#fff6b0' : '#c7ccd4'}"/>`;
+
 export const COSTUMES: Costume[] = [
   ...TARIRO_COSTUMES,
   { id: 'tari-a', name: 'Robot', character: 'Robot', width: 96, height: 114, svg: svg(96, 114, tariBody('<path d="M72 70 Q84 78 82 92" fill="none" stroke="#3d434f" stroke-width="5" stroke-linecap="round"/>')) },
@@ -69,6 +79,29 @@ export const COSTUMES: Costume[] = [
   { id: 'fish-b', name: 'Fish swish', character: 'Fish', width: 98, height: 54, svg: svg(98, 54, fish(8)) },
   { id: 'butterfly-a', name: 'Butterfly', character: 'Butterfly', width: 88, height: 64, svg: svg(88, 64, butterfly(true)) },
   { id: 'butterfly-b', name: 'Butterfly flap', character: 'Butterfly', width: 88, height: 64, svg: svg(88, 64, butterfly(false)) },
+  { id: 'car-a', name: 'Robot car', character: 'Robot car', width: 122, height: 72, svg: svg(122, 72, car(false)) },
+  { id: 'car-b', name: 'Robot car lights', character: 'Robot car', width: 122, height: 72, svg: svg(122, 72, car(true)) },
+  {
+    id: 'cone',
+    name: 'Cone',
+    character: 'Cone',
+    width: 44,
+    height: 52,
+    svg: svg(44, 52, `<path d="M22 3 L36 44 H8 Z" fill="#ff7a1a" stroke="#3d434f" stroke-width="3" stroke-linejoin="round"/><path d="M15 24 H29 M12 33 H32" stroke="#fff" stroke-width="4"/><rect x="3" y="43" width="38" height="7" rx="2" fill="#3d434f"/>`),
+  },
+  {
+    id: 'race-flag',
+    name: 'Race flag',
+    character: 'Race flag',
+    width: 60,
+    height: 70,
+    svg: svg(
+      60,
+      70,
+      `<path d="M8 4 V68" stroke="#3d434f" stroke-width="4" stroke-linecap="round"/><rect x="10" y="6" width="44" height="30" fill="#fff" stroke="#3d434f" stroke-width="2"/>` +
+        [0, 1, 2, 3].flatMap((c) => [0, 1, 2].map((r) => ((c + r) % 2 ? '' : `<rect x="${10 + c * 11}" y="${6 + r * 10}" width="11" height="10" fill="#1d2129"/>`))).join(''),
+    ),
+  },
   {
     id: 'ball',
     name: 'Ball',
@@ -191,6 +224,26 @@ export const BACKDROPS: Backdrop[] = [
         `<g font-family="sans-serif" font-size="11" fill="#6b7280"><text x="244" y="14">y 180</text><text x="244" y="354">y -180</text><text x="4" y="176">x -240</text><text x="440" y="176">x 240</text><text x="244" y="176">0</text></g>`,
     ),
   },
+  {
+    id: 'race-track',
+    name: 'Race track',
+    svg: bd(
+      `<rect width="${W}" height="${H}" fill="#5fae55"/>` +
+        `<rect x="40" y="40" width="400" height="280" rx="140" fill="#3a3f47"/><rect x="110" y="110" width="260" height="140" rx="70" fill="#5fae55"/>` +
+        `<rect x="75" y="75" width="330" height="210" rx="105" fill="none" stroke="#fff" stroke-width="3" stroke-dasharray="16 14"/>` +
+        Array.from({ length: 6 }, (_, i) => `<rect x="${226 + (i % 2) * 14}" y="${250 + Math.floor(i / 2) * 23}" width="14" height="23" fill="${((i % 2) + Math.floor(i / 2)) % 2 ? '#1d2129' : '#fff'}"/>`).join(''),
+    ),
+  },
+  {
+    id: 'arena',
+    name: 'Robot arena',
+    svg: bd(
+      `<rect width="${W}" height="${H}" fill="#f3f1ea"/><rect x="12" y="12" width="${W - 24}" height="${H - 24}" fill="none" stroke="#1d2129" stroke-width="6"/>` +
+        `<rect x="24" y="24" width="96" height="96" fill="#e5323a" opacity="0.85"/><rect x="${W - 120}" y="${H - 120}" width="96" height="96" fill="#3fae5a" opacity="0.85"/>` +
+        `<circle cx="240" cy="180" r="56" fill="none" stroke="#1d2129" stroke-width="4"/><path d="M240 24 V336 M24 180 H456" stroke="#1d2129" stroke-width="2" stroke-dasharray="8 10"/>` +
+        `<g font-family="sans-serif" font-size="14" font-weight="700" fill="#fff"><text x="46" y="76">PICK</text><text x="${W - 104}" y="${H - 64}">PLACE</text></g>`,
+    ),
+  },
 ];
 
 export interface SoundInfo {
@@ -210,6 +263,9 @@ export const SOUNDS: SoundInfo[] = [
   { id: 'drum', name: 'drum', seconds: 0.3 },
   { id: 'chime', name: 'chime', seconds: 0.9 },
   { id: 'win', name: 'win', seconds: 0.8 },
+  { id: 'engine', name: 'engine', seconds: 1 },
+  { id: 'horn', name: 'horn', seconds: 0.5 },
+  { id: 'whoosh', name: 'whoosh', seconds: 0.45 },
 ];
 
 export const costumeById = (id: string): Costume | undefined => COSTUMES.find((c) => c.id === id);

@@ -3,11 +3,12 @@
  * is a placeholder (`confirmed: false`, IDE_DESIGN.md D3) the generated sketch carries a #warning
  * and every motor block shows a warning in the IDE.
  */
-import { ORDER, type EmitContext, type Emitter, type ExtensionManifest } from '@tariro-studio/core';
+import { interruptPins, ORDER, type EmitContext, type Emitter, type ExtensionManifest } from '@tariro-studio/core';
 import { dropdown, num, pinArg, pinField, pinMode, valueIn } from './util.js';
 import { DRIVE_MOVES, tariroLive } from './live.js';
 import { distanceHelper } from './sensors.js';
 import { encoderRuntime } from './basic.js';
+import { servoInstance } from './actuators.js';
 
 const MOTOR_OPTIONS = [
   ['A (left)', 'A'],
@@ -22,8 +23,13 @@ const MOVE_OPTIONS: Array<[string, string]> = [
   ['spin left', 'SPIN_LEFT'],
   ['spin right', 'SPIN_RIGHT'],
 ];
-const STATEMENT = { inputsInline: true, previousStatement: null, nextStatement: null };
+const STATEMENT = {
+  inputsInline: true,
+  previousStatement: null,
+  nextStatement: null,
+};
 const AUTO = 'tariro_blocks';
+const SMART = 'tariro_blocks';
 
 const blocks: ExtensionManifest['blocks'] = [
   {
@@ -35,6 +41,111 @@ const blocks: ExtensionManifest['blocks'] = [
       ...STATEMENT,
       style: 'tariro_blocks',
       tooltip: 'Drive the Tariro robot with both motors (A is the left wheel, B the right). Turns slow one wheel; spins run the wheels in opposite directions.',
+    },
+  },
+  // ───────── smart driving: the beginner's moves, balanced by the wheel encoders when the robot has them ─────────
+  {
+    type: 'robot_setup',
+    json: {
+      type: 'robot_setup',
+      message0: 'my robot %1 wheel encoders',
+      args0: [
+        dropdown('HAS', [
+          ['has', 'YES'],
+          ['has no', 'NO'],
+        ]),
+      ],
+      message1: 'left encoder on pin %1 right encoder on pin %2',
+      args1: [pinArg('digital', '2', 'LEFT'), pinArg('digital', '3', 'RIGHT')],
+      message2: 'slots in each disc %1 wheels %2 mm across, %3 cm apart',
+      args2: [valueIn('SLOTS', 'Number'), valueIn('WHEEL', 'Number'), valueIn('TRACK', 'Number')],
+      inputsInline: true,
+      previousStatement: null,
+      nextStatement: null,
+      style: SMART,
+      tooltip:
+        'Put this at the start. Say whether your robot has wheel encoders (a slotted disc and a light gate on each wheel) and where they are wired. With encoders, the move and turn blocks measure each wheel and keep the robot driving straight and turning the right amount. Without them, they drive by time.',
+    },
+  },
+  {
+    type: 'robot_move',
+    json: {
+      type: 'robot_move',
+      message0: 'move %1 %2 %3 at %4 %% speed',
+      args0: [
+        dropdown('DIR', [
+          ['forward', 'FORWARD'],
+          ['backward', 'BACKWARD'],
+        ]),
+        valueIn('AMOUNT', 'Number'),
+        dropdown('UNIT', [
+          ['cm', 'CM'],
+          ['seconds', 'SECONDS'],
+        ]),
+        valueIn('SPEED', 'Number'),
+      ],
+      ...STATEMENT,
+      style: SMART,
+      tooltip:
+        'Drives in a straight line, then stops. With wheel encoders the robot measures both wheels and slows the one that gets ahead, so it goes straight and stops at the distance. Without encoders the distance is a guess from the speed.',
+    },
+  },
+  {
+    type: 'robot_turn',
+    json: {
+      type: 'robot_turn',
+      message0: 'turn %1 %2 degrees at %3 %% speed',
+      args0: [
+        dropdown('DIR', [
+          ['right', 'RIGHT'],
+          ['left', 'LEFT'],
+        ]),
+        valueIn('DEG', 'Number'),
+        valueIn('SPEED', 'Number'),
+      ],
+      ...STATEMENT,
+      style: SMART,
+      tooltip:
+        'Turns on the spot (one wheel forward, the other backward), then stops. With wheel encoders it measures how far the wheels went, so 90 degrees is a right angle. Without encoders the angle is a guess from the speed.',
+    },
+  },
+  {
+    type: 'robot_go',
+    json: {
+      type: 'robot_go',
+      message0: 'keep moving %1 at %2 %% speed',
+      args0: [
+        dropdown('DIR', [
+          ['forward', 'FORWARD'],
+          ['backward', 'BACKWARD'],
+        ]),
+        valueIn('SPEED', 'Number'),
+      ],
+      ...STATEMENT,
+      style: SMART,
+      tooltip:
+        'Starts driving and keeps going until "stop the robot" or another move. With wheel encoders the wheels are kept balanced all the time (also while the program waits), so the robot drives straight.',
+    },
+  },
+  {
+    type: 'robot_stop',
+    json: {
+      type: 'robot_stop',
+      message0: 'stop the robot',
+      ...STATEMENT,
+      style: SMART,
+      tooltip: 'Stops both wheels.',
+    },
+  },
+  {
+    type: 'robot_gripper',
+    json: {
+      type: 'robot_gripper',
+      message0: '%1 the gripper on pin %2',
+      args0: [dropdown('STATE', [['open', 'OPEN'], ['close', 'CLOSE']]), pinArg('pwm', '9')],
+      ...STATEMENT,
+      style: SMART,
+      tooltip: 'A gripper (claw) worked by a servo. Open turns the servo to 90°, close to 20°; if your gripper is different, use "set servo" with your own angles.',
     },
   },
   // ───────── autonomy (Phase 5c): Upload mode, they use sensor timing the live link cannot give ─────────
@@ -285,7 +396,207 @@ function autonomyHelpers(ctx: EmitContext): void {
   });
 }
 
+/** The gripper's servo angles (open, closed). */
+export const GRIPPER = { open: 90, close: 20 };
+
+/** Without encoders, how far the robot goes in a second at full power: a TT gear motor's 65 mm wheel at about 2.5 turns a second. */
+export const ROBOT_CM_PER_SECOND = 50;
+/** How hard the smart moves correct: % of power per cm one wheel is ahead of the other. */
+export const ROBOT_BALANCE_GAIN = 8;
+
+/** The smart-driving runtime (C++): straight moves and turns, balanced by the wheel encoders when the robot has them. */
+function smartDriving(ctx: EmitContext): void {
+  encoderRuntime(ctx);
+  ctx.contribute({
+    section: 'globals',
+    key: 'robot:state',
+    priority: 31,
+    code: [
+      '// Smart driving: does the robot have wheel encoders (set by "my robot has wheel encoders")?',
+      'bool tariroRobotEncoders = false;',
+      'double tariroRobotTrackCm = 12.6;',
+      '// "keep moving": the way it is going (1 forward, -1 backward, 0 not) and the counts it started from.',
+      'int8_t tariroRobotDir = 0;',
+      'double tariroRobotSpeed = 0;',
+      'long tariroRobotFrom[2] = {0, 0};',
+      'volatile bool tariroRobotBusy = false;',
+    ].join('\n'),
+  });
+  ctx.contribute({
+    section: 'functions',
+    key: 'robot:fn',
+    priority: 32,
+    code: [
+      '// How far a wheel has gone (cm) since its count was `from`, whichever way it turned.',
+      'double tariroRobotCm(uint8_t i, long from) {',
+      '  return labs(tariroEncoderCount(i) - from) / tariroEncoders[i].countsPerTurn * tariroEncoderCircumference(i);',
+      '}',
+      '',
+      '// One balancing step: the wheel that is ahead slows down and the other speeds up (P control),',
+      '// so both wheels travel the same distance and the robot keeps a straight line.',
+      'void tariroRobotBalance(bool leftForward, bool rightForward, double speed, long fromA, long fromB) {',
+      '  double ahead = tariroRobotCm(0, fromA) - tariroRobotCm(1, fromB);',
+      `  tariroMotor('A', leftForward, constrain(speed - ahead * ${ROBOT_BALANCE_GAIN}.0, 0.0, 100.0));`,
+      `  tariroMotor('B', rightForward, constrain(speed + ahead * ${ROBOT_BALANCE_GAIN}.0, 0.0, 100.0));`,
+      '}',
+      '',
+      'void tariroRobotStop() {',
+      '  tariroRobotDir = 0;',
+      "  tariroMotorStop('A');",
+      "  tariroMotorStop('B');",
+      '}',
+      '',
+      '// Without encoders: how long a distance takes at this speed (ms).',
+      'double tariroRobotTimeFor(double cm, double speed) {',
+      `  return cm / (${ROBOT_CM_PER_SECOND}.0 * constrain(speed, 1.0, 100.0) / 100.0) * 1000.0;`,
+      '}',
+      '',
+      '// Move straight for a distance (cm) or a time (seconds), then stop.',
+      'void tariroRobotMove(bool forward, double amount, bool seconds, double speed) {',
+      '  tariroRobotDir = 0;',
+      '  long fromA = tariroEncoderCount(0), fromB = tariroEncoderCount(1);',
+      '  unsigned long start = millis();',
+      '  // With encoders a distance ends when it is measured (or after 15 s, if a wheel is stuck).',
+      '  double limit = seconds ? amount * 1000.0 : tariroRobotEncoders ? 15000.0 : tariroRobotTimeFor(amount, speed);',
+      '  while (millis() - start < limit) {',
+      '    if (tariroRobotEncoders) {',
+      '      if (!seconds && (tariroRobotCm(0, fromA) + tariroRobotCm(1, fromB)) / 2.0 >= amount) break;',
+      '      tariroRobotBalance(forward, forward, speed, fromA, fromB);',
+      '    } else {',
+      "      tariroMotor('A', forward, speed);",
+      "      tariroMotor('B', forward, speed);",
+      '    }',
+      '    delay(10);',
+      '  }',
+      '  tariroRobotStop();',
+      '}',
+      '',
+      '// Turn on the spot: each wheel goes the same arc of the circle the wheels make, one forward and one back.',
+      'void tariroRobotTurn(bool left, double degrees, double speed) {',
+      '  tariroRobotDir = 0;',
+      '  double arc = 3.14159265 * tariroRobotTrackCm * fabs(degrees) / 360.0;',
+      '  long fromA = tariroEncoderCount(0), fromB = tariroEncoderCount(1);',
+      '  unsigned long start = millis();',
+      '  double limit = tariroRobotEncoders ? 10000.0 : tariroRobotTimeFor(arc, speed);',
+      '  while (millis() - start < limit) {',
+      '    if (tariroRobotEncoders) {',
+      '      if ((tariroRobotCm(0, fromA) + tariroRobotCm(1, fromB)) / 2.0 >= arc) break;',
+      '      tariroRobotBalance(!left, left, speed, fromA, fromB);',
+      '    } else {',
+      "      tariroMotor('A', !left, speed);",
+      "      tariroMotor('B', left, speed);",
+      '    }',
+      '    delay(5);',
+      '  }',
+      '  tariroRobotStop();',
+      '}',
+      '',
+      '// "keep moving": one balancing step now and then (it runs while the program waits, too).',
+      'void tariroRobotService() {',
+      '  if (tariroRobotBusy || !tariroRobotEncoders || tariroRobotDir == 0) return;',
+      '  static unsigned long last = 0;',
+      '  unsigned long now = millis();',
+      '  if (now - last < 20) return;',
+      '  last = now;',
+      '  tariroRobotBusy = true;',
+      '  tariroRobotBalance(tariroRobotDir > 0, tariroRobotDir > 0, tariroRobotSpeed, tariroRobotFrom[0], tariroRobotFrom[1]);',
+      '  tariroRobotBusy = false;',
+      '}',
+      '',
+      'void tariroRobotKeepMoving(bool forward, double speed) {',
+      '  int8_t dir = forward ? 1 : -1;',
+      '  if (tariroRobotDir != dir) {',
+      '    tariroRobotFrom[0] = tariroEncoderCount(0);',
+      '    tariroRobotFrom[1] = tariroEncoderCount(1);',
+      '  }',
+      '  tariroRobotDir = dir;',
+      '  tariroRobotSpeed = speed;',
+      "  tariroMotor('A', forward, speed);",
+      "  tariroMotor('B', forward, speed);",
+      '}',
+      '',
+      '#if defined(ARDUINO_ARCH_AVR)',
+      '// delay() calls yield() while it waits: keep the wheels balanced then too.',
+      'void yield() { tariroRobotService(); }',
+      '#endif',
+    ].join('\n'),
+  });
+}
+
+/** Called by every smart move: it also balances a "keep moving" robot on boards whose delay() cannot. */
+const service = (ctx: EmitContext, code: string) => {
+  smartDriving(ctx);
+  return code;
+};
+
 const emitters: Record<string, Emitter> = {
+  robot_setup: {
+    kind: 'statement',
+    emit: (ctx) => {
+      if (!motorSupport(ctx)) return '// (skipped: no motor driver on this board)';
+      smartDriving(ctx);
+      const track = ctx.value('TRACK', ORDER.ASSIGNMENT, '12.6');
+      if (ctx.field('HAS') === 'NO') return `tariroRobotEncoders = false;\ntariroRobotTrackCm = ${track};`;
+      const [l, r] = [pinField(ctx, 'digital', 'LEFT'), pinField(ctx, 'digital', 'RIGHT')];
+      const capable = interruptPins(ctx.board).map(String);
+      for (const pin of [l, r])
+        if (!capable.includes(pin)) ctx.warn(`Pin ${pin} cannot count encoder pulses on ${ctx.board.name}. Wire the encoders to ${capable.slice(0, 6).join(', ')}${capable.length > 6 ? '…' : ''}.`);
+      if (l === r) ctx.warn('The left and right encoders need two different pins.');
+      pinMode(ctx, l, 'INPUT_PULLUP');
+      pinMode(ctx, r, 'INPUT_PULLUP');
+      const slots = ctx.value('SLOTS', ORDER.COMMA, '20');
+      const wheel = ctx.value('WHEEL', ORDER.COMMA, '65');
+      return [
+        '// Wheel encoders: one pulse per slot of each disc (single channel).',
+        `tariroEncoderBegin(0, ${l}, ${l}, false);`,
+        `tariroEncoderBegin(1, ${r}, ${r}, false);`,
+        `tariroEncoderResolution(0, ${slots}, 1, ${wheel});`,
+        `tariroEncoderResolution(1, ${slots}, 1, ${wheel});`,
+        `tariroRobotTrackCm = ${track};`,
+        'tariroRobotEncoders = true;',
+      ].join('\n');
+    },
+  },
+  robot_move: {
+    kind: 'statement',
+    emit: (ctx) => {
+      if (!motorSupport(ctx)) return '// (skipped: no motor driver on this board)';
+      return service(
+        ctx,
+        `tariroRobotMove(${ctx.field('DIR') !== 'BACKWARD'}, ${ctx.value('AMOUNT', ORDER.COMMA, '20')}, ${ctx.field('UNIT') === 'SECONDS'}, ${ctx.value('SPEED', ORDER.COMMA, '50')});`,
+      );
+    },
+  },
+  robot_turn: {
+    kind: 'statement',
+    emit: (ctx) => {
+      if (!motorSupport(ctx)) return '// (skipped: no motor driver on this board)';
+      return service(ctx, `tariroRobotTurn(${ctx.field('DIR') === 'LEFT'}, ${ctx.value('DEG', ORDER.COMMA, '90')}, ${ctx.value('SPEED', ORDER.COMMA, '40')});`);
+    },
+  },
+  robot_go: {
+    kind: 'statement',
+    emit: (ctx) => {
+      if (!motorSupport(ctx)) return '// (skipped: no motor driver on this board)';
+      // Inside a loop it is called again and again: each call is also a balancing step.
+      return service(ctx, `tariroRobotKeepMoving(${ctx.field('DIR') !== 'BACKWARD'}, ${ctx.value('SPEED', ORDER.COMMA, '50')});\ntariroRobotService();`);
+    },
+  },
+  robot_stop: {
+    kind: 'statement',
+    emit: (ctx) => {
+      if (!motorSupport(ctx)) return '// (skipped: no motor driver on this board)';
+      return service(ctx, 'tariroRobotStop();');
+    },
+  },
+  robot_gripper: {
+    kind: 'statement',
+    emit: (ctx) => {
+      const name = servoInstance(ctx);
+      const angle = ctx.field('STATE') === 'CLOSE' ? GRIPPER.close : GRIPPER.open;
+      return `${name}_angle = ${angle};\n${name}.write(${angle});`;
+    },
+  },
   tariro_drive: {
     kind: 'statement',
     emit: (ctx) => {
@@ -412,12 +723,56 @@ export const tariroBoardExtension: ExtensionManifest = {
         { kind: 'block', type: 'tariro_drive', inputs: { SPEED: num(60) } },
         { kind: 'block', type: 'tariro_motor_run', inputs: { SPEED: num(60) } },
         { kind: 'block', type: 'tariro_motor_stop' },
+        { kind: 'label', text: 'Smart driving (straight with wheel encoders)' },
+        {
+          kind: 'block',
+          type: 'robot_setup',
+          inputs: { SLOTS: num(20), WHEEL: num(65), TRACK: num(12.6) },
+        },
+        {
+          kind: 'block',
+          type: 'robot_move',
+          inputs: { AMOUNT: num(30), SPEED: num(50) },
+        },
+        {
+          kind: 'block',
+          type: 'robot_turn',
+          inputs: { DEG: num(90), SPEED: num(40) },
+        },
+        { kind: 'block', type: 'robot_go', inputs: { SPEED: num(50) } },
+        { kind: 'block', type: 'robot_stop' },
+        { kind: 'block', type: 'robot_gripper' },
         { kind: 'label', text: 'Autonomy' },
-        { kind: 'block', type: 'auto_until_obstacle', level: 'intermediate', inputs: { SPEED: num(50), CM: num(20) } },
-        { kind: 'block', type: 'auto_follow_line', level: 'intermediate', inputs: { SPEED: num(40) } },
-        { kind: 'block', type: 'auto_drive_cm', level: 'advanced', inputs: { CM: num(50), SPEED: num(50) } },
-        { kind: 'block', type: 'auto_hold_speed', level: 'advanced', inputs: { RPM: num(60), MAX: num(80) } },
-        { kind: 'block', type: 'auto_turn_deg', level: 'advanced', inputs: { DEG: num(90), SPEED: num(40), TRACK: num(13) } },
+        {
+          kind: 'block',
+          type: 'auto_until_obstacle',
+          level: 'intermediate',
+          inputs: { SPEED: num(50), CM: num(20) },
+        },
+        {
+          kind: 'block',
+          type: 'auto_follow_line',
+          level: 'intermediate',
+          inputs: { SPEED: num(40) },
+        },
+        {
+          kind: 'block',
+          type: 'auto_drive_cm',
+          level: 'advanced',
+          inputs: { CM: num(50), SPEED: num(50) },
+        },
+        {
+          kind: 'block',
+          type: 'auto_hold_speed',
+          level: 'advanced',
+          inputs: { RPM: num(60), MAX: num(80) },
+        },
+        {
+          kind: 'block',
+          type: 'auto_turn_deg',
+          level: 'advanced',
+          inputs: { DEG: num(90), SPEED: num(40), TRACK: num(13) },
+        },
       ],
     },
   ],

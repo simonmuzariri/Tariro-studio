@@ -49,7 +49,15 @@ export interface StageBlockContext {
  * A board block in Stage mode (LEDs, buttons, motors…). It must not wait: outputs are queued to
  * the board and inputs return the latest reading, which the app keeps up to date.
  */
-export type StageBoardHandler = { kind: 'statement'; run(ctx: StageBlockContext): void } | { kind: 'value'; run(ctx: StageBlockContext): number | boolean | string };
+export type StageBoardHandler =
+  | { kind: 'statement'; run(ctx: StageBlockContext): void | StageBoardWait }
+  | { kind: 'value'; run(ctx: StageBlockContext): number | boolean | string };
+
+/** A board statement that takes time (drive for 2 seconds…): the script waits `ms`, then `then` runs (stop the motors…). */
+export interface StageBoardWait {
+  ms: number;
+  then?(): void;
+}
 
 export interface CreativeHooks {
   /** Board blocks the stage can run, by block type. */
@@ -482,7 +490,14 @@ export class CreativeRuntime {
 
       default: {
         const h = this.hooks.board?.[b.type];
-        if (h?.kind === 'statement') return void h.run(this.boardContext(s, b));
+        if (h?.kind === 'statement') {
+          const wait = h.run(this.boardContext(s, b));
+          if (wait) {
+            yield* this.waitMs(wait.ms);
+            wait.then?.();
+          }
+          return;
+        }
         this.report(s, b.id, `The block "${b.type}" cannot run on the stage.`);
       }
     }

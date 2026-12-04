@@ -26,7 +26,7 @@ import { blocklyTheme } from '../blockly/theme';
 import { keepPaletteOpen } from '../blockly/palette';
 import { registry } from '../registry';
 import type { ThemeName } from '../ui/theme';
-import { Octagon, Play, RotateCcw, Square, TriangleAlert } from '../ui/icons';
+import { Blocks as BlocksIcon, Drone as DroneIcon, Octagon, Play, RotateCcw, Square, TriangleAlert } from '../ui/icons';
 import { DroneScene } from './droneScene';
 import { TelloLink } from './telloLink';
 import { DroneCamera } from './DroneCamera';
@@ -154,6 +154,8 @@ export default function DroneStudio({ drone, onChange, theme, level, board }: Pr
   /** What the drone sees (its camera), with photos and recording. */
   const [cameraOpen, setCameraOpen] = useState(false);
   const [pilotBusy, setPilotBusy] = useState(false);
+  /** Phones: the blocks or the flight (the 3D view and controls), one at a time. */
+  const [phoneView, setPhoneView] = useState<'code' | 'flight'>('code');
   const pilotBusyRef = useRef(false);
   const [step, setStep] = useState(50);
   const [turnStep, setTurnStep] = useState(90);
@@ -491,8 +493,44 @@ export default function DroneStudio({ drone, onChange, theme, level, board }: Pr
   const pilotOff = pilotBusy || flying || !state.flying || !!replayUi;
 
   const distance = Math.hypot(state.x, state.y);
+  /** Phones show the blocks or the flight, one at a time (Fly goes to the flight). */
+  const showPhoneView = (v: 'code' | 'flight') => {
+    setPhoneView(v);
+    // Blockly measures itself when it is showing again.
+    if (v === 'code') requestAnimationFrame(() => ws.current && Blockly.svgResize(ws.current));
+  };
+  const busy = flying || state.flying;
   return (
-    <div className="drone-studio" data-testid="drone-studio">
+    <div className="drone-studio" data-view={phoneView} data-testid="drone-studio">
+      <div className="drone-phone-switch" role="tablist" aria-label="Show">
+        <button type="button" role="tab" aria-selected={phoneView === 'code'} className={phoneView === 'code' ? 'on' : ''} onClick={() => showPhoneView('code')} data-testid="drone-show-code">
+          <BlocksIcon className="icon sm" aria-hidden="true" />
+          Code
+        </button>
+        <button type="button" role="tab" aria-selected={phoneView === 'flight'} className={phoneView === 'flight' ? 'on' : ''} onClick={() => showPhoneView('flight')} data-testid="drone-show-flight">
+          <DroneIcon className="icon sm" aria-hidden="true" />
+          Flight
+        </button>
+        {busy ? (
+          <button type="button" className="drone-phone-go stop" onClick={stop} aria-label="Stop" data-testid="drone-phone-stop">
+            <Square className="icon sm" fill="currentColor" aria-hidden="true" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="drone-phone-go"
+            onClick={() => {
+              showPhoneView('flight');
+              void fly();
+            }}
+            disabled={pilotBusy}
+            aria-label="Fly"
+            data-testid="drone-phone-fly"
+          >
+            <Play className="icon sm" fill="currentColor" aria-hidden="true" />
+          </button>
+        )}
+      </div>
       <div className="drone-blocks" ref={blocksHost} />
       <section className="drone-side">
         <div className="drone-bar drone-target">

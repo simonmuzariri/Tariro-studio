@@ -15,17 +15,21 @@ describe('LiveService', () => {
     const states: Array<{ connected: boolean; firmware?: string }> = [];
     const live = new LiveService(mockBackend('firmata', (w) => writes.push(w)), { state: (s) => states.push(s) });
     const r = await live.connect('/dev/ttyMOCK0');
-    expect(r).toEqual({ ok: true, needsFirmware: false, message: 'Connected to StandardFirmata 2.5 on /dev/ttyMOCK0.' });
+    expect(r).toEqual({ ok: true, needsFirmware: false, message: 'Connected to Tariro live firmware 2.5 on /dev/ttyMOCK0.' });
     expect(live.connectedPort).toBe('/dev/ttyMOCK0');
     expect(await live.io({ op: 'digitalWrite', pin: 13, on: true })).toEqual({ value: null });
     expect(await live.io({ op: 'analogWrite', pin: 5, value: 153 })).toEqual({ value: null });
     expect(await live.io({ op: 'analogRead', channel: 0 })).toEqual({ value: 512 });
     expect(await live.io({ op: 'digitalRead', pin: 2, pullup: true })).toEqual({ value: 1 });
     expect(await live.io({ op: 'analogPin', channel: 1 })).toEqual({ value: 15 });
+    // The Tariro live firmware's sensors: the distance (mm) and an encoder's count.
+    expect(await live.io({ op: 'ultrasonic', trig: 12, echo: 13 })).toEqual({ value: 300 });
+    expect(await live.io({ op: 'encoder', pin: 2 })).toEqual({ value: 120 });
+    expect(await live.io({ op: 'encoder', pin: 7 })).toEqual({ error: expect.stringContaining('interrupt pin') });
     expect(writes).toEqual(['13=1', '5~153']);
     expect(await live.disconnect(true)).toBe(true);
     expect(states.map((s) => s.connected)).toEqual([true, false]);
-    expect(states[0]?.firmware).toBe('StandardFirmata 2.5');
+    expect(states[0]?.firmware).toBe('Tariro live firmware 2.5');
     expect(await live.io({ op: 'digitalWrite', pin: 13, on: true })).toEqual({ error: 'The board is not connected.' });
   });
 

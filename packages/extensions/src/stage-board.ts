@@ -16,6 +16,10 @@ export interface StageBoardIO {
   digitalRead(pin: number, pullup: boolean): boolean;
   /** The latest reading, 0–1023 (0 until the first one arrives). */
   analogRead(channel: number): number;
+  /** The latest HC-SR04 distance in cm (0 = no echo, or none yet). Boards with the Tariro live firmware only. */
+  ultrasonicCm?(trig: number, echo: number): number;
+  /** The latest pulse count of a wheel encoder on an interrupt pin. Boards with the Tariro live firmware only. */
+  encoderCount?(pin: number): number;
 }
 
 /** The board blocks that can run on the stage (the Stage mode toolbox offers only these). */
@@ -38,8 +42,26 @@ export const STAGE_BOARD_BLOCKS = [
   'tariro_motor_run',
   'tariro_motor_stop',
   'tariro_drive',
+  'robot_go',
+  'robot_stop',
+  'robot_move',
+  'robot_turn',
+  'robot_gripper',
+  // Read back from the robot (the Tariro live firmware times the echo and counts the pulses on the board).
+  'sensor_ultrasonic_cm',
+  'enc_setup',
+  'enc_config',
+  'enc_read',
+  'enc_reset',
 ] as const;
 
+/** Without encoders, how far the robot goes in a second at full power (as the uploaded program, tariro-board.ts). */
+const CM_PER_SECOND = 50;
+/** The wheels' distance apart (cm), for turns by time. */
+const TRACK_CM = 12.6;
+const driveMs = (cm: number, speed: number) => (cm / (CM_PER_SECOND * (Math.min(Math.max(speed, 1), 100) / 100))) * 1000;
+
+const ENCODER_INDEX: Record<string, number> = { LEFT: 0, RIGHT: 1, E1: 2, E2: 3 };
 const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
 
 class StagePinError extends Error {}
@@ -85,7 +107,71 @@ export function stageBoardHandlers(io: StageBoardIO, board: BoardDefinition): Re
     }
   };
 
+  // Encoders, as the uploaded program keeps them: left wheel, right wheel, encoder 1, encoder 2 (20 pulses a turn, 65 mm wheels).
+  const encoders = [0, 1, 2, 3].map(() => ({ pin: -1, ppr: 20, gear: 1, diameterMm: 65, quad: false, offset: 0, last: { count: 0, at: 0 }, perSecond: 0 }));
+  const encoderAt = (ctx: StageBlockContext) => encoders[ENCODER_INDEX[ctx.field('ENCODER')] ?? 0]!;
+  const needsFirmware = 'Reading it on the Stage needs the Tariro live firmware on the board.';
+  /** Pulses since the last reset, and pulses a second (from readings at least 100 ms apart). */
+  const pulses = (e: (typeof encoders)[number]) => {
+    if (e.pin < 0) throw new StagePinError('Set up the encoder first ("set up … encoder as … pin A …").');
+    if (!io.encoderCount) throw new StagePinError(`Encoders: ${needsFirmware}`);
+    const count = io.encoderCount(e.pin);
+    const now = Date.now();
+    if (now - e.last.at >= 100) {
+      if (e.last.at) e.perSecond = ((count - e.last.count) * 1000) / (now - e.last.at);
+      e.last = { count, at: now };
+    }
+    return count - e.offset;
+  };
+
   return {
+    sensor_ultrasonic_cm: value((ctx) => {
+      if (!io.ultrasonicCm) throw new StagePinError(`Ultrasonic sensor: ${needsFirmware}`);
+      return io.ultrasonicCm(pin(ctx, 'TRIG'), pin(ctx, 'ECHO'));
+    }),
+    enc_setup: statement((ctx) => {
+      const e = encoderAt(ctx);
+      e.pin = pin(ctx, 'PIN_A');
+      e.quad = ctx.field('KIND') !== 'SINGLE';
+      e.offset = io.encoderCount?.(e.pin) ?? 0;
+    }),
+    enc_config: statement((ctx) => {
+      const e = encoderAt(ctx);
+      e.ppr = Math.max(1, ctx.number('PPR', 20));
+      e.gear = Math.max(0.001, ctx.number('GEAR', 1));
+      e.diameterMm = Math.max(1, ctx.number('DIAMETER', 65));
+    }),
+    enc_reset: statement((ctx) => {
+      for (const e of ctx.field('ENCODER') === 'ALL' ? encoders : [encoderAt(ctx)]) if (e.pin >= 0) e.offset = io.encoderCount?.(e.pin) ?? e.offset;
+    }),
+    // The board counts one per pulse on pin A (it cannot tell the direction), so direction is "moving or not".
+    enc_read: value((ctx) => {
+      const e = encoderAt(ctx);
+      const n = pulses(e);
+      const perTurn = e.ppr * e.gear;
+      const circumferenceCm = (Math.PI * e.diameterMm) / 10;
+      const turnsPerSecond = e.perSecond / perTurn;
+      switch (ctx.field('WHAT')) {
+        case 'COUNT':
+          return n * (e.quad ? 2 : 1);
+        case 'TURNS':
+          return n / perTurn;
+        case 'ANGLE':
+          return (n / perTurn) * 360;
+        case 'DIRECTION':
+          return e.perSecond > 0 ? 1 : 0;
+        case 'RPM':
+          return turnsPerSecond * 60;
+        case 'DEG_PER_S':
+          return turnsPerSecond * 360;
+        case 'DISTANCE':
+          return (n / perTurn) * circumferenceCm;
+        case 'CM_PER_S':
+          return turnsPerSecond * circumferenceCm;
+        default:
+          return n;
+      }
+    }),
     io_digital_write: statement((ctx) => io.digitalWrite(pin(ctx), ctx.field('STATE') !== 'LOW')),
     io_pwm_write: statement((ctx) => io.analogWrite(pin(ctx), clamp(Math.trunc(ctx.number('VALUE')), 0, 255))),
     io_digital_read: value((ctx) => io.digitalRead(pin(ctx), ctx.field('PULL') === 'INPUT_PULLUP')),
@@ -121,6 +207,41 @@ export function stageBoardHandlers(io: StageBoardIO, board: BoardDefinition): Re
       const m = ctx.field('MOTOR');
       for (const motor of m === 'BOTH' ? (['A', 'B'] as const) : [m === 'B' ? ('B' as const) : ('A' as const)]) motorStop(motor);
     }),
+    // Over the USB link the computer cannot count encoder pulses: both wheels get the same power.
+    robot_go: statement((ctx) => {
+      const forward = ctx.field('DIR') !== 'BACKWARD';
+      const speed = ctx.number('SPEED');
+      motorRun('A', forward, speed);
+      motorRun('B', forward, speed);
+    }),
+    robot_stop: statement(() => {
+      motorStop('A');
+      motorStop('B');
+    }),
+    // Timed moves: the script waits while the robot drives, then the motors stop (over the USB link the
+    // computer cannot count encoder pulses, so distances and angles are worked out from the speed).
+    robot_move: {
+      kind: 'statement',
+      run: (ctx) => {
+        const forward = ctx.field('DIR') !== 'BACKWARD';
+        const speed = ctx.number('SPEED', 50);
+        const amount = Math.max(0, ctx.number('AMOUNT', 20));
+        motorRun('A', forward, speed);
+        motorRun('B', forward, speed);
+        return { ms: ctx.field('UNIT') === 'SECONDS' ? amount * 1000 : driveMs(amount, speed), then: () => (motorStop('A'), motorStop('B')) };
+      },
+    },
+    robot_turn: {
+      kind: 'statement',
+      run: (ctx) => {
+        const left = ctx.field('DIR') === 'LEFT';
+        const speed = ctx.number('SPEED', 40);
+        motorRun('A', !left, speed);
+        motorRun('B', left, speed);
+        return { ms: driveMs((Math.PI * TRACK_CM * Math.abs(ctx.number('DEG', 90))) / 360, speed), then: () => (motorStop('A'), motorStop('B')) };
+      },
+    },
+    robot_gripper: statement((ctx) => io.servoWrite(pin(ctx), ctx.field('STATE') === 'CLOSE' ? 20 : 90)),
   };
 }
 

@@ -28,7 +28,7 @@ export const en = {
   'plot.clear': 'Clear',
   'live.firmware.title': 'Install the live firmware?',
   'live.firmware.message':
-    'Live mode needs a small helper program (Firmata) on the board. Installing it replaces the program that is on the board now. You can upload your own program again at any time.',
+    'Live mode needs a small helper program on the board: the Tariro live firmware (Firmata that can also read ultrasonic sensors and wheel encoders). Installing it replaces the program that is on the board now. You can upload your own program again at any time.',
   'live.firmware.confirm': 'Install and run live',
 } as const;
 

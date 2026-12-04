@@ -107,6 +107,10 @@ export const LiveOpSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('digitalRead'), pin: Pin, pullup: z.boolean() }),
   z.object({ op: z.literal('analogRead'), channel: z.number().int().min(0).max(15) }),
   z.object({ op: z.literal('analogPin'), channel: z.number().int().min(0).max(15) }),
+  /** The Tariro live firmware only: an HC-SR04's distance in mm (0 = no echo), timed on the board. */
+  z.object({ op: z.literal('ultrasonic'), trig: Pin, echo: Pin }),
+  /** The Tariro live firmware only: a wheel encoder's pulse count on an interrupt pin. */
+  z.object({ op: z.literal('encoder'), pin: Pin }),
 ]);
 export type LiveOp = z.infer<typeof LiveOpSchema>;
 export const LiveConnectResultSchema = z.object({

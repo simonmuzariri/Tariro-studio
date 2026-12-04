@@ -21,7 +21,9 @@ async function launch(env: Record<string, string> = {}, reuseProfile = false, ke
   // arduino-cli (unless a test overrides it).
   if (!reuseProfile) profile = mkdtempSync(join(tmpdir(), 'tariro-e2e-'));
   app = await electron.launch({
-    args: [appDir, `--user-data-dir=${profile}`],
+    // Keep animation frames and timers running when the window is hidden or the screen is locked (Chromium throttles them otherwise).
+    // No waiting for the display's vsync: with the screen locked it stops, and animation frames stall (the stage, the bench, camera views).
+    args: [appDir, `--user-data-dir=${profile}`, '--disable-gpu-vsync'],
     env: { ...process.env, TARIRO_SERIAL_MOCK: '1', TARIRO_ARDUINO_CLI: fakeCli, ...env } as Record<string, string>,
   });
   page = await app.firstWindow();
@@ -211,6 +213,99 @@ test('ENCODER: the robot car’s wheel encoders feed the speed-holding program o
   await page.waitForTimeout(3000);
   expect(await levels()).toEqual([expect.any(Number), expect.any(Number)]);
   expect(await settled()).toBe(true);
+  await page.getByTestId('sim-stop').click();
+});
+
+test('SENSOR CAR: the robot car with sensors comes with wheel encoders, an ultrasonic sensor and a wall to measure', async () => {
+  await page.getByTestId('board-button').click();
+  await page.getByTestId('board-tariro').click();
+  await page.getByTestId('bench-toggle').click();
+  await expect(page.getByTestId('bench-canvas')).toBeVisible({
+    timeout: 20_000,
+  });
+  await page.getByTestId('bench-add-board').click();
+  await page.getByTestId('bench-add-sensor-car').click();
+  await expect(page.getByTestId('bench-hint')).toContainText('wheel encoders on pins 2 (left) and 3 (right)');
+  await expect(page.getByTestId('bench-enc-left')).toHaveValue('2');
+  await expect(page.getByTestId('bench-enc-right')).toHaveValue('3');
+  await expect(page.getByTestId('bench-sonar-trig')).toHaveValue('12');
+  await expect(page.getByTestId('bench-sonar-echo')).toHaveValue('13');
+  // The wall stands 50 cm ahead of the bumper, and the simulated sensor hears it there.
+  const cm = await page.evaluate<number>(`window.__tariroBench.carSonarCm()`);
+  expect(cm).toBeGreaterThan(49);
+  expect(cm).toBeLessThan(51);
+  // No sensor: no wall.
+  await page.getByTestId('bench-sonar-trig').selectOption('');
+  await page.getByTestId('bench-sonar-echo').selectOption('');
+  expect(await page.evaluate(`window.__tariroBench.carSonarCm()`)).toBeUndefined();
+});
+
+test('OBSTACLES: the learner drags the wall closer, turns it, adds a box and a cone, and the ultrasonic sensor follows', async () => {
+  await page.getByTestId('board-button').click();
+  await page.getByTestId('board-tariro').click();
+  await page.getByTestId('bench-toggle').click();
+  await expect(page.getByTestId('bench-canvas')).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId('bench-add-board').click();
+  await page.getByTestId('bench-add-sensor-car').click();
+  const sonar = () => page.evaluate<number | undefined>(`window.__tariroBench.carSonarCm()`);
+  const obstacles = () => page.evaluate<Array<{ id: string; kind: string; x: number; z: number; turn: number }>>(`window.__tariroBench.obstacles()`);
+  expect(await sonar()).toBeGreaterThan(49);
+  // Drag the wall towards the car: the sensor measures it nearer, and the place is kept.
+  const wall = (await page.evaluate<{ x: number; y: number }>(`window.__tariroBench.screenOfObstacle('wall')`))!;
+  const car = (await page.evaluate<{ x: number; y: number }>(`window.__tariroBench.screenOfBoard()`))!;
+  await page.mouse.move(wall.x, wall.y);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i++) await page.mouse.move(wall.x + ((car.x - wall.x) * 0.45 * i) / 10, wall.y + ((car.y - wall.y) * 0.45 * i) / 10);
+  await page.mouse.up();
+  await expect.poll(sonar).toBeLessThan(40);
+  const moved = (await obstacles())[0]!;
+  expect(moved.id).toBe('wall');
+  // A click turns it 45°: the sensor still sees it, now at a slant.
+  const at = (await page.evaluate<{ x: number; y: number }>(`window.__tariroBench.screenOfObstacle('wall')`))!;
+  await page.mouse.click(at.x, at.y);
+  await expect.poll(async () => Math.abs((await obstacles())[0]!.turn - moved.turn)).toBe(45);
+  // More obstacles from the palette; then clear them all: nothing to hear.
+  await page.getByTestId('bench-add-obstacle-box').click();
+  await page.getByTestId('bench-add-obstacle-cone').click();
+  expect((await obstacles()).map((o) => o.kind)).toEqual(['wall', 'box', 'cone']);
+  await page.getByTestId('bench-clear-obstacles').click();
+  expect(await obstacles()).toEqual([]);
+  await expect.poll(sonar).toBeUndefined();
+  // Undo brings them back.
+  await page.getByTestId('bench-undo').click();
+  await expect.poll(async () => (await obstacles()).length).toBe(3);
+});
+
+test('SMART CAR: "park 10 cm from the wall" measures with the ultrasonic sensor and drives straight with the encoders (real arduino-cli)', async () => {
+  test.setTimeout(240_000);
+  const real = process.env['ARDUINO_CLI'];
+  test.skip(!real, 'set ARDUINO_CLI to run against the real toolchain');
+  await launch({ TARIRO_ARDUINO_CLI: real! });
+  await page.getByTestId('file-menu').click();
+  await page.getByTestId('example-smart-park').click();
+  await page.getByTestId('bench-toggle').click();
+  await expect(page.getByTestId('bench-canvas')).toBeVisible({
+    timeout: 20_000,
+  });
+  await page.getByTestId('tab-simulator').click();
+  await page.getByTestId('sim-run').click();
+  // Compiled, then run on the emulated chip: the car drives up to the wall and stops about 10 cm from it.
+  await page.locator('.dock-tab.tab-output').click();
+  const log = page.getByTestId('output-log');
+  await expect(log).toContainText('Parked:', { timeout: 180_000 });
+  await page.waitForTimeout(500);
+  const text = await log.innerText();
+  const measured = Number(/Wall is ([\d.]+) cm away/.exec(text)?.[1]);
+  // The program measured the wall where it stands (50 cm ahead of the bumper).
+  expect(measured, text).toBeGreaterThan(48);
+  expect(measured, text).toBeLessThan(52);
+  const cm = await page.evaluate<number>(`window.__tariroBench.carSonarCm()`);
+  expect(cm, text).toBeGreaterThan(7);
+  expect(cm, text).toBeLessThan(14);
+  // Straight: hardly any drift sideways or turn.
+  const p = await page.evaluate<{ x: number; z: number; heading: number }>(`window.__tariroBench.carPosition()`);
+  expect(Math.abs(p.x)).toBeLessThan(15);
+  expect(Math.abs(p.heading)).toBeLessThan(4);
   await page.getByTestId('sim-stop').click();
 });
 
@@ -456,7 +551,7 @@ test('M6b: live mode runs the blocks from the PC and drives the board over Firma
   await page.getByTestId('live-start').click();
   await expect(page.getByTestId('build-status')).toContainText('Live: running on /dev/ttyMOCK0');
   const log = page.getByTestId('output-log');
-  await expect(log).toContainText('Connected to StandardFirmata 2.5');
+  await expect(log).toContainText('Connected to Tariro live firmware 2.5');
   // The simulated board reports what its pins were told to do: on, then off after the wait.
   await expect(log).toContainText('[simulated board] 13=1');
   await expect(log).toContainText('[simulated board] 13=0', { timeout: 10_000 });
@@ -1530,7 +1625,11 @@ test('BENCH: a Nano, a Pico and an ESP32 DevKitC plug into the breadboard across
   await page.getByTestId('confirm-discard').click(); // the bench work above is not kept
   await page.getByTestId('board-button').click();
   await page.getByTestId('board-arduino-nano').click();
+  // The workbench reloads for the new board: build once it has.
+  await expect(page.getByTestId('board-button')).toHaveAttribute('data-board', 'arduino-nano');
   if (!(await page.getByTestId('bench-canvas').isVisible())) await page.getByTestId('bench-toggle').click();
+  await expect(page.getByTestId('bench-canvas')).toBeVisible({ timeout: 20_000 });
+  await page.waitForFunction(() => !!(window as unknown as { __tariroBench?: unknown }).__tariroBench);
   await page.getByTestId('bench-build').click();
   await expect(page.getByTestId('bench-hint')).toContainText('Built 2 parts');
   await expect(page.getByTestId('bench-breadboard-size')).toHaveValue('full');
@@ -1832,7 +1931,7 @@ test('PY: the tariro module drives the board, and Stop ends a busy loop', async 
   await goTo('python');
   await page.getByTestId('python-examples').selectOption('blink');
   await page.getByTestId('python-run').click();
-  await expect(pyConsole()).toContainText('Connected to StandardFirmata', { timeout: 60_000 });
+  await expect(pyConsole()).toContainText('Connected to Tariro live firmware', { timeout: 60_000 });
   await expect(pyConsole()).toContainText('blink 2', { timeout: 10_000 });
   await page.getByTestId('python-stop').click();
   await expect(pyConsole()).toContainText('Stopped.');
@@ -1978,7 +2077,7 @@ test('STAGE: Stage mode puts board blocks in sprite programs and drives the boar
   await expect(labels.filter({ hasText: 'Basic Components' })).toBeVisible();
 
   await page.getByTestId('cs-go').click();
-  await expect(page.getByTestId('cs-board-note')).toContainText('Connected to StandardFirmata', { timeout: 15_000 });
+  await expect(page.getByTestId('cs-board-note')).toContainText('Connected to Tariro live firmware', { timeout: 15_000 });
   await expect.poll(async () => (await csView()).sprites[0]?.say?.text).toBe('LED on');
   await page.getByTestId('cs-stop').click();
 
@@ -1987,6 +2086,87 @@ test('STAGE: Stage mode puts board blocks in sprite programs and drives the boar
   await page.locator('.dock-tab.tab-output').click();
   await expect(page.getByTestId('output-log')).toContainText('[simulated board] 13=1');
   rmSync(dir, { recursive: true, force: true });
+});
+
+test('Stage: the robot replies — the ultrasonic distance the board measures, on the stage', async () => {
+  await launch({ TARIRO_SERIAL_MOCK: 'firmata' });
+  await connect();
+  // The sprite keeps saying what the HC-SR04 on TRIG 12 / ECHO 13 measures (the simulated board: 30 cm).
+  const stage = defaultStage();
+  stage.sprites[0]!.workspace = {
+    blocks: {
+      languageVersion: 0,
+      blocks: [
+        {
+          type: 'cs_when_flag',
+          id: 'go',
+          x: 40,
+          y: 40,
+          next: {
+            block: {
+              type: 'cs_forever',
+              id: 'loop',
+              inputs: {
+                DO: {
+                  block: {
+                    type: 'cs_say',
+                    id: 'say',
+                    inputs: { TEXT: { shadow: { type: 'text', id: 't', fields: { TEXT: '' } }, block: { type: 'sensor_ultrasonic_cm', id: 'sonar', fields: { TRIG: '12', ECHO: '13' } } } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      ],
+    },
+  };
+  const dir = mkdtempSync(join(tmpdir(), 'tariro-stage-'));
+  const file = join(dir, 'Sonar.tsp');
+  writeFileSync(file, encodeProject({ ...newProject({ board: 'tariro', workspace: {}, appVersion: pkg.version, name: 'Sonar' }), stage }));
+  await stubDialog('open', file);
+  await page.getByTestId('file-menu').click();
+  await page.getByTestId('menu-open').click();
+  await expect(page.getByTestId('project-name')).toHaveValue('Sonar');
+  await page.getByTestId('mode-stage').click();
+  await page.getByTestId('cs-go').click();
+  await expect(page.getByTestId('cs-board-note')).toContainText('Connected to Tariro live firmware', { timeout: 15_000 });
+  await expect.poll(async () => (await csView()).sprites[0]?.say?.text, { timeout: 10_000 }).toBe('30');
+  await page.getByTestId('cs-stop').click();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('Stage: the AI robot car — guided setup, then what the car sees and the moves it is sent', async () => {
+  await launch();
+  await page.getByTestId('mode-stage').click();
+  await expect(page.getByTestId('creative-studio')).toBeVisible();
+  await page.getByTestId('cs-ai-car').click();
+  const setup = page.getByTestId('car-setup');
+  await expect(setup).toBeVisible();
+  // Each step says whether it is ready: no phone linked and no port chosen yet.
+  await expect(page.getByTestId('car-step-1')).toHaveAttribute('data-ok', 'false');
+  await expect(page.getByTestId('car-link-phone')).toBeVisible();
+  await expect(page.getByTestId('car-robot-state')).toContainText('Connect');
+  // A task that needs a model says what to do first.
+  await page.getByTestId('car-task-tensorflow').click();
+  await expect(page.getByTestId('car-task-needs')).toContainText('Straight');
+  await page.getByTestId('car-task-markers').click();
+  await expect(page.getByTestId('car-step-3')).toHaveAttribute('data-ok', 'true');
+  await page.getByTestId('car-add').click();
+  await expect(setup).toHaveCount(0);
+  // A car sprite with the task's script, on the robot arena.
+  const view = await csView();
+  expect(view.sprites.map((s) => s.name)).toContain('AI car');
+  expect(view.backdrop).toBe('arena');
+  await expect(page.locator('[data-testid=cs-blocks] .blocklyText').filter({ hasText: 'Gate 1' }).first()).toBeAttached();
+
+  // Running: the car's view shows what it sees and the move sent (no marker in sight: it spins to search).
+  await page.getByTestId('cs-go').click();
+  await expect(page.getByTestId('car-view')).toBeVisible();
+  await expect(page.getByTestId('car-sent')).toContainText('spin left at 30 %', { timeout: 10_000 });
+  await expect(page.getByTestId('car-sees')).not.toBeEmpty();
+  await page.getByTestId('cs-stop').click();
+  await expect(page.getByTestId('car-view')).toHaveCount(0);
 });
 
 test('UI: Board and Connect sit on the left and the coding modes on the far right; the port is remembered and Disconnect clears it', async () => {
@@ -2342,6 +2522,37 @@ test('TELLO: a real-drone flight through the safety guard, against a pretend Tel
   await expect(page.getByTestId('drone-connect')).toBeVisible();
   await page.getByTestId('drone-target-sim').click();
   await goTo('blocks');
+});
+
+test('DRONE PHONE: on a phone, Drone Studio shows the blocks or the flight, and Fly goes to the flight and flies', async () => {
+  test.setTimeout(90_000);
+  await goTo('drone');
+  await expect(page.getByTestId('drone-studio')).toBeVisible({ timeout: 20_000 });
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0]!.webContents.enableDeviceEmulation({ screenPosition: 'mobile', screenSize: { width: 390, height: 844 }, viewSize: { width: 390, height: 844 }, viewPosition: { x: 0, y: 0 }, deviceScaleFactor: 2, scale: 1 }),
+  );
+  await expect.poll(() => page.evaluate('innerWidth')).toBe(390);
+  // One at a time: the blocks first, the 3D view and controls hidden.
+  await expect(page.getByTestId('drone-show-code')).toBeVisible();
+  await expect(page.locator('.drone-blocks')).toBeVisible();
+  await expect(page.locator('.drone-side')).toBeHidden();
+  // Nothing spills off the side of the phone.
+  expect(await page.evaluate('document.documentElement.scrollWidth')).toBeLessThanOrEqual(390);
+  // Fly: the flight shows and the drone takes off; the button becomes Stop.
+  await page.getByTestId('drone-phone-fly').click();
+  await expect(page.locator('.drone-side')).toBeVisible();
+  await expect(page.locator('.drone-blocks')).toBeHidden();
+  await expect(page.getByTestId('drone-canvas')).toBeVisible();
+  await expect.poll(async () => (await page.evaluate<{ flying: boolean }>(`window.__tariroDrone.state()`)).flying, { timeout: 8000 }).toBe(true);
+  await expect(page.getByTestId('drone-phone-stop')).toBeVisible();
+  const box = (await page.getByTestId('drone-canvas').boundingBox())!;
+  expect(box.width).toBeGreaterThan(300);
+  expect(box.height).toBeGreaterThan(200);
+  // The controls are finger-sized.
+  expect((await page.getByTestId('drone-land').boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await page.getByTestId('drone-phone-stop').click();
+  await page.getByTestId('drone-show-code').click();
+  await expect(page.locator('.drone-blocks')).toBeVisible();
 });
 
 test('DRONE: a flight flown with the pilot pad is recorded, saved, replayed, and turned into blocks to fly again', async () => {

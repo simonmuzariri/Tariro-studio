@@ -18,13 +18,16 @@ export class StageLink implements StageBoardIO {
   private failed = false;
   private readonly digital = new Map<string, boolean>();
   private readonly analog = new Map<number, number>();
+  /** The Tariro live firmware's readings: distances by "trig:echo" (cm), encoder counts by pin. */
+  private readonly distances = new Map<string, number>();
+  private readonly counts = new Map<number, number>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private polling = false;
 
   constructor(
     private readonly port: string,
-    /** Messages for the learner (connected, or why the board cannot be used). */
-    private readonly report: (message: string, ok: boolean) => void,
+    /** Messages for the learner (connected, or why the board cannot be used; `firmware`: installing the Tariro live firmware would fix it). */
+    private readonly report: (message: string, ok: boolean, firmware?: boolean) => void,
   ) {}
 
   private ensure(): Promise<boolean> {
@@ -40,7 +43,7 @@ export class StageLink implements StageBoardIO {
         return false;
       }
       if (!r.ok) {
-        this.fail(r.needsFirmware ? `${r.message} Use Run live in Upload mode once to install the live firmware.` : r.message);
+        this.fail(r.message, r.needsFirmware);
         return false;
       }
       this.connected = true;
@@ -51,10 +54,10 @@ export class StageLink implements StageBoardIO {
     return this.connecting;
   }
 
-  private fail(message: string): void {
+  private fail(message: string, firmware = /Tariro live firmware/.test(message)): void {
     if (this.failed) return;
     this.failed = true;
-    this.report(message, false);
+    this.report(message, false, firmware);
   }
 
   private send(op: LiveOp): Promise<number | null> {
@@ -84,6 +87,11 @@ export class StageLink implements StageBoardIO {
         this.digital.set(key, v === 1);
       }
       for (const ch of [...this.analog.keys()]) this.analog.set(ch, (await this.send({ op: 'analogRead', channel: ch })) ?? 0);
+      for (const pin of [...this.counts.keys()]) this.counts.set(pin, (await this.send({ op: 'encoder', pin })) ?? 0);
+      for (const key of [...this.distances.keys()]) {
+        const [trig, echo] = key.split(':').map(Number) as [number, number];
+        this.distances.set(key, ((await this.send({ op: 'ultrasonic', trig, echo })) ?? 0) / 10);
+      }
     } catch (e) {
       this.fail(e instanceof Error ? e.message : String(e));
     } finally {
@@ -115,6 +123,22 @@ export class StageLink implements StageBoardIO {
       void this.ensure();
     }
     return this.analog.get(channel)!;
+  }
+
+  ultrasonicCm(trig: number, echo: number): number {
+    const key = `${trig}:${echo}`;
+    if (!this.distances.has(key)) {
+      this.distances.set(key, 0);
+      void this.ensure();
+    }
+    return this.distances.get(key)!;
+  }
+  encoderCount(pin: number): number {
+    if (!this.counts.has(pin)) {
+      this.counts.set(pin, 0);
+      void this.ensure();
+    }
+    return this.counts.get(pin)!;
   }
 
   /** End of the run: stop polling and switch the board's pins off. */

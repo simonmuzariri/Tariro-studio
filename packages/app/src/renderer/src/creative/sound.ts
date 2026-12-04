@@ -48,6 +48,19 @@ const PLAYERS: Record<string, () => void> = {
   },
   chime: () => [523, 659, 784].forEach((f, i) => tone('sine', f, f, i * 0.12, 0.65, 0.15)),
   win: () => [523, 659, 784, 1047].forEach((f, i) => tone('triangle', f, f, i * 0.12, 0.35, 0.15)),
+  // A motor revving up and settling (two sawtooth hums a fifth apart).
+  engine: () => {
+    tone('sawtooth', 55, 110, 0, 0.6, 0.07);
+    tone('sawtooth', 82, 165, 0, 0.6, 0.05);
+    tone('sawtooth', 110, 90, 0.6, 0.4, 0.06);
+  },
+  horn: () => {
+    tone('square', 392, 392, 0, 0.18, 0.07);
+    tone('square', 494, 494, 0, 0.18, 0.05);
+    tone('square', 392, 392, 0.24, 0.26, 0.07);
+    tone('square', 494, 494, 0.24, 0.26, 0.05);
+  },
+  whoosh: () => noise(0, 0.45, 0.18),
 };
 
 export function playSound(id: string): void {

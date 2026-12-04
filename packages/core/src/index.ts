@@ -21,6 +21,7 @@ export { generateArduino, DEFAULT_OPTIONS } from './codegen/generator.js';
 export { generateMicroPython, PY } from './codegen/micropython.js';
 export * from './micropython-upload.js';
 export * from './live/firmata.js';
+export * from './live/tariroFirmata.js';
 export * from './live/interpreter.js';
 export * from './live/sim.js';
 export * from './sim/solver.js';

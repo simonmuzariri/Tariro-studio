@@ -11,6 +11,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
+  OBSTACLE_SIZE,
+  type Obstacle,
   allHoles,
   benchConnectors,
   benchModel,
@@ -55,7 +57,9 @@ import {
   breadboardFootprint,
   nearestBoardColumn,
   COLUMNS,
+  carSonarId,
 } from '@tariro-studio/core';
+import { carOdometer } from '../sim/odometer';
 import { buildChassis, WHEEL_DIAMETER, WHEEL_TRACK, WHEEL_TURNS_PER_SECOND, type ChassisView } from './chassisModel';
 import { buildMalkonOneBoard } from './malkonOneModel';
 import { buildMalkonEsp32Board } from './malkonEsp32Model';
@@ -125,6 +129,8 @@ export interface BenchEvents {
   moveBreadboard(at: { x: number; z: number }): void;
   /** A wire's end moved to another connection, or its bends changed. */
   updateWire(id: string, patch: { from?: string; to?: string; via?: Array<{ x: number; z: number }> }): void;
+  /** The obstacles were moved, turned, added or removed (all of them, as they are now). */
+  obstacles(list: Obstacle[]): void;
 }
 
 /** What the board and breadboard are called when selected (the props panel shows them). */
@@ -140,7 +146,17 @@ const HEADER_H = 8.5;
 const PIN_TOP = PCB_Y + PCB_T + HEADER_H;
 /** How far the robot car may drive from its start (the table is 2.4 m across). */
 const TABLE_REACH = 1000;
-const LED_COLOURS: Record<string, number> = { red: 0xff2a1f, yellow: 0xffd000, green: 0x22dd55, blue: 0x2a7bff, white: 0xf0f4ff };
+/** The car's front bumper, in its own frame (mm; the front is towards −z). */
+const CAR_FRONT = -70;
+/** How far ahead of a car with an ultrasonic sensor its wall stands (mm). */
+const WALL_GAP = 500;
+const LED_COLOURS: Record<string, number> = {
+  red: 0xff2a1f,
+  yellow: 0xffd000,
+  green: 0x22dd55,
+  blue: 0x2a7bff,
+  white: 0xf0f4ff,
+};
 const BAND = [0x111111, 0x7a3b12, 0xd81b1b, 0xff7a00, 0xffd400, 0x1f9d3a, 0x1f5fd6, 0x8a33c9, 0x8c8c8c, 0xf2f2f2];
 
 /** Resistor colour code: two digits, then the multiplier, then gold for ±5 %. */
@@ -203,6 +219,14 @@ export class BenchScene {
   private readonly carParts = new THREE.Group();
   /** Where the car has driven to from its starting place: millimetres, and its turn (radians, + = left). */
   private carPose = { x: 0, z: 0, heading: 0 };
+  /** The wheel turns of the simulated chip the car has already moved by. */
+  private odo = { A: 0, B: 0, run: -1 };
+  /** Obstacles on the table (walls, boxes, cones) and their models: the car's ultrasonic sensor sees them and the car stops against them. */
+  private obstacles: Array<{ o: Obstacle; mesh: THREE.Object3D }> = [];
+  /** An obstacle being dragged (it can move while the program runs). */
+  private obDrag: { id: string; startX: number; startY: number; moved: boolean; grab: { dx: number; dz: number } } | null = null;
+  /** What the car's ultrasonic sensor last reported (cm), so it is only reported when it changes. */
+  private sonarCm = -1;
   private place: BoardPlacement = ON_TABLE;
   /** The robot car, when there is one: motors on the board's terminals are its motors. */
   private chassis: ChassisView | undefined;
@@ -404,6 +428,18 @@ export class BenchScene {
   }
 
   setLayout(layout: CircuitLayout, force = false): void {
+    // Only the obstacles changed (one was dragged, added or removed): move them, nothing else is rebuilt.
+    const { obstacles: _now, ...restNow } = layout;
+    const { obstacles: _before, ...restBefore } = this.layout;
+    void _now;
+    void _before;
+    if (!force && this.obstacles.length + (layout.obstacles?.length ?? 0) > 0 && JSON.stringify(restNow) === JSON.stringify(restBefore)) {
+      this.layout = layout;
+      for (const { mesh } of this.obstacles) this.partsRoot.remove(mesh);
+      this.buildObstacles();
+      this.requestRender();
+      return;
+    }
     if (force) this.place = { ...this.place, x: Number.NaN };
     // A motor stands outside the usual view (in front of the breadboard, or beside the board on
     // its screw terminals): when the first one appears there, widen the view to show it.
@@ -445,6 +481,7 @@ export class BenchScene {
       const rides = p.kind === 'chassis' || (p.kind === 'dc-motor' && !!p.terminal && !!this.chassis);
       (rides ? this.carParts : this.partsRoot).add(view.group);
     }
+    this.buildObstacles();
     this.rebuildWires();
     this.applySelection();
     this.updateParts();
@@ -483,12 +520,32 @@ export class BenchScene {
   setSimulation(state: SimState, running: boolean): void {
     this.state = state;
     this.running = running;
+    // The simulator starts afresh (a new run, a new circuit): tell it again what the car's sensor hears.
+    const car = this.layout.parts.find((q) => q.kind === 'chassis');
+    const heard = car?.sonar ? state.parts[carSonarId(car.id)]?.input : undefined;
+    if (heard !== undefined && this.sonarCm >= 0 && Math.abs(heard - this.sonarCm / 400) > 0.002) {
+      this.sonarCm = -1;
+      this.reportSonar();
+    }
     this.updateParts();
   }
 
   resetView(): void {
     // Frames the breadboard and the whole board behind it; with a motor, also the motor in front.
-    if (this.layout.parts.some((p) => p.kind === 'chassis')) {
+    // A robot car drives far across the table: the view may pull back to follow it and its obstacles.
+    this.controls.maxDistance = this.layout.parts.some((p) => p.kind === 'chassis') ? 2400 : 520;
+    const obstacles = this.layout.parts.some((p) => p.kind === 'chassis') ? this.obstacleList() : [];
+    if (obstacles.length) {
+      // The robot car and the obstacles around it, all in view: the middle of them all, from far enough back.
+      const xs = [0, ...obstacles.map((o) => o.x)];
+      const zs = [CHASSIS.z + 120, ...obstacles.map((o) => o.z)];
+      const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+      const cz = (Math.min(...zs) + Math.max(...zs)) / 2;
+      const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)) + 300;
+      const dist = Math.max(480, span * 1.45);
+      this.camera.position.set(cx, dist * 0.78, cz + dist * 0.62);
+      this.controls.target.set(cx, 20, cz);
+    } else if (this.layout.parts.some((p) => p.kind === 'chassis')) {
       // The robot car behind the breadboard, with the board on its deck.
       this.camera.position.set(0, 400, 215);
       this.controls.target.set(0, 20, -75);
@@ -569,12 +626,18 @@ export class BenchScene {
     const away = this.carPose.x || this.carPose.z || this.carPose.heading !== home;
     this.carPose = { x: 0, z: 0, heading: home };
     this.applyCarPose();
+    this.sonarCm = -1;
+    this.reportSonar();
     if (away && this.layout.parts.some((p) => p.kind === 'chassis')) this.resetView();
   }
 
   /** Where the car is, for tests: millimetres from its start, and its turn in degrees (+ = left). */
   carPosition(): { x: number; z: number; heading: number } {
-    return { x: this.carPose.x, z: this.carPose.z, heading: (this.carPose.heading * 180) / Math.PI };
+    return {
+      x: this.carPose.x,
+      z: this.carPose.z,
+      heading: (this.carPose.heading * 180) / Math.PI,
+    };
   }
 
   private applyCarPose(): void {
@@ -590,17 +653,26 @@ export class BenchScene {
    * straight, a faster right wheel turns it left, opposite speeds spin it on the spot. Its front is −z.
    */
   private driveCar(car: ChassisView, dt: number): void {
-    const surface = (side: 'A' | 'B') => car.speed(side) * WHEEL_TURNS_PER_SECOND * Math.PI * WHEEL_DIAMETER; // mm/s
-    const left = surface('A');
-    const right = surface('B');
+    // How far each wheel rolled (mm): on the simulated chip, the turns it counted in its own time (so the
+    // car goes exactly as far as its encoders say); otherwise from the motors' speed over the frame.
+    let left: number;
+    let right: number;
+    if (carOdometer.active) {
+      if (this.odo.run !== carOdometer.run) this.odo = { A: 0, B: 0, run: carOdometer.run };
+      left = (carOdometer.A - this.odo.A) * Math.PI * WHEEL_DIAMETER;
+      right = (carOdometer.B - this.odo.B) * Math.PI * WHEEL_DIAMETER;
+      this.odo = { A: carOdometer.A, B: carOdometer.B, run: carOdometer.run };
+    } else {
+      this.odo = { A: 0, B: 0, run: -1 };
+      const surface = (side: 'A' | 'B') => car.speed(side) * WHEEL_TURNS_PER_SECOND * Math.PI * WHEEL_DIAMETER * dt;
+      left = surface('A');
+      right = surface('B');
+    }
     if (!left && !right) return;
-    const v = (left + right) / 2;
-    const w = (right - left) / WHEEL_TRACK;
+    // In small steps (about 2 mm), so a slow frame still curves, and stops at the wall, where it should.
+    const steps = Math.min(400, Math.max(1, Math.ceil(Math.max(Math.abs(left), Math.abs(right)) / 2)));
+    for (let i = 0; i < steps; i++) this.rollCar(left / steps, right / steps);
     const p = this.carPose;
-    p.heading += w * dt;
-    p.x += -Math.sin(p.heading) * v * dt;
-    p.z += -Math.cos(p.heading) * v * dt;
-    // The car stays on the table.
     p.x = Math.min(Math.max(p.x, -TABLE_REACH), TABLE_REACH);
     p.z = Math.min(Math.max(p.z, -TABLE_REACH), TABLE_REACH);
     // The view follows the car (keeping the learner's angle), as eyes follow a real one across the floor.
@@ -608,6 +680,103 @@ export class BenchScene {
     this.camera.position.add(moved);
     this.controls.target.add(moved);
     this.applyCarPose();
+    this.reportSonar();
+  }
+
+  /** Roll the wheels `left` and `right` mm, as a two-wheeled car moves; it does not drive through obstacles. */
+  private rollCar(left: number, right: number): void {
+    const p = this.carPose;
+    const before = { ...p };
+    // Already touching one (an obstacle dropped on the car): it may drive out.
+    const wasIn = this.carTouches();
+    p.heading += (right - left) / WHEEL_TRACK;
+    const d = (left + right) / 2;
+    p.x += -Math.sin(p.heading) * d;
+    p.z += -Math.cos(p.heading) * d;
+    // Against an obstacle it stops (but may back or turn away).
+    if (!wasIn && this.carTouches()) Object.assign(p, before);
+  }
+
+  /** Is a corner or the middle of the car's bumpers inside an obstacle? */
+  private carTouches(): boolean {
+    if (!this.obstacles.length) return false;
+    const points = [-48, 0, 48].flatMap((x) => [this.onCar(x, CHASSIS.z + CAR_FRONT), this.onCar(x, CHASSIS.z - CAR_FRONT)]);
+    return this.obstacles.some(({ o }) => points.some((q) => obstacleContains(o, q)));
+  }
+
+  /** The obstacles on the table: the layout's, or (a car with an ultrasonic sensor, none chosen yet) a wall 50 cm in front of it. */
+  obstacleList(): Obstacle[] {
+    if (this.layout.obstacles) return this.layout.obstacles.map((o) => ({ ...o }));
+    const car = this.layout.parts.find((q) => q.kind === 'chassis');
+    if (!car?.sonar) return [];
+    const h = this.homeHeading();
+    const ahead = CAR_FRONT - WALL_GAP - OBSTACLE_SIZE.wall.d / 2; // the wall's middle, in the car's frame at its start (−z is ahead)
+    return [{ id: 'wall', kind: 'wall', x: Math.round(ahead * Math.sin(h)), z: Math.round(ahead * Math.cos(h) + CHASSIS.z), turn: Math.round((h * 180) / Math.PI) }];
+  }
+
+  private buildObstacles(): void {
+    this.obstacles = this.obstacleList().map((o) => {
+      const mesh = buildObstacle(o.kind);
+      mesh.userData['obstacleId'] = o.id;
+      this.partsRoot.add(mesh);
+      return { o, mesh };
+    });
+    this.placeObstacles();
+    this.sonarCm = -1;
+    this.reportSonar();
+  }
+
+  private placeObstacles(): void {
+    for (const { o, mesh } of this.obstacles) {
+      mesh.position.set(o.x, 0, o.z);
+      mesh.rotation.y = (o.turn * Math.PI) / 180;
+    }
+  }
+
+  /**
+   * How far the car's ultrasonic sensor is from the nearest obstacle in its beam, in mm (undefined:
+   * nothing within 4 m). The beam is about 15° wide, as an HC-SR04's is: three rays, the nearest wins.
+   */
+  private sonarGap(): number | undefined {
+    if (!this.obstacles.length) return undefined;
+    const front = this.onCar(0, CHASSIS.z + CAR_FRONT);
+    let best: number | undefined;
+    for (const spread of [-7.5, 0, 7.5]) {
+      const a = this.carPose.heading + (spread * Math.PI) / 180;
+      const dir = { x: -Math.sin(a), z: -Math.cos(a) };
+      for (const { o } of this.obstacles) {
+        const t = obstacleRay(o, front, dir);
+        if (t !== undefined && t <= 4000 && (best === undefined || t < best)) best = t;
+      }
+    }
+    return best;
+  }
+
+  /** Tell the simulator what the car's ultrasonic sensor hears: the distance to the nearest obstacle ahead, or nothing within 4 m. */
+  private reportSonar(): void {
+    const car = this.layout.parts.find((q) => q.kind === 'chassis');
+    if (!car?.sonar) return;
+    const gap = this.sonarGap();
+    const cm = gap === undefined ? 400 : Math.min(400, Math.max(2, gap / 10));
+    if (Math.abs(cm - this.sonarCm) < 0.5) return;
+    this.sonarCm = cm;
+    this.events.operate(carSonarId(car.id), cm / 400);
+  }
+
+  /** Where the car is (for tests): how far its ultrasonic sensor is from the nearest obstacle ahead, cm. */
+  carSonarCm(): number | undefined {
+    if (!this.layout.parts.find((q) => q.kind === 'chassis')?.sonar) return undefined;
+    const gap = this.sonarGap();
+    return gap === undefined ? undefined : gap / 10;
+  }
+
+  /** Where an obstacle is on screen (for tests). */
+  screenOfObstacle(id: string): { x: number; y: number } | undefined {
+    const ob = this.obstacles.find((x) => x.o.id === id);
+    if (!ob) return undefined;
+    const v = new THREE.Vector3(ob.o.x, OBSTACLE_SIZE[ob.o.kind].h / 2, ob.o.z).project(this.camera);
+    const r = this.renderer.domElement.getBoundingClientRect();
+    return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height };
   }
 
   /** How far a motor's wheel has turned on the bench, in turns (negative = backwards); for tests. */
@@ -670,7 +839,9 @@ export class BenchScene {
     if (this.frame || this.disposed) return;
     this.frame = requestAnimationFrame((now) => {
       this.frame = 0;
-      const dt = this.lastFrame ? Math.min((now - this.lastFrame) / 1000, 0.1) : 0;
+      // Slow frames (a weak graphics card) keep the real time, so the car goes as far as its wheels turned
+      // on the simulated chip; a long pause (the window was hidden) is not caught up.
+      const dt = this.lastFrame ? Math.min((now - this.lastFrame) / 1000, 1) : 0;
       this.lastFrame = this.animating ? now : 0;
       if (this.animating) for (const v of this.views.values()) v.tick?.(dt);
       const moving = this.controls.update();
@@ -1347,6 +1518,23 @@ export class BenchScene {
           smrs ? [input(450), input(508)] : undefined,
         ),
       );
+      // The ultrasonic sensor on the front bumper, its transducers looking ahead (−z).
+      if (p.sonar) {
+        const sonar = buildModule(
+          'ultrasonic',
+          0,
+          (root) => {
+            root.traverse((o) => (o.userData['partId'] = p.id));
+            this.applySelection();
+            this.requestRender();
+          },
+          (e) => console.warn('The ultrasonic model did not load:', e),
+        );
+        sonar.group.rotation.y = Math.PI;
+        sonar.group.position.set(1.5 * PITCH, 0, CAR_FRONT + 6);
+        sonar.setLeds(true, false);
+        car.group.add(sonar.group);
+      }
       if (p.id !== 'ghost') {
         this.chassis = car;
         tick = (dt) => this.driveCar(car, dt);
@@ -1547,6 +1735,8 @@ export class BenchScene {
       if (kind === 'speed-sensor' && (s?.amount ?? 0) > 0) anim = true; // the disc turns
       if (kind === 'water-pump' && (s?.amount ?? 0) > 0) anim = true; // water pours from its tube
     }
+    // A car on the simulated chip keeps up with its wheels' last turns, also just after its motors stop.
+    if (carOdometer.active && this.chassis) anim = true;
     this.animating = anim;
     this.requestRender();
   }
@@ -1599,6 +1789,19 @@ export class BenchScene {
     if (!atBoard) return undefined;
     const local = fromBreadboard(this.bb, atBoard.x, atBoard.z);
     return nearestHole(local.x, local.z, undefined, this.bb.cols);
+  }
+
+  /** The obstacle under the pointer, if any. */
+  private obstacleAt(e: PointerEvent): string | undefined {
+    if (!this.obstacles.length) return undefined;
+    this.raycaster.setFromCamera(this.ndc(e), this.camera);
+    const hit = this.raycaster.intersectObjects(this.obstacles.map((x) => x.mesh), true)[0];
+    let o: THREE.Object3D | null = hit?.object ?? null;
+    while (o) {
+      if (o.userData['obstacleId']) return o.userData['obstacleId'] as string;
+      o = o.parent;
+    }
+    return undefined;
   }
 
   private objectAt(e: PointerEvent): { partId?: string; wireId?: string; handle?: { wireId: string; kind: 'via' | 'from' | 'to'; index: number } } {
@@ -1716,6 +1919,19 @@ export class BenchScene {
 
   private onDown = (e: PointerEvent): void => {
     if (e.button !== 0) return;
+    // An obstacle: drag it anywhere on the table (even while the program runs), or click to turn it.
+    const obstacleId = this.mode.kind === 'select' ? this.obstacleAt(e) : undefined;
+    if (obstacleId) {
+      const ob = this.obstacles.find((x) => x.o.id === obstacleId)!;
+      const p = this.tablePoint(e);
+      if (p) {
+        this.obDrag = { id: obstacleId, startX: e.clientX, startY: e.clientY, moved: false, grab: { dx: p.x - ob.o.x, dz: p.z - ob.o.z } };
+        this.controls.enabled = false;
+        this.renderer.domElement.setPointerCapture(e.pointerId);
+        this.events.hover('Obstacle: drag it anywhere on the table; click it to turn it.');
+        return;
+      }
+    }
     const hit = this.objectAt(e);
     // A small part is easy to miss: the holes its legs sit in pick it too.
     const partId = hit.partId ?? (hit.wireId ? undefined : this.partAtHole(this.connectionAt(e)));
@@ -1791,6 +2007,21 @@ export class BenchScene {
   private downAt: { x: number; y: number; partId?: string | undefined; wireId?: string | undefined; whole?: 'board' | 'breadboard' | undefined } | null = null;
 
   private onMove = (e: PointerEvent): void => {
+    if (this.obDrag) {
+      const d = this.obDrag;
+      if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) > 4) d.moved = true;
+      if (!d.moved) return;
+      const p = this.tablePoint(e);
+      const ob = this.obstacles.find((x) => x.o.id === d.id);
+      if (!p || !ob) return;
+      ob.o.x = Math.round(Math.min(Math.max(p.x - d.grab.dx, -1400), 1400));
+      ob.o.z = Math.round(Math.min(Math.max(p.z - d.grab.dz, -1400), 1400));
+      this.placeObstacles();
+      // The sensor hears it move at once.
+      this.reportSonar();
+      this.requestRender();
+      return;
+    }
     if (this.wireDrag) {
       const d = this.wireDrag;
       if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) > 4) d.moved = true;
@@ -1903,6 +2134,18 @@ export class BenchScene {
   private onUp = (e: PointerEvent): void => {
     this.controls.enabled = true;
     this.showLegHoles(undefined, false);
+    if (this.obDrag) {
+      const d = this.obDrag;
+      this.obDrag = null;
+      if (this.renderer.domElement.hasPointerCapture(e.pointerId)) this.renderer.domElement.releasePointerCapture(e.pointerId);
+      const ob = this.obstacles.find((x) => x.o.id === d.id);
+      if (ob && !d.moved) ob.o.turn = ((ob.o.turn + 45 + 180) % 360) - 180; // a click turns it
+      this.placeObstacles();
+      this.reportSonar();
+      this.requestRender();
+      this.events.obstacles(this.obstacles.map((x) => ({ ...x.o })));
+      return;
+    }
     if (this.wireDrag) {
       const d = this.wireDrag;
       this.wireDrag = null;
@@ -2013,4 +2256,76 @@ function glowTexture(): THREE.Texture {
   g.fillRect(0, 0, 128, 128);
   glow = new THREE.CanvasTexture(c);
   return glow;
+}
+
+/** An obstacle's axes on the table (its own x and z after its turn) and half sizes. */
+function obstacleFrame(o: Obstacle) {
+  const a = (o.turn * Math.PI) / 180;
+  const size = OBSTACLE_SIZE[o.kind];
+  return { u: { x: Math.cos(a), z: -Math.sin(a) }, v: { x: Math.sin(a), z: Math.cos(a) }, hw: size.w / 2, hd: size.d / 2 };
+}
+
+/** Is the point (on the table) inside the obstacle's footprint? */
+export function obstacleContains(o: Obstacle, p: { x: number; z: number }): boolean {
+  const { u, v, hw, hd } = obstacleFrame(o);
+  const rx = p.x - o.x;
+  const rz = p.z - o.z;
+  return Math.abs(rx * u.x + rz * u.z) <= hw && Math.abs(rx * v.x + rz * v.z) <= hd;
+}
+
+/** How far along the ray from `p` (unit direction `d`) it meets the obstacle's footprint, mm (undefined: it misses). */
+export function obstacleRay(o: Obstacle, p: { x: number; z: number }, d: { x: number; z: number }): number | undefined {
+  const { u, v, hw, hd } = obstacleFrame(o);
+  const rx = p.x - o.x;
+  const rz = p.z - o.z;
+  const axes: Array<[number, number, number]> = [
+    [rx * u.x + rz * u.z, d.x * u.x + d.z * u.z, hw],
+    [rx * v.x + rz * v.z, d.x * v.x + d.z * v.z, hd],
+  ];
+  let near = -Infinity;
+  let far = Infinity;
+  for (const [o0, dd, h] of axes) {
+    if (Math.abs(dd) < 1e-9) {
+      if (Math.abs(o0) > h) return undefined;
+      continue;
+    }
+    let a = (-h - o0) / dd;
+    let b = (h - o0) / dd;
+    if (a > b) [a, b] = [b, a];
+    near = Math.max(near, a);
+    far = Math.min(far, b);
+  }
+  if (near > far || far < 0) return undefined;
+  return Math.max(0, near);
+}
+
+/** The model of an obstacle, standing on the table at its centre. */
+function buildObstacle(kind: Obstacle['kind']): THREE.Group {
+  const g = new THREE.Group();
+  const size = OBSTACLE_SIZE[kind];
+  const shadow = (m: THREE.Mesh) => {
+    m.castShadow = true;
+    m.receiveShadow = true;
+    return m;
+  };
+  if (kind === 'wall') {
+    const m = shadow(new THREE.Mesh(new THREE.BoxGeometry(size.w, size.h, size.d), new THREE.MeshStandardMaterial({ color: 0xd9c7a3, roughness: 0.85 })));
+    m.position.y = size.h / 2;
+    g.add(m);
+  } else if (kind === 'box') {
+    const m = shadow(new THREE.Mesh(new THREE.BoxGeometry(size.w, size.h, size.d), new THREE.MeshStandardMaterial({ color: 0xc8955a, roughness: 0.9 })));
+    m.position.y = size.h / 2;
+    const tape = new THREE.Mesh(new THREE.BoxGeometry(size.w + 0.6, 2, 34), new THREE.MeshStandardMaterial({ color: 0xe9d9b8, roughness: 0.6 }));
+    tape.position.y = size.h + 0.2;
+    g.add(m, tape);
+  } else {
+    const base = shadow(new THREE.Mesh(new THREE.BoxGeometry(size.w, 6, size.d), new THREE.MeshStandardMaterial({ color: 0xff6a10, roughness: 0.7 })));
+    base.position.y = 3;
+    const cone = shadow(new THREE.Mesh(new THREE.ConeGeometry(size.w * 0.42, size.h - 6, 32), new THREE.MeshStandardMaterial({ color: 0xff7a1a, roughness: 0.55 })));
+    cone.position.y = 6 + (size.h - 6) / 2;
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(size.w * 0.24, size.w * 0.29, 18, 32, 1, true), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 }));
+    band.position.y = 6 + (size.h - 6) * 0.42;
+    g.add(base, cone, band);
+  }
+  return g;
 }

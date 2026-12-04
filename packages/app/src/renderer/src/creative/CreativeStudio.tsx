@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as Blockly from 'blockly';
-import { Blocks as BlocksIcon, Brain, Flag, ImagePlus, Music, Octagon, Palette, Play, Plus, Trash2, X } from '../ui/icons';
+import { Blocks as BlocksIcon, Bot, Brain, Flag, ImagePlus, Music, Octagon, Palette, Play, Plus, Trash2, X } from '../ui/icons';
 import {
   BACKDROPS,
   CHARACTERS,
@@ -34,6 +34,9 @@ import { vision } from '../vision/engine';
 import { usesVision, visionStageHandlers } from '../vision/stageHandlers';
 import { camera } from '../ai/camera';
 import AiCodeHelper from './AiCodeHelper';
+import AiCarSetup from './AiCarSetup';
+import { CarView, CommandLog, logCommands } from './CarView';
+import type { AiCarTask } from '@tariro-studio/extensions';
 
 interface Props {
   stage: Stage;
@@ -104,6 +107,10 @@ export default function CreativeStudio({ stage, onChange, theme, board, extensio
   const [tab, setTab] = useState<'blocks' | 'costumes' | 'sounds'>('blocks');
   /** "Use your AI model": the window that writes a script from the trained model's classes. */
   const [aiHelper, setAiHelper] = useState(false);
+  /** The AI robot car's guided setup, and (while an AI car runs) its view: what it sees and the last move sent. */
+  const [carSetup, setCarSetup] = useState(false);
+  const [carRun, setCarRun] = useState(false);
+  const commandLog = useRef(new CommandLog());
   /** Phones show the code or the stage, one at a time (the green flag goes to the stage). */
   const [phoneView, setPhoneView] = useState<'code' | 'stage'>('code');
   const showPhoneView = (v: 'code' | 'stage') => {
@@ -117,7 +124,7 @@ export default function CreativeStudio({ stage, onChange, theme, board, extensio
   const [library, setLibrary] = useState(false);
   const [ready, setReady] = useState(false);
   /** The board link's latest message (connected, or why the board cannot be used). */
-  const [boardNote, setBoardNote] = useState<{ message: string; ok: boolean } | null>(null);
+  const [boardNote, setBoardNote] = useState<{ message: string; ok: boolean; firmware?: boolean | undefined } | null>(null);
   const link = useRef<StageLink | null>(null);
   const aiSession = useRef<AiSession | null>(null);
   const settings = useRef({ board, extensions, level, port, blocked, ai, onOpenAi, onOpenVision, gesture, sound, onOpenTrainer });
@@ -246,6 +253,7 @@ export default function CreativeStudio({ stage, onChange, theme, board, extensio
   }, [spriteId]);
 
   // ── running
+  const carSession = useCallback(() => aiSession.current, []);
   const releaseBoard = useCallback(() => {
     const l = link.current;
     link.current = null;
@@ -271,7 +279,7 @@ export default function CreativeStudio({ stage, onChange, theme, board, extensio
     }
     cancelAnimationFrame(raf.current);
     releaseBoard();
-    const l = new StageLink(p, (message, ok) => setBoardNote({ message, ok }));
+    const l = new StageLink(p, (message, ok, firmware) => setBoardNote({ message, ok, firmware }));
     link.current = l;
     // AI Vision blocks: the camera (and, with a trained model, recognition) starts with the flag.
     const st = latest.current.stage;
@@ -288,8 +296,11 @@ export default function CreativeStudio({ stage, onChange, theme, board, extensio
     }
     const boardHandlers = stageBoardHandlers(l, b);
     const motors = { run: boardHandlers['tariro_motor_run'], stop: boardHandlers['tariro_motor_stop'] };
-    const handlers = { ...boardHandlers, ...aiStageHandlers(() => aiSession.current, motors), ...visionStageHandlers(motors) };
+    commandLog.current = new CommandLog();
+    const handlers = logCommands({ ...boardHandlers, ...aiStageHandlers(() => aiSession.current, motors), ...visionStageHandlers(motors) }, commandLog.current);
     const withVision = usesVision(st.sprites.map((sp) => sp.workspace));
+    // An AI car: the camera's AI decides and the board moves (show what it sees and what it sends).
+    setCarRun((withVision || usesAi(st.sprites.map((sp) => sp.workspace))) && /"type":"(tariro_|robot_|act_servo|cv_steer)/.test(JSON.stringify(st.sprites.map((sp) => sp.workspace))));
     const rt = new CreativeRuntime(st, {
       sound: playSound,
       note: playNote,
@@ -340,6 +351,21 @@ export default function CreativeStudio({ stage, onChange, theme, board, extensio
       raf.current = requestAnimationFrame(frame);
     };
     raf.current = requestAnimationFrame(frame);
+  };
+
+  /** The board has no live firmware, or StandardFirmata without the sensor readings: install the Tariro live firmware. */
+  const [installing, setInstalling] = useState(false);
+  const installFirmware = async () => {
+    const { port: p, board: b } = settings.current;
+    stop();
+    setInstalling(true);
+    setBoardNote({ message: 'Installing the Tariro live firmware on the board… (about a minute: keep it plugged in)', ok: true });
+    try {
+      const r = await window.studio.live.installFirmware({ port: p, fqbn: b.fqbn });
+      setBoardNote({ message: r.ok ? 'The Tariro live firmware is installed. Click the green flag.' : r.message, ok: r.ok });
+    } finally {
+      setInstalling(false);
+    }
   };
 
   useEffect(
@@ -439,6 +465,25 @@ export default function CreativeStudio({ stage, onChange, theme, board, extensio
     });
     setSelected(id);
     setLibrary(false);
+  };
+  /** The guided setup's "Add the AI car": a car sprite carrying the task's script, on a track or an arena. */
+  const addCar = (task: AiCarTask) => {
+    const st = latest.current.stage;
+    const id = newId(st, 'ai-car');
+    const backdrop = task.id === 'racing' || task.id === 'tensorflow' ? 'race-track' : 'arena';
+    const backdrops = st.backdrops.includes(backdrop) ? st.backdrops : [...st.backdrops, backdrop];
+    onChange({
+      ...st,
+      backdrops,
+      backdrop: backdrops.indexOf(backdrop),
+      sprites: [
+        ...st.sprites,
+        { id, name: newName(st, 'AI car'), costumes: ['car-a', 'car-b'], costume: 0, ...(backdrop === 'race-track' ? { x: -70, y: -105 } : { x: 0, y: 0 }), direction: 90, size: 70, visible: true, workspace: structuredClone(task.workspace) },
+      ],
+    });
+    setSelected(id);
+    setTab('blocks');
+    setCarSetup(false);
   };
   const removeSprite = (id: string) => {
     const st = latest.current.stage;
@@ -582,6 +627,10 @@ export default function CreativeStudio({ stage, onChange, theme, board, extensio
               Teach AI
             </button>
           )}
+          <button type="button" className="btn small cs-ai" onClick={() => setCarSetup(true)} data-tip="Set up a robot car that drives by what its phone camera sees" data-testid="cs-ai-car">
+            <Bot className="icon sm" aria-hidden="true" />
+            AI car
+          </button>
           <button type="button" className="btn small cs-ai" onClick={() => setAiHelper(true)} data-tip="Choose what the sprite does when the AI sees each thing; the script is written for you" data-testid="cs-use-ai">
             Use AI
           </button>
@@ -602,9 +651,15 @@ export default function CreativeStudio({ stage, onChange, theme, board, extensio
           aria-label="Stage"
           data-testid="cs-stage"
         />
+        {running && carRun && <CarView log={commandLog.current} session={carSession} />}
         {boardNote && (
           <p className={`cs-board-note${boardNote.ok ? ' ok' : ''}`} data-testid="cs-board-note">
             {boardNote.message}
+            {boardNote.firmware && port && (
+              <button type="button" className="btn small" onClick={() => void installFirmware()} disabled={installing} data-testid="cs-install-firmware">
+                Install the Tariro live firmware
+              </button>
+            )}
           </p>
         )}
         {problems.length > 0 && (
@@ -719,6 +774,9 @@ export default function CreativeStudio({ stage, onChange, theme, board, extensio
           </label>
         </div>
       </aside>
+      {carSetup && (
+        <AiCarSetup board={board} port={port} ai={ai} onAdd={addCar} onOpenAi={onOpenAi} onOpenVision={onOpenVision} onClose={() => setCarSetup(false)} />
+      )}
       {aiHelper && sprite && (
         <AiCodeHelper
           classes={ai?.trained?.classes ?? []}

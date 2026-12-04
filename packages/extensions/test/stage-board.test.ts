@@ -98,3 +98,80 @@ describe('Stage mode: board blocks in sprite programs', () => {
     expect(cats.map((c) => c.id)).not.toContain('control');
   });
 });
+
+describe('Stage mode: smart driving and the gripper', () => {
+  const pins = tariro.onboard!.find((p) => p.kind === 'dual-motor-driver')!.pins;
+  it('"move forward 1 second" drives, waits while the robot moves, then stops before the next block', () => {
+    const b = fakeBoard();
+    const script = blk(
+      'cs_when_flag',
+      {},
+      {},
+      blk('robot_move', { DIR: 'FORWARD', UNIT: 'SECONDS' }, { AMOUNT: n(1), SPEED: n(50) }, blk('robot_gripper', { STATE: 'CLOSE', PIN: '9' })),
+    );
+    const rt = new CreativeRuntime(stageWith(script), { board: stageBoardHandlers(b.io, tariro) });
+    rt.greenFlag();
+    rt.step(16);
+    expect(rt.problems).toEqual([]);
+    // Both wheels forward at half power, and the gripper not yet closed.
+    expect(b.log).toEqual([`${pins['INA']}=1`, `${pins['ENA']}~127`, `${pins['INB']}=1`, `${pins['ENB']}~127`]);
+    for (let t = 0; t < 900; t += 16) rt.step(16);
+    expect(b.log.some((l) => l.startsWith('9^'))).toBe(false);
+    for (let t = 0; t < 300; t += 16) rt.step(16);
+    // After a second: stopped, then the gripper closes.
+    expect(b.log.slice(4)).toEqual([`${pins['ENA']}~0`, `${pins['ENB']}~0`, '9^20']);
+  });
+
+  it('"turn right 90 degrees" spins the wheels opposite ways for the time a quarter turn takes', () => {
+    const b = fakeBoard();
+    const rt = new CreativeRuntime(stageWith(blk('cs_when_flag', {}, {}, blk('robot_turn', { DIR: 'RIGHT' }, { DEG: n(90), SPEED: n(50) }))), { board: stageBoardHandlers(b.io, tariro) });
+    rt.greenFlag();
+    rt.step(16);
+    expect(b.log).toEqual([`${pins['INA']}=1`, `${pins['ENA']}~127`, `${pins['INB']}=0`, `${pins['ENB']}~127`]);
+    // A quarter of a 12.6 cm circle (9.9 cm) at 25 cm/s: about 0.4 s.
+    for (let t = 0; t < 350; t += 16) rt.step(16);
+    expect(b.log.length).toBe(4);
+    for (let t = 0; t < 150; t += 16) rt.step(16);
+    expect(b.log.slice(4)).toEqual([`${pins['ENA']}~0`, `${pins['ENB']}~0`]);
+  });
+
+  it('offers the new blocks in the Stage toolbox', () => {
+    expect(STAGE_BOARD_BLOCKS).toEqual(expect.arrayContaining(['robot_move', 'robot_turn', 'robot_gripper', 'robot_go', 'robot_stop']));
+  });
+});
+
+describe('Stage mode: readings back from the robot (the Tariro live firmware)', () => {
+  const ctx = (fields: Record<string, string>, numbers: Record<string, number> = {}) => ({ field: (f: string) => fields[f] ?? '', number: (f: string, d = 0) => numbers[f] ?? d });
+  const run = (h: ReturnType<typeof stageBoardHandlers>, type: string, c: ReturnType<typeof ctx>) => h[type]!.run(c as never);
+
+  it('the ultrasonic block reads the distance the board measured', () => {
+    const b = fakeBoard();
+    const h = stageBoardHandlers({ ...b.io, ultrasonicCm: (t, e) => (t === 12 && e === 13 ? 31.4 : 0) }, tariro);
+    expect(run(h, 'sensor_ultrasonic_cm', ctx({ TRIG: '12', ECHO: '13' }))).toBe(31.4);
+  });
+
+  it('encoders: set up on pin 2, the wheel distance comes from the board’s count (20 pulses a turn, 65 mm wheel)', () => {
+    let count = 100;
+    const h = stageBoardHandlers({ ...fakeBoard().io, encoderCount: (p) => (p === 2 ? count : 0) }, tariro);
+    run(h, 'enc_setup', ctx({ ENCODER: 'LEFT', KIND: 'SINGLE', PIN_A: '2', PIN_B: '8' }));
+    count = 140; // 40 pulses since the set-up: two turns
+    expect(run(h, 'enc_read', ctx({ ENCODER: 'LEFT', WHAT: 'TURNS' }))).toBe(2);
+    expect(run(h, 'enc_read', ctx({ ENCODER: 'LEFT', WHAT: 'DISTANCE' }))).toBeCloseTo(2 * Math.PI * 6.5, 5);
+    run(h, 'enc_config', ctx({ ENCODER: 'LEFT' }, { PPR: 40, GEAR: 1, DIAMETER: 65 }));
+    expect(run(h, 'enc_read', ctx({ ENCODER: 'LEFT', WHAT: 'TURNS' }))).toBe(1);
+    run(h, 'enc_reset', ctx({ ENCODER: 'ALL' }));
+    expect(run(h, 'enc_read', ctx({ ENCODER: 'LEFT', WHAT: 'COUNT' }))).toBe(0);
+  });
+
+  it('without the Tariro live firmware, says how to install it', () => {
+    const h = stageBoardHandlers(fakeBoard().io, tariro);
+    expect(() => run(h, 'sensor_ultrasonic_cm', ctx({ TRIG: '12', ECHO: '13' }))).toThrow(/Tariro live firmware/);
+    run(h, 'enc_setup', ctx({ ENCODER: 'RIGHT', KIND: 'SINGLE', PIN_A: '3', PIN_B: '8' }));
+    expect(() => run(h, 'enc_read', ctx({ ENCODER: 'RIGHT', WHAT: 'COUNT' }))).toThrow(/Tariro live firmware/);
+  });
+
+  it('the Stage toolbox offers the ultrasonic and encoder blocks', () => {
+    const types = JSON.stringify(stageBoardToolbox(registry, tariro, [], 'advanced' as never));
+    for (const t of ['sensor_ultrasonic_cm', 'enc_setup', 'enc_read']) expect(types).toContain(t);
+  });
+});

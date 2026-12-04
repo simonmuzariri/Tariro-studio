@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, Menu, session, shell } from 'electron';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { BOARDS, fileNameFor, PRODUCT, validateEvent, type EventChannel, type EventPayload, type HandlerMap } from '@tariro-studio/core';
+import { BOARDS, fileNameFor, PRODUCT, tariroFirmata, validateEvent, type EventChannel, type EventPayload, type HandlerMap } from '@tariro-studio/core';
 import { registerIpc } from './ipc-router.js';
 import { APP_ORIGIN, registerAppSchemePrivileges, serveRendererFrom } from './app-protocol.js';
 import { ToolchainService } from './services/toolchain.js';
@@ -377,6 +377,8 @@ const handlers: HandlerMap = {
       library: { name: 'Firmata', version: '2.5.9' },
       example: 'StandardFirmata',
       libraries: [{ name: 'Servo', version: '1.3.0' }],
+      // The Tariro live firmware: StandardFirmata that can also time an ultrasonic echo and count encoder pulses.
+      transform: tariroFirmata,
     });
   },
   'serial:list': () => serial.refresh(),

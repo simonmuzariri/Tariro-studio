@@ -355,7 +355,7 @@ const index = (ctx: EmitContext, field: string, max: number): number => Math.min
 const servoHeader = (ctx: EmitContext) => include(ctx, ctx.board.family === 'esp32' ? 'ESP32Servo.h' : 'Servo.h');
 
 /** The Servo object for the block's pin, plus a variable remembering the last angle sent to it. */
-function servoInstance(ctx: EmitContext): string {
+export function servoInstance(ctx: EmitContext): string {
   const pin = pinField(ctx, 'digital');
   servoHeader(ctx);
   const name = `servo_${pinId(pin)}`;

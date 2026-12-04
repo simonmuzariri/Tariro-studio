@@ -1,3 +1,6 @@
+import { carOdometer } from './odometer';
+/** The car's wheels at full power: a 1:48 TT gear motor at 5 V, 2.5 turns a second (as the 3D car). */
+const WHEEL_RPM = 150;
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { analyseLayout, AvrBoard, checkLive, nodeOfPinField, checkWiring, CircuitSimulator, generateArduino, LiveRun, type Circuit, type BoardDefinition, type CircuitLayout, type SimState, type WorkspaceJson } from '@tariro-studio/core';
 import { deriveCircuit, type WiringStep } from '@tariro-studio/extensions';
@@ -178,20 +181,29 @@ export function useSimulation({ workspace, board, layout, log, onBlock, blocked,
       pending = lines.pop() ?? '';
       for (const line of lines) callbacks.current.log(line.replace(/\r$/, ''), 'stdout');
     });
-    // The robot car's wheel encoders (7g): each follows its motor (left = Motor A, right = Motor B).
+    // The robot car's wheels (7g): each follows its motor (left = Motor A, right = Motor B). They turn in
+    // the chip's time; with encoders their discs pulse on the encoder pins. The 3D car moves by these turns.
     const car = layoutRef.current?.parts.find((p) => p.kind === 'chassis');
-    if (car?.encoders) {
+    if (car) {
       const motor = (t: 'A' | 'B') => layoutRef.current?.parts.find((p) => p.kind === 'dc-motor' && p.terminal === t)?.id;
       const enc = car.encoders;
+      carOdometer.reset(true);
       avr.setEncoders(
         (
           [
-            [enc.left, motor('A')],
-            [enc.right, motor('B')],
+            ['A', enc?.left, motor('A')],
+            ['B', enc?.right, motor('B')],
           ] as const
-        ).flatMap(([pin, id]) => {
+        ).flatMap(([side, pin, id]) => {
+          if (!id) return [];
           const node = pin ? nodeOfPinField(board, pin) : undefined;
-          return node && id ? [{ pin: Number(node.slice(1)), slots: enc.slots, rpm: 150, speed: () => sim.getState().parts[id]?.level ?? 0 }] : [];
+          const speed = () => {
+            const level = sim.getState().parts[id]?.level ?? 0;
+            carOdometer[side] += (level * WHEEL_RPM) / 60_000; // called once a simulated millisecond
+            return level;
+          };
+          // No encoder on this wheel: pin −1 turns the wheel without pulsing a pin.
+          return [{ pin: node ? Number(node.slice(1)) : -1, slots: enc?.slots ?? 20, rpm: WHEEL_RPM, speed }];
         }),
       );
     }
@@ -210,6 +222,7 @@ export function useSimulation({ workspace, board, layout, log, onBlock, blocked,
       say(`Simulator: the program could not run (${e instanceof Error ? e.message : String(e)}).`, false);
     } finally {
       typedStop.current = null;
+      carOdometer.reset(false);
       if (pending) callbacks.current.log(pending, 'stdout');
       sim.reset();
       setRunning(false);

@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { FirmataBoard, FirmataParser, FIRMATA, SimulatedFirmataBoard } from '../src/index.js';
+import { FirmataBoard, FirmataError, FirmataParser, FIRMATA, SimulatedFirmataBoard, tariroFirmata } from '../src/index.js';
 
 const timing = { sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)), now: () => Date.now(), replyMs: 200 };
 
 /** A FirmataBoard wired to a simulated Uno, with every byte sent to the board recorded. */
-function connect() {
+function connect(firmware: 'StandardFirmata' | 'TariroFirmata' = 'StandardFirmata') {
   const sent: number[] = [];
-  const sim: SimulatedFirmataBoard = new SimulatedFirmataBoard((bytes) => queueMicrotask(() => board.receive(bytes)));
+  const sim: SimulatedFirmataBoard = new SimulatedFirmataBoard((bytes) => queueMicrotask(() => board.receive(bytes)), firmware);
   const board: FirmataBoard = new FirmataBoard((bytes) => {
     sent.push(...bytes);
     sim.receive(bytes);
@@ -107,5 +107,51 @@ describe('FirmataBoard', () => {
     sent.length = 0;
     await board.digitalWrite(13, true);
     expect(sent.slice(0, 3)).toEqual([FIRMATA.SET_PIN_MODE, 13, 1]);
+  });
+});
+
+describe('the Tariro live firmware', () => {
+  it('reads the ultrasonic distance and encoder counts that the board measures', async () => {
+    const { board, sim } = connect('TariroFirmata');
+    sim.powerUp();
+    await board.handshake(1000);
+    expect(board.hasSensors).toBe(true);
+    sim.setDistance(12, 1234);
+    expect(await board.ultrasonicMm(12, 13)).toBe(1234);
+    // Counts beyond 14 bits arrive whole (four 7-bit pieces).
+    sim.setEncoderCount(3, 70_000);
+    expect(await board.encoderCount(3)).toBe(70_000);
+    await expect(board.encoderCount(8)).rejects.toThrow(/interrupt pin/);
+  });
+
+  it('with StandardFirmata, says the Tariro live firmware is needed instead of waiting for an answer', async () => {
+    const { board, sim } = connect();
+    sim.powerUp();
+    await board.handshake(1000);
+    expect(board.hasSensors).toBe(false);
+    await expect(board.ultrasonicMm(12, 13)).rejects.toThrow(FirmataError);
+    await expect(board.ultrasonicMm(12, 13)).rejects.toThrow(/Tariro live firmware/);
+  });
+
+  it('is StandardFirmata with one more sysex case and its own name; anything else is refused', () => {
+    const standard = [
+      '#include <Firmata.h>',
+      'void sysexCallback(byte command, byte argc, byte *argv)',
+      '{',
+      '  byte mode;',
+      '  switch (command) {',
+      '    case SAMPLING_INTERVAL:',
+      '      break;',
+      '  }',
+      '}',
+      'void setup() {',
+      '  Firmata.setFirmwareVersion(FIRMATA_FIRMWARE_MAJOR_VERSION, FIRMATA_FIRMWARE_MINOR_VERSION);',
+      '}',
+    ].join('\n');
+    const out = tariroFirmata(standard);
+    expect(out).toContain('case TARIRO_SENSOR:\n      tariroSensor(argc, argv);');
+    expect(out).toContain('setFirmwareNameAndVersion("TariroFirmata.ino"');
+    expect(out.indexOf('void tariroSensor')).toBeLessThan(out.indexOf('void sysexCallback(byte command'));
+    expect(() => tariroFirmata('void setup() {}')).toThrow(/StandardFirmata/);
   });
 });

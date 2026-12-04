@@ -57,14 +57,25 @@ export const PlacedPartSchema = z.object({
   /** A fault set for practice (7f): broken inside (no current flows) or shorted (its legs joined). */
   fault: z.enum(['open', 'short']).optional(),
   /** The robot car's wheel encoders (7g): the board pins their outputs go to, and the slots in each disc. */
-  encoders: z.object({ left: z.string().max(4), right: z.string().max(4), slots: z.number().int().min(1).max(200) }).optional(),
+  encoders: z
+    .object({
+      left: z.string().max(4),
+      right: z.string().max(4),
+      slots: z.number().int().min(1).max(200),
+    })
+    .optional(),
+  /** The robot car's ultrasonic sensor (HC-SR04) on its front bumper: the board pins its TRIG and ECHO go to (5V and GND from the board). */
+  sonar: z.object({ trig: z.string().max(4), echo: z.string().max(4) }).optional(),
   /** FC-51 IR sensor: the range set on its trimmer, cm. */
   rangeCm: z.number().min(2).max(30).optional(),
   /** Slot speed sensor: slots in the disc turning in it. */
   slots: z.number().int().min(1).max(200).optional(),
 });
 /** A point on the table, millimetres. */
-const TablePoint = z.object({ x: z.number().min(-600).max(600), z: z.number().min(-600).max(600) });
+const TablePoint = z.object({
+  x: z.number().min(-600).max(600),
+  z: z.number().min(-600).max(600),
+});
 export const WireSchema = z.object({
   id: z.string().regex(/^[a-z0-9-]{1,40}$/),
   from: ConnId,
@@ -75,6 +86,22 @@ export const WireSchema = z.object({
   /** A fault set for practice (7f): the wire looks plugged in but does not connect. */
   fault: z.literal('loose').optional(),
 });
+/** Something on the table a robot car can meet: a wall, a box or a cone. Its centre (mm) and how far it is turned (degrees). */
+export const ObstacleSchema = z.object({
+  id: z.string().regex(/^[a-z0-9-]{1,40}$/),
+  kind: z.enum(['wall', 'box', 'cone']),
+  x: z.number().min(-1500).max(1500),
+  z: z.number().min(-1500).max(1500),
+  turn: z.number().min(-360).max(360),
+});
+export type Obstacle = z.infer<typeof ObstacleSchema>;
+/** Each obstacle's footprint (mm, before it is turned) and height. */
+export const OBSTACLE_SIZE: Record<Obstacle['kind'], { w: number; d: number; h: number }> = {
+  wall: { w: 360, d: 18, h: 140 },
+  box: { w: 120, d: 120, h: 120 },
+  cone: { w: 80, d: 80, h: 130 },
+};
+
 export const CircuitLayoutSchema = z.object({
   version: z.literal(1),
   /**
@@ -93,6 +120,8 @@ export const CircuitLayoutSchema = z.object({
   boardInBreadboard: z.object({ col: z.number().int().min(1).max(FULL_COLUMNS) }).optional(),
   parts: z.array(PlacedPartSchema).max(200),
   wires: z.array(WireSchema).max(400),
+  /** Obstacles on the table for robot cars. Missing: a car with an ultrasonic sensor gets a wall 50 cm in front of it. */
+  obstacles: z.array(ObstacleSchema).max(20).optional(),
 });
 export type PlacedPart = z.infer<typeof PlacedPartSchema>;
 export type Wire = z.infer<typeof WireSchema>;
@@ -149,10 +178,23 @@ export function carEncoderPins(layout: CircuitLayout): string[] {
   return enc ? [enc.left, enc.right].filter(Boolean) : [];
 }
 
+/** The robot car's ultrasonic sensor pins, if it has one. */
+export function carSonarPins(layout: CircuitLayout): string[] {
+  const s = layout.parts.find((p) => p.kind === 'chassis')?.sonar;
+  return s ? [s.trig, s.echo].filter(Boolean) : [];
+}
+/** The simulated part id of the ultrasonic sensor on the robot car `carId`. */
+export const carSonarId = (carId: string): string => `${carId}-sonar`;
+
 /** A part's turn, in degrees. */
 export type PartTurn = 0 | 90 | 180 | 270;
 /** The step from one leg to the next for each turn: [rows, columns]. */
-const TURN_STEP: Record<PartTurn, readonly [number, number]> = { 0: [0, 1], 90: [1, 0], 180: [0, -1], 270: [-1, 0] };
+const TURN_STEP: Record<PartTurn, readonly [number, number]> = {
+  0: [0, 1],
+  90: [1, 0],
+  180: [0, -1],
+  270: [-1, 0],
+};
 /** The next quarter turn. */
 export const nextTurn = (t: PartTurn): PartTurn => (((t + 90) % 360) as PartTurn);
 
@@ -695,6 +737,22 @@ export function analyseLayout(layout: CircuitLayout, board: BoardDefinition): La
         parts.push({ ...(part.fault ? { fault: part.fault } : {}), kind: 'colour-sensor', id: part.id, label, s0: n[0]!, s1: n[1]!, oe: n[2]!, gnd: n[3]!, s3: n[4]!, s2: n[5]!, out: n[6]!, vcc: n[7]! });
         break;
     }
+  }
+  // The ultrasonic sensor on the robot car's bumper: wired inside the car to 5V, GND and its two pins.
+  const car = layout.parts.find((p) => p.kind === 'chassis');
+  if (car?.sonar?.trig && car.sonar.echo) {
+    const trig = nodeOfPinField(board, car.sonar.trig);
+    const echo = nodeOfPinField(board, car.sonar.echo);
+    if (trig && echo)
+      parts.push({
+        kind: 'ultrasonic',
+        id: carSonarId(car.id),
+        label: 'Ultrasonic sensor on the car',
+        vcc: '5V',
+        trig,
+        echo,
+        gnd: 'GND',
+      });
   }
   // The board's motor driver, for each motor terminal in use: direction and speed come from its pins.
   const driver = board.onboard?.find((o) => o.kind === 'dual-motor-driver')?.pins;

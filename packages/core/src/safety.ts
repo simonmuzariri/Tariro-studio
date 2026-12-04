@@ -104,7 +104,7 @@ export class SafetyLayer {
 
   private decide(op: LiveOp, now: number): SafetyVerdict {
     if (this.stopped) return { allow: false, reason: 'The emergency stop is on. Press Reset to drive the board again.' };
-    const reads = op.op === 'digitalRead' || op.op === 'analogRead' || op.op === 'analogPin';
+    const reads = op.op === 'digitalRead' || op.op === 'analogRead' || op.op === 'analogPin' || op.op === 'ultrasonic' || op.op === 'encoder';
     if (!reads) {
       this.recent = this.recent.filter((t) => now - t < 1000);
       if (this.recent.length >= MAX_COMMANDS_PER_SECOND)
@@ -112,6 +112,9 @@ export class SafetyLayer {
       this.recent.push(now);
     }
     switch (op.op) {
+      case 'ultrasonic':
+        return this.validPin(op.trig) && this.validPin(op.echo) ? { allow: true, op } : { allow: false, reason: `Pins ${op.trig} and ${op.echo} are not both pins on ${this.board?.name ?? 'this board'}.` };
+      case 'encoder':
       case 'digitalWrite':
       case 'digitalRead':
         return this.validPin(op.pin) ? { allow: true, op } : { allow: false, reason: `Pin ${op.pin} is not a pin on ${this.board?.name ?? 'this board'}.` };

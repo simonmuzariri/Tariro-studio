@@ -41,9 +41,12 @@ export function mockBackend(kind: 'echo' | 'firmata' = 'echo', onPinWrite?: (wri
 function simulatedFirmataPort(onPinWrite?: (write: string) => void): PortHandle {
   let onData: (chunk: Buffer) => void = () => {};
   let onClose: () => void = () => {};
-  const sim = new SimulatedFirmataBoard((bytes) => setTimeout(() => handle.isOpen && onData(Buffer.from(bytes)), 1));
+  const sim = new SimulatedFirmataBoard((bytes) => setTimeout(() => handle.isOpen && onData(Buffer.from(bytes)), 1), 'TariroFirmata');
   // A learner-visible input so "read pin" blocks have something to show: A0 reads mid-scale.
   sim.setAnalog(0, 512);
+  // The Tariro live firmware's sensors: something 30 cm in front of an HC-SR04 on TRIG 12, and a wheel encoder on pin 2.
+  sim.setDistance(12, 300);
+  sim.setEncoderCount(2, 120);
   let reported = 0;
   const handle: PortHandle = {
     isOpen: true,

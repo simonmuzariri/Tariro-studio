@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
   Cable,
@@ -36,8 +36,11 @@ import {
   Undo2,
   Redo2,
   X,
+  Minus,
 } from '../ui/icons';
 import {
+  type Obstacle,
+  CHASSIS,
   ON_TABLE,
   boardSpan,
   breadboardFootprint,
@@ -99,32 +102,63 @@ interface Props {
   blocked?: string | undefined;
 }
 
-const PALETTE: Array<[PlaceableKind, IconType, string]> = [
-  ['led', Lightbulb, 'LED'],
-  ['resistor', SquareDot, 'Resistor'],
-  ['button', CircleDot, 'Push button'],
-  ['switch', ToggleLeft, 'Slide switch'],
-  ['potentiometer', RotateCw, 'Potentiometer'],
-  ['buzzer', Volume2, 'Buzzer'],
-  ['dc-motor', Cog, 'DC motor'],
-  ['rgb-led', Palette, 'RGB LED'],
-  ['servo', Gauge, 'Servo'],
-  ['ldr', Sun, 'Light sensor'],
-  ['ir-obstacle', ScanEye, 'IR obstacle sensor'],
-  ['ultrasonic', Radar, 'Ultrasonic sensor'],
-  ['speed-sensor', Activity, 'Slot speed sensor'],
-  ['traffic-light', TrafficLight, 'Traffic light'],
-  ['lcd', CharDisplay, 'LCD 16×2 (I²C)'],
-  ['soil-moisture', Sprout, 'Soil moisture sensor'],
-  ['colour-sensor', Swatches, 'Colour sensor'],
-  ['water-pump', Droplet, 'Water pump'],
-  ['battery', Zap, '9 V battery'],
-  ['chassis', Bot, 'Robot car'],
+/** The parts, in groups a learner scans: what lights and switches, what senses, what moves, the robot car. */
+const PALETTE_GROUPS: Array<[string, Array<[PlaceableKind, IconType, string]>]> = [
+  [
+    'Basics',
+    [
+      ['led', Lightbulb, 'LED'],
+      ['resistor', SquareDot, 'Resistor'],
+      ['button', CircleDot, 'Push button'],
+      ['switch', ToggleLeft, 'Slide switch'],
+      ['potentiometer', RotateCw, 'Potentiometer'],
+      ['buzzer', Volume2, 'Buzzer'],
+      ['rgb-led', Palette, 'RGB LED'],
+      ['traffic-light', TrafficLight, 'Traffic light'],
+      ['lcd', CharDisplay, 'LCD 16×2 (I²C)'],
+      ['battery', Zap, '9 V battery'],
+    ],
+  ],
+  [
+    'Sensors',
+    [
+      ['ldr', Sun, 'Light sensor'],
+      ['ir-obstacle', ScanEye, 'IR obstacle sensor'],
+      ['ultrasonic', Radar, 'Ultrasonic sensor'],
+      ['speed-sensor', Activity, 'Slot speed sensor'],
+      ['soil-moisture', Sprout, 'Soil moisture sensor'],
+      ['colour-sensor', Swatches, 'Colour sensor'],
+    ],
+  ],
+  [
+    'Motion',
+    [
+      ['dc-motor', Cog, 'DC motor'],
+      ['servo', Gauge, 'Servo'],
+      ['water-pump', Droplet, 'Water pump'],
+    ],
+  ],
 ];
 const OHMS = [100, 220, 330, 470, 1000, 2200, 4700, 10_000, 47_000, 100_000];
 const POT_OHMS = [1000, 10_000, 100_000];
 const COLOURS = ['red', 'yellow', 'green', 'blue', 'white'] as const;
 const WIRE_NAMES: Record<string, string> = { '#e53935': 'red', '#212121': 'black', '#1e88e5': 'blue', '#43a047': 'green', '#fdd835': 'yellow', '#fb8c00': 'orange', '#8e24aa': 'purple', '#f5f5f5': 'white' };
+
+/**
+ * Pins for the sensing robot car: the wheel encoders on the board's first two interrupt pins (they
+ * count pulses in interrupts), the ultrasonic sensor's TRIG and ECHO on 12 and 13 (as the "drive until
+ * an obstacle" block expects). Undefined when the board does not have them.
+ */
+export function carSensorPins(board: BoardDefinition): {
+  encoders?: { left: string; right: string; slots: number };
+  sonar?: { trig: string; echo: string };
+} {
+  const irq = board.pins.interruptPins ?? board.pins.digital;
+  const out: ReturnType<typeof carSensorPins> = {};
+  if (irq.length >= 2) out.encoders = { left: String(irq[0]), right: String(irq[1]), slots: 20 };
+  if (board.pins.digital.includes(12) && board.pins.digital.includes(13)) out.sonar = { trig: '12', echo: '13' };
+  return out;
+}
 
 let counter = 0;
 const newId = (kind: string) => `${kind}-${Date.now().toString(36)}${(counter++).toString(36)}`;
@@ -263,6 +297,10 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
             }
             update({ ...l, boardAt: { x: at.x, z: at.z, turn: l.boardAt?.turn ?? 0 } });
           },
+          obstacles: (list) => {
+            const l = live.current.layout;
+            update({ ...l, obstacles: list });
+          },
           moveBreadboard: (at) => {
             const l = live.current.layout;
             update({ ...l, breadboardAt: at });
@@ -296,6 +334,9 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
         layout: () => scene.current?.currentLayout(),
         wheelTurns: (id: string) => scene.current?.wheelTurns(id),
         carPosition: () => scene.current?.carPosition(),
+        carSonarCm: () => scene.current?.carSonarCm(),
+        obstacles: () => scene.current?.obstacleList(),
+        screenOfObstacle: (id: string) => scene.current?.screenOfObstacle(id),
       };
     } catch (e) {
       // No WebGL (an old graphics driver): say so after this render instead of showing a blank area.
@@ -419,7 +460,25 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
     const at = layout.boardAt ?? { x: ON_TABLE.x, z: ON_TABLE.z, turn: 0 };
     update({ ...layout, boardAt: { ...at, turn: q % 4 } });
   };
-  const addPart = (kind: PlaceableKind) => {
+  // Obstacles for robot cars: walls, boxes and cones the learner puts anywhere on the table.
+  const carPart = layout.parts.find((p) => p.kind === 'chassis');
+  const hasCar = !!carPart;
+  const obstacleCount = layout.obstacles?.length ?? (carPart?.sonar ? 1 : 0);
+  const addObstacle = (kind: Obstacle['kind']) => {
+    const list = scene.current?.obstacleList() ?? [...(layout.obstacles ?? [])];
+    let n = list.length + 1;
+    while (list.some((o) => o.id === `${kind}-${n}`)) n++;
+    // In front of the car where it starts, spread left, right and ahead so they do not land on each other.
+    const h = ((carPart?.rotation ?? 0) * Math.PI) / 180;
+    const k = list.length % 3;
+    const side = [-170, 170, 0][k]!;
+    const ahead = 330 + 140 * Math.floor(list.length / 3) + (k === 2 ? 120 : 0);
+    const rz = CHASSIS.z - 70 - ahead - CHASSIS.z; // ahead of the bumper, in the car's frame
+    const at = { x: side * Math.cos(h) + rz * Math.sin(h), z: -side * Math.sin(h) + rz * Math.cos(h) + CHASSIS.z };
+    update({ ...layout, obstacles: [...list, { id: `${kind}-${n}`, kind, x: Math.round(at.x), z: Math.round(at.z), turn: Math.round((h * 180) / Math.PI) }] });
+    setNotice(`A ${kind} is on the table: drag it anywhere, even while the program runs; click it to turn it.`);
+  };
+  const addPart = (kind: PlaceableKind, sensors = false) => {
     if (kind === 'chassis') {
       const existing = layout.parts.find((p) => p.kind === 'chassis');
       if (existing) {
@@ -428,10 +487,28 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
       }
       // The car comes with its two motors: on a board with motor terminals they are wired to Motor A (left) and B (right).
       const id = newId(kind);
-      const motors = freeTerminals.map((terminal) => ({ id: newId('dc-motor'), kind: 'dc-motor' as const, row: 0, col: 1, rotation: 0 as const, terminal }));
-      update({ ...layout, parts: [...layout.parts, { id, kind, row: 0, col: 1, rotation: 0 }, ...motors] });
+      const motors = freeTerminals.map((terminal) => ({
+        id: newId('dc-motor'),
+        kind: 'dc-motor' as const,
+        row: 0,
+        col: 1,
+        rotation: 0 as const,
+        terminal,
+      }));
+      // The sensing car: wheel encoders on the two interrupt pins, the ultrasonic sensor on 12 and 13.
+      const fitted = sensors ? carSensorPins(board) : undefined;
+      update({
+        ...layout,
+        parts: [...layout.parts, { id, kind, row: 0, col: 1, rotation: 0, ...(fitted ?? {}) }, ...motors],
+      });
       setSelected(id);
       setMode({ kind: 'select' });
+      if (sensors)
+        return setNotice(
+          fitted?.encoders && fitted.sonar
+            ? `Robot car with sensors added: wheel encoders on pins ${fitted.encoders.left} (left) and ${fitted.encoders.right} (right), the ultrasonic sensor's TRIG on pin ${fitted.sonar.trig} and ECHO on pin ${fitted.sonar.echo}. A wall stands 50 cm ahead of it.`
+            : 'Robot car added. This board does not have the pins for its encoders and ultrasonic sensor: choose them in its settings.',
+        );
       setNotice(
         !boardShown
           ? 'Robot car added. Put a board on it (Board, in the list) to wire its motors.'
@@ -578,21 +655,70 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
           <option value="half">400 holes (half)</option>
           <option value="full">830 holes (full)</option>
         </select>
-        <span className="bench-heading">Parts</span>
-        {PALETTE.map(([kind, Icon, name]) => (
-          <button
-            key={kind}
-            type="button"
-            className="bench-tool"
-            onClick={() => addPart(kind)}
-            disabled={sim.running || (!breadboardShown && needsBreadboard(kind))}
-            data-tip={!breadboardShown && needsBreadboard(kind) ? 'Put a breadboard on the bench first' : kind === 'chassis' ? 'Add a robot car chassis: the board goes on its deck, with two motors' : `Add a ${name.toLowerCase()} to the breadboard`}
-            data-testid={`bench-add-${kind}`}
-          >
-            <Icon className="icon" aria-hidden="true" />
-            <span>{name}</span>
-          </button>
+        {PALETTE_GROUPS.map(([group, items]) => (
+          <Fragment key={group}>
+            <span className="bench-heading">{group}</span>
+            {items.map(([kind, Icon, name]) => (
+              <button
+                key={kind}
+                type="button"
+                className="bench-tool"
+                onClick={() => addPart(kind)}
+                disabled={sim.running || (!breadboardShown && needsBreadboard(kind))}
+                data-tip={!breadboardShown && needsBreadboard(kind) ? 'Put a breadboard on the bench first' : `Add a ${name.toLowerCase()} to the breadboard`}
+                data-testid={`bench-add-${kind}`}
+              >
+                <Icon className="icon" aria-hidden="true" />
+                <span>{name}</span>
+              </button>
+            ))}
+          </Fragment>
         ))}
+        <span className="bench-heading">Robot cars</span>
+        <button type="button" className="bench-tool" onClick={() => addPart('chassis')} disabled={sim.running} data-tip="Add a robot car chassis: the board goes on its deck, with two motors" data-testid="bench-add-chassis">
+          <Bot className="icon" aria-hidden="true" />
+          <span>Robot car</span>
+        </button>
+        <button
+          type="button"
+          className="bench-tool"
+          onClick={() => addPart('chassis', true)}
+          disabled={sim.running}
+          data-tip="Add a robot car with wheel encoders and an ultrasonic sensor on its front, and a wall in front of it"
+          data-testid="bench-add-sensor-car"
+        >
+          <Radar className="icon" aria-hidden="true" />
+          <span>Robot car with sensors</span>
+        </button>
+        {hasCar && (
+          <>
+            <span className="bench-heading">Obstacles</span>
+            {(
+              [
+                ['wall', Minus, 'Wall'],
+                ['box', Box, 'Box'],
+                ['cone', CircleDot, 'Cone'],
+              ] as const
+            ).map(([kind, Icon, name]) => (
+              <button
+                key={kind}
+                type="button"
+                className="bench-tool"
+                onClick={() => addObstacle(kind)}
+                disabled={obstacleCount >= 20}
+                data-tip={`Put a ${name.toLowerCase()} on the table for the robot car to find: drag it anywhere (even while the program runs), click it to turn it`}
+                data-testid={`bench-add-obstacle-${kind}`}
+              >
+                <Icon className="icon" aria-hidden="true" />
+                <span>{name}</span>
+              </button>
+            ))}
+            <button type="button" className="bench-tool" onClick={() => scene.current && update({ ...live.current.layout, obstacles: [] })} disabled={obstacleCount === 0} data-tip="Take every obstacle off the table" data-testid="bench-clear-obstacles">
+              <Trash2 className="icon" aria-hidden="true" />
+              <span>Clear obstacles</span>
+            </button>
+          </>
+        )}
         <span className="bench-heading">Tools</span>
         <button
           type="button"
@@ -829,6 +955,35 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
                     <input type="number" min={1} max={200} value={part.encoders.slots} disabled={sim.running} onChange={(e) => patchWhole(part.id, { ...part, encoders: { ...part.encoders!, slots: Math.min(200, Math.max(1, Math.round(Number(e.target.value) || 20))) } })} data-testid="bench-enc-slots" />
                   </label>
                 )}
+              </fieldset>
+            )}
+            {part.kind === 'chassis' && (
+              <fieldset className="bench-encoders" data-testid="bench-sonar">
+                <legend>Ultrasonic sensor on the front</legend>
+                <p className="bench-muted">An HC-SR04 on the bumper, looking ahead. Its VCC and GND go to 5V and GND; with it, a wall stands 50 cm ahead of the car.</p>
+                {(['trig', 'echo'] as const).map((leg) => (
+                  <label key={leg} className="bench-field">
+                    {leg === 'trig' ? 'TRIG to pin' : 'ECHO to pin'}
+                    <select
+                      value={part.sonar?.[leg] ?? ''}
+                      disabled={sim.running}
+                      data-testid={`bench-sonar-${leg}`}
+                      onChange={(e) => {
+                        const next = { ...(part.sonar ?? { trig: '', echo: '' }), [leg]: e.target.value };
+                        const { sonar: _old, ...rest } = part;
+                        void _old;
+                        patchWhole(part.id, next.trig || next.echo ? { ...rest, sonar: next } : rest);
+                      }}
+                    >
+                      <option value="">No sensor</option>
+                      {board.pins.digital.map((pin) => (
+                        <option key={pin} value={String(pin)}>
+                          pin {pin}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ))}
               </fieldset>
             )}
             {part.kind !== 'chassis' && (
@@ -1123,7 +1278,18 @@ function useStoredOpen(key: string): [boolean, (open: boolean) => void] {
   return [open, set];
 }
 
-function reading(s: { volts: number; milliamps: number; level: number; input?: number; amount?: number } | undefined, kind: PlaceableKind): string {
+function reading(
+  s:
+    | {
+        volts: number;
+        milliamps: number;
+        level: number;
+        input?: number;
+        amount?: number;
+      }
+    | undefined,
+  kind: PlaceableKind,
+): string {
   if (!s) return '';
   if (kind === 'ir-obstacle') return s.volts < 3 ? 'no power' : s.level > 0 ? `sees something · OUT LOW` : 'nothing in range · OUT HIGH';
   if (kind === 'ultrasonic') return s.volts < 4.5 ? 'needs 5 V' : `${(s.amount ?? 0).toFixed(0)} cm away`;
