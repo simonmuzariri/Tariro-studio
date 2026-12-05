@@ -63,6 +63,7 @@ import {
   parseFixtureConn,
   leadPin,
   withLeadPin,
+  ARM_PLUG_LETTER,
   kitLeads,
   type LeadName,
   type ArmPart,
@@ -856,10 +857,15 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
   };
   const buildFromBlocks = () => {
     const { layout: built, skipped } = layoutFromCircuit(deriveCircuit(workspace, board).circuit, board);
-    if (built.parts.length === 0) return setNotice('Your blocks do not use any part the workbench has yet (LEDs, buttons, switches, potentiometers, buzzers).');
+    const kits = built.fixtures ?? [];
+    if (built.parts.length === 0 && kits.length === 0) return setNotice('Your blocks do not use any part the workbench has yet (LEDs, buttons, switches, potentiometers, buzzers, servos).');
     update(built);
     setSelected(null);
-    setNotice(`Built ${built.parts.length} parts and ${built.wires.length} wires from your blocks.${skipped.length ? ` Not on the workbench yet: ${skipped.join(', ')}.` : ''}`);
+    requestAnimationFrame(() => scene.current?.resetView());
+    const kitNames = kits.map((f) => (f.kind === 'pca9685' ? 'the PCA9685' : `a ${KIT_NAMES[f.kind].charAt(0).toLowerCase()}${KIT_NAMES[f.kind].slice(1)}`));
+    setNotice(
+      `Built ${[built.parts.length ? `${built.parts.length} parts` : '', kitNames.length ? kitNames.join(', ') : ''].filter(Boolean).join(' and ')} and ${built.wires.length} wires from your blocks, wired as your blocks say.${skipped.length ? ` Not on the workbench yet: ${skipped.join(', ')}.` : ''}`,
+    );
   };
 
   // Keyboard: Delete removes, R turns, W wires, Escape cancels.
@@ -1547,7 +1553,13 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
                   <fieldset key={name} className={`bench-joint${focusPart === JOINT_SERVO[name] ? ' focus' : ''}`} data-testid={`bench-joint-${name}`}>
                     <legend>{label} servo</legend>
                     <p className={`bench-plug-status${j.pin ? ' on' : ''}`} data-testid={`bench-joint-${name}-status`}>
-                      {j.pin.startsWith('ch') ? `Plugged into channel ${j.pin.slice(2)}` : j.pin ? `Plugged into pin ${j.pin}` : 'Not plugged in: drag it onto the blue board'}
+                      {j.pin.startsWith('ch')
+                        ? `Plugged into channel ${j.pin.slice(2)}`
+                        : j.pin
+                          ? `Plugged into pin ${j.pin}`
+                          : layout.wires.some((w) => [w.from, w.to].some((end) => end.startsWith(`fx:${fixture.id}:${ARM_PLUG_LETTER[name]}`)))
+                            ? 'Wired with jumper wires'
+                            : 'Not plugged in: drag it onto the blue board, or wire its plug'}
                     </p>
                     <label className="bench-field inline">
                       Plugged into
@@ -1562,13 +1574,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
                             ))}
                           </optgroup>
                         )}
-                        <optgroup label={boardName}>
-                          {board.pins.digital.map((pin) => (
-                            <option key={pin} value={String(pin)}>
-                              Pin {pin}
-                            </option>
-                          ))}
-                        </optgroup>
+                        {/^\d|^A/.test(j.pin) && <option value={j.pin}>Pin {j.pin} (from an older project)</option>}
                       </select>
                     </label>
                     <div className="bench-actions">

@@ -19,7 +19,7 @@ import {
   parseHex,
   wiringGuide,
   runsOnAvrSim,
-  type GeneratedProgram, DEFAULT_BOARD_ID } from '@tariro-studio/core';
+  type GeneratedProgram, DEFAULT_BOARD_ID, layoutFromCircuit } from '@tariro-studio/core';
 import { BlockWorkspace, type BlockWorkspaceHandle } from './blockly/BlockWorkspace';
 import { CodePane } from './code/CodePane';
 import { BuildBar } from './hardware/BuildBar';
@@ -30,7 +30,7 @@ import { SerialMonitor } from './hardware/SerialMonitor';
 import { useSerial, useToolchain } from './hardware/useHardware';
 import { useLive } from './hardware/useLive';
 import { registry } from './registry';
-import { mlContext } from '@tariro-studio/extensions';
+import { deriveCircuit, mlContext } from '@tariro-studio/extensions';
 import logo from './assets/logo.png';
 import { SimulatorPane } from './sim/SimulatorPane';
 import { useSimulation } from './sim/useSimulation';
@@ -787,6 +787,13 @@ export function App() {
               guide={guide}
               projectName={project.name}
               onOpenBench={() => {
+                // An empty bench: build the circuit the blocks need on it first, wired as they say,
+                // so the learner starts from the real thing (and can pull any wire out).
+                const now = project.circuit;
+                if (!now || (now.parts.length === 0 && !now.fixtures?.length)) {
+                  const { layout } = layoutFromCircuit(deriveCircuit(workspace, board).circuit, board);
+                  if (layout.parts.length || layout.fixtures?.length) proj.setCircuit(layout);
+                }
                 setMode('upload');
                 setBench(true);
               }}

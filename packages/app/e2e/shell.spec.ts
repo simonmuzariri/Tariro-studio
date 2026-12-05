@@ -300,13 +300,13 @@ test('KITS: the Servo Mini Arm follows the arm blocks, drags across the bench, a
   await page.getByTestId('bench-toggle').click();
   await expect(page.getByTestId('bench-canvas')).toBeVisible({ timeout: 20_000 });
   const bench = <T>(expr: string) => page.evaluate<T>(`window.__tariroBench.${expr}`);
-  await page.getByTestId('bench-add-kit-servo-arm').click();
-  await page.getByTestId('bench-add-kit-pca9685').click();
-  await expect.poll(() => bench<Array<{ kind: string }>>('fixtures()').then((f) => f.map((x) => x.kind))).toEqual(['servo-arm', 'pca9685']);
+  // Build from blocks: the arm, its servo plugs jumpered to the pins the blocks use (3, 5, 6 and 10; it has no wrist).
+  await page.getByTestId('bench-build').click();
+  await expect.poll(() => bench<Array<{ kind: string }>>('fixtures()').then((f) => f.map((x) => x.kind))).toEqual(['servo-arm']);
+  const wires = await bench<Array<{ from: string; to: string }>>('layout().wires');
+  expect(wires.map((w) => `${w.from}>${w.to}`)).toContain('fx:arm-1:BS>pin:3');
+  await expect(page.getByTestId('bench-hint')).toContainText('no wrist');
   await expect.poll(() => bench<Record<string, number> | undefined>(`armPose('arm-1')`)).toEqual({ base: 90, shoulder: 90, elbow: 90, gripper: 90 });
-  // Out of the box its servos are not plugged in: the base servo's lead to pin 3, as the example's blocks say.
-  await page.getByTestId('bench-kits').getByRole('button', { name: 'Servo arm' }).click();
-  await page.getByTestId('bench-joint-base-lead').selectOption('3');
   // Running the example swings the base to 40° to pick up on the left.
   await page.getByTestId('bench-run').click();
   await expect.poll(async () => (await bench<Record<string, number>>(`armPose('arm-1')`)).base, { timeout: 15_000 }).toBeLessThan(45);

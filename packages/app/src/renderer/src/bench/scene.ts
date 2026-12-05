@@ -23,6 +23,7 @@ import {
   JOINT_SERVO,
   armParts,
   parseFixtureConn,
+  ARM_PLUG_LETTER,
   FIXTURE_PINS,
   FIXTURE_PIN_NAMES,
   fixtureConn,
@@ -164,6 +165,11 @@ const ARM_JOINT_INDEX: Record<ArmJointName, number> = { base: 0, shoulder: 1, el
 
 /** The Servo Mini Arm's base plate: its radius (mm), where its cables leave it for the table. */
 const ARM_BASE_R = 72;
+/** Where an unplugged arm servo's plug rests, in the arm's frame: in front of the base (z), one lane (x) per servo. */
+const ARM_PLUG_Z = ARM_BASE_R + 22;
+const ARM_PLUG_LANES: Record<ArmJointName, number> = { base: -24, shoulder: -8, elbow: 8, gripper: 24 };
+/** The three sockets in the end of a resting arm plug (GND, V+, signal), across its lane. */
+const ARM_SOCKETS: Record<string, number> = { G: -2.54, V: 0, S: 2.54 };
 
 /** A named camera angle for the view buttons. */
 export type ViewPreset = 'fit' | 'front' | 'top' | 'side' | 'angle';
@@ -631,29 +637,28 @@ export class BenchScene {
         if (holding && holding.armId === f.id && holding.joint === name) return; // in the hand
         const ch = /^ch(\d+)$/.exec(joints[name].pin);
         if (!ch || !pca) {
-          // Not plugged in: its cable runs down to the base, and its plug rests on the table just
-          // outside the base plate, facing the PCA9685, the four plugs side by side: easy to grab.
-          if (joints[name].pin && !ch) return; // on a board pin (through jumper wires)
+          // Not plugged in: its cable runs down to the base, and its plug rests on the table in front
+          // of the arm (always the same spot, so jumper wires to its sockets stay put), the four side by side.
+          if (joints[name].pin && !ch) return; // on a board pin (projects from before plugs)
           const exit = exits[name];
-        if (!exit) return;
           if (!exit) return;
-          const side = across.clone().multiplyScalar((k - 1.5) * 16);
-          const rest = centre.clone().add(toPca.clone().multiplyScalar(ARM_BASE_R + 22)).add(side).setY(2.6);
+          const local = (x: number, y: number, z: number) => view.group.localToWorld(new THREE.Vector3(x, y, z));
+          const lane = ARM_PLUG_LANES[name];
+          const turn = view.group.getWorldQuaternion(new THREE.Quaternion());
           const loosePlug = new THREE.Mesh(new THREE.BoxGeometry(7.8, 4.6, 14), plugMat);
-          loosePlug.position.copy(rest);
-          loosePlug.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), toPca);
+          loosePlug.position.copy(local(lane, 2.6, ARM_PLUG_Z));
+          loosePlug.quaternion.copy(turn);
           loosePlug.castShadow = true;
           loosePlug.userData['cable'] = { armId: f.id, joint: name };
           this.armCables.add(loosePlug);
-          const back = rest.clone().sub(toPca.clone().multiplyScalar(7));
+          const forward = local(0, 0, 1).sub(local(0, 0, 0)).normalize();
           for (const [, colour, off] of WIRES) {
-            const o = across.clone().multiplyScalar(off);
-            const start = exit.at.clone().add(o);
-            const onPlate = centre.clone().add(toPca.clone().multiplyScalar(ARM_BASE_R - 10)).add(side).add(o).setY(5.6);
-            const end = back.clone().add(o).setY(2.4);
+            const start = exit.at.clone().add(local(off, 0, 0).sub(local(0, 0, 0)));
+            const onPlate = local(lane + off, 5.6, ARM_BASE_R - 10);
+            const end = local(lane + off, 2.4, ARM_PLUG_Z - 7);
             const path = new THREE.CurvePath<THREE.Vector3>();
             path.add(new THREE.CubicBezierCurve3(start, start.clone().add(exit.dir.clone().multiplyScalar(12)), onPlate.clone().add(new THREE.Vector3(0, Math.max(18, (start.y - onPlate.y) * 0.6), 0)), onPlate));
-            path.add(new THREE.CubicBezierCurve3(onPlate, onPlate.clone().add(toPca.clone().multiplyScalar(8)), end.clone().sub(toPca.clone().multiplyScalar(8)).add(new THREE.Vector3(0, 3, 0)), end));
+            path.add(new THREE.CubicBezierCurve3(onPlate, onPlate.clone().add(forward.clone().multiplyScalar(8)), end.clone().sub(forward.clone().multiplyScalar(8)).add(new THREE.Vector3(0, 3, 0)), end));
             const m = new THREE.Mesh(new THREE.TubeGeometry(path, 80, 0.5, 6), new THREE.MeshStandardMaterial({ color: colour, roughness: 0.5 }));
             m.castShadow = true;
             m.userData['cable'] = { armId: f.id, joint: name };
@@ -974,7 +979,7 @@ export class BenchScene {
     const kit = parseFixtureConn(conn);
     if (kit) {
       const f = this.fixtures.get(kit.fixtureId)?.f;
-      const kitName = f?.kind === 'battery-pack' ? 'Battery pack' : f?.kind === 'servo' ? 'Servo plug' : 'PCA9685';
+      const kitName = f?.kind === 'battery-pack' ? 'Battery pack' : f?.kind === 'servo' ? 'Servo plug' : f?.kind === 'servo-arm' ? 'Arm' : 'PCA9685';
       return `${kitName} ${FIXTURE_PIN_NAMES[kit.pin] ?? kit.pin}`;
     }
     return conn.startsWith('pin:') ? (isMotorTerminal(conn.slice(4)) ? motorTerminalName(conn.slice(4)) : `Pin ${canonicalPin(conn.slice(4))}`) : describeHole(conn);
@@ -984,6 +989,15 @@ export class BenchScene {
   private kitPinPos(id: string): { x: number; y: number; z: number } | undefined {
     const at = parseFixtureConn(id);
     const kit = at && this.fixtures.get(at.fixtureId);
+    if (kit && at && kit.f.kind === 'servo-arm') {
+      // A resting servo plug's socket: only while that servo is fitted and not on the PCA9685.
+      const joint = (Object.keys(ARM_PLUG_LETTER) as ArmJointName[]).find((j) => ARM_PLUG_LETTER[j] === at.pin[0]);
+      const pin = joint ? (kit.f.joints ?? DEFAULT_ARM_JOINTS)[joint].pin : 'x';
+      if (!joint || pin || !armParts(kit.f).includes(JOINT_SERVO[joint])) return undefined;
+      kit.view.group.updateWorldMatrix(true, false);
+      const p = kit.view.group.localToWorld(new THREE.Vector3(ARM_PLUG_LANES[joint] + (ARM_SOCKETS[at.pin[1]!] ?? 0), 2.6, ARM_PLUG_Z + 7.2));
+      return { x: p.x, y: p.y, z: p.z };
+    }
     const local = kit && KIT_PINS[kit.f.kind]?.[at.pin];
     if (!kit || !local) return undefined;
     kit.view.group.updateWorldMatrix(true, false);

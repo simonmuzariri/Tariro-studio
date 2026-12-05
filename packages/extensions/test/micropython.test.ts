@@ -10,7 +10,7 @@ const gen = (ws: WorkspaceJson) => generateMicroPython(ws, esp, registry);
 const example = (name: string) => EXAMPLES.find((e) => e.name === name)!.workspace;
 
 /** Programs whose every block has a MicroPython emitter. */
-const PROGRAMS = ['blink', 'night-light', 'wifi-hello'];
+const PROGRAMS = ['blink', 'night-light', 'wifi-hello', 'arm-pca9685'];
 
 const python = spawnSync('python3', ['--version']).status === 0;
 

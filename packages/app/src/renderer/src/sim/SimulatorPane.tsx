@@ -83,6 +83,17 @@ export function SimulatorPane({ simulation: s, board, view, onView, codeLabel, b
           </button>
         </p>
 
+        {s.source === 'blocks' && sim.circuit.parts.some((p) => p.kind === 'pca9685' || p.kind === 'servo') && (
+          <p className="sim-ideal" data-testid="sim-ideal">
+            <Info className="icon sm" aria-hidden="true" />
+            <span>
+              {sim.circuit.parts.some((p) => p.kind === 'pca9685')
+                ? 'This takes everything as wired correctly: the PCA9685 to SDA, SCL, 5V and GND, a battery pack on its V+, and each servo on its channel.'
+                : 'This takes each servo as wired correctly: brown to GND, red to 5V, orange to its pin.'}{' '}
+              Build it on the workbench to wire it yourself, and to see what happens when a wire is missing.
+            </span>
+          </p>
+        )}
         <ArmView parts={sim.circuit.parts} state={state.parts} />
         {sim.circuit.parts.length > 0 && (
           <details className="sim-diagram" open data-testid="sim-diagram">

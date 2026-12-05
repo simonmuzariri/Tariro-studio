@@ -188,3 +188,50 @@ describe('a servo on its own, connected the way a learner would', () => {
     expect(run(wires)).toBe(90);
   });
 });
+
+import { layoutFromCircuit } from '../src/index.js';
+
+describe('Build from blocks lays out servos as real kits, wired as the blocks say', () => {
+  const uno = getBoard('arduino-uno');
+  it('a servo block on pin 9: a servo with jumper wires from its plug to GND, 5V and pin 9', () => {
+    const { layout, skipped } = layoutFromCircuit({ parts: [{ kind: 'servo', id: 'servo:D9', label: 'Servo on pin 9', signal: 'D9', pos: '5V', neg: 'GND' }] }, uno);
+    expect(skipped).toEqual([]);
+    expect(layout.fixtures?.map((f) => f.kind)).toEqual(['servo']);
+    expect(layout.wires.map((w) => `${w.from}>${w.to}`)).toEqual(['fx:servo-1:G>pin:GND', 'fx:servo-1:V>pin:5V', 'fx:servo-1:S>pin:9']);
+    const sim = new CircuitSimulator(analyseLayout(layout, uno).circuit, uno);
+    void sim.servoWrite(9, 120);
+    expect(sim.getState().parts['servo-1']!.angle).toBeCloseTo(120, 0);
+  });
+
+  it('arm blocks on a PCA9685: the board, its battery pack and jumpers, and each servo on its channel', () => {
+    const circuit = {
+      parts: [
+        { kind: 'battery' as const, id: 'pca:battery', label: 'Battery pack (4 × AA)', pos: 'pca:V+', neg: 'GND', volts: 6.4, ohms: 0.6 },
+        { kind: 'pca9685' as const, id: 'pca', label: 'PCA9685 servo driver', vcc: '5V', gnd: 'GND', sda: 'D18', scl: 'D19', vplus: 'pca:V+' },
+        { kind: 'servo' as const, id: 'arm:0', label: 'Arm base', signal: 'pca:ch0', pos: 'pca:V+', neg: 'GND' },
+        { kind: 'servo' as const, id: 'arm:4', label: 'Arm gripper', signal: 'pca:ch3', pos: 'pca:V+', neg: 'GND' },
+        { kind: 'servo' as const, id: 'arm:3', label: 'Arm wrist', signal: 'pca:ch2', pos: 'pca:V+', neg: 'GND' },
+      ],
+    };
+    const { layout, skipped } = layoutFromCircuit(circuit, uno);
+    expect(layout.fixtures?.map((f) => f.kind)).toEqual(['pca9685', 'battery-pack', 'servo-arm']);
+    const arm = layout.fixtures!.find((f) => f.kind === 'servo-arm')!;
+    expect(arm.joints?.base.pin).toBe('ch0');
+    expect(arm.joints?.gripper.pin).toBe('ch3');
+    expect(skipped[0]).toMatch(/no wrist/);
+    expect(layout.wires.map((w) => `${w.from}>${w.to}`)).toEqual(['fx:pca-1:GND>pin:GND', 'fx:pca-1:VCC>pin:5V', 'fx:pca-1:SDA>pin:A4', 'fx:pca-1:SCL>pin:A5', 'fx:bat-1:P>fx:pca-1:TV', 'fx:bat-1:N>fx:pca-1:TG']);
+    // And it really works: the program drives channel 0 and the base turns.
+    const sim = new CircuitSimulator(analyseLayout(layout, uno).circuit, uno);
+    for (const t of pca9685InitBytes()) sim.i2cWrite(0x40, t);
+    sim.i2cWrite(0x40, pca9685ServoBytes(0, 45));
+    expect(sim.getState().parts['arm-1:base']!.angle).toBeCloseTo(45, -0.5);
+  });
+
+  it('an arm servo not on a PCA9685 turns through jumper wires to its plug’s sockets', async () => {
+    const { layout } = layoutFromCircuit({ parts: [{ kind: 'servo', id: 'arm:1', label: 'Arm shoulder (pin 5)', signal: 'D5', pos: '5V', neg: 'GND' }] }, uno);
+    expect(layout.wires.map((w) => `${w.from}>${w.to}`)).toEqual(['fx:arm-1:HG>pin:GND', 'fx:arm-1:HV>pin:5V', 'fx:arm-1:HS>pin:5']);
+    const sim = new CircuitSimulator(analyseLayout(layout, uno).circuit, uno);
+    await sim.servoWrite(5, 60);
+    expect(sim.getState().parts['arm-1:shoulder']!.angle).toBeCloseTo(60, 0);
+  });
+});
