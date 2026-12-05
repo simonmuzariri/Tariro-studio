@@ -111,6 +111,8 @@ export const LiveOpSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('ultrasonic'), trig: Pin, echo: Pin }),
   /** The Tariro live firmware only: a wheel encoder's pulse count on an interrupt pin. */
   z.object({ op: z.literal('encoder'), pin: Pin }),
+  /** Bytes written to an I²C device (a PCA9685, an LCD backpack) through Firmata's I²C requests. */
+  z.object({ op: z.literal('i2cWrite'), address: z.number().int().min(0).max(127), bytes: z.array(z.number().int().min(0).max(255)).min(1).max(256) }),
 ]);
 export type LiveOp = z.infer<typeof LiveOpSchema>;
 export const LiveConnectResultSchema = z.object({

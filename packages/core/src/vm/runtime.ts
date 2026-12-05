@@ -5,6 +5,7 @@
  */
 import type { LiveBoard } from '../live/firmata.js';
 import { OP, VM_MAX_CALL_DEPTH, type VmProgram } from './format.js';
+import { pca9685InitBytes, pca9685ServoBytes } from '../sim/pca9685.js';
 
 export interface VmHost {
   io: LiveBoard;
@@ -231,6 +232,16 @@ export class VmRun {
         case OP.LCD_STR:
           this.host.lcd?.print(text(u16()));
           break;
+        case OP.PCA_INIT: {
+          const address = u8();
+          for (const t of pca9685InitBytes()) this.host.io.i2cWrite?.(address, t);
+          break;
+        }
+        case OP.PCA_SERVO: {
+          const address = u8();
+          this.host.io.i2cWrite?.(address, pca9685ServoBytes(u8() & 15, Math.min(Math.max(pop(), 0), 180)));
+          break;
+        }
         default:
           throw new Error(`Unknown instruction 0x${op.toString(16)} at ${pc - 1}.`);
       }

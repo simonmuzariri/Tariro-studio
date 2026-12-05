@@ -10,6 +10,7 @@
 struct TariroArmJoint {
   Servo servo;
   int8_t pca; // its PCA9685 channel, or -1 on a pin
+  uint8_t pcaAddress; // that PCA9685's I2C address
   bool ready;
   double minAngle;
   double maxAngle;
@@ -21,40 +22,41 @@ TariroArmJoint tariroArm[5];
 double tariroArmTarget[5] = {90, 90, 90, 90, 90};
 double tariroArmSpeed = 60; // degrees per second
 
-// PCA9685 16-channel servo driver at I2C address 0x40, 50 Hz.
-void tariroPcaWrite(uint8_t reg, const uint8_t *data, uint8_t n) {
-  Wire.beginTransmission(0x40);
+// PCA9685 16-channel servo drivers (I2C addresses 0x40 to 0x7F, set by their A0-A5 jumpers), 50 Hz.
+void tariroPcaWrite(uint8_t address, uint8_t reg, const uint8_t *data, uint8_t n) {
+  Wire.beginTransmission(address);
   Wire.write(reg);
   for (uint8_t i = 0; i < n; i++) Wire.write(data[i]);
   Wire.endTransmission();
 }
 
-void tariroPcaBegin() {
-  static bool ready = false;
-  if (ready) return;
-  ready = true;
+void tariroPcaBegin(uint8_t address) {
+  static uint8_t ready[8]; // one bit per address 0x40-0x7F
+  uint8_t n = (address - 0x40) & 63;
+  if (ready[n >> 3] & (1 << (n & 7))) return;
+  ready[n >> 3] |= 1 << (n & 7);
   Wire.begin();
   const uint8_t sleep = 0x10, prescale = 121, awake = 0x20; // SLEEP; 25 MHz / (4096 x 50 Hz) - 1; auto-increment
-  tariroPcaWrite(0x00, &sleep, 1);
-  tariroPcaWrite(0xFE, &prescale, 1);
-  tariroPcaWrite(0x00, &awake, 1);
+  tariroPcaWrite(address, 0x00, &sleep, 1);
+  tariroPcaWrite(address, 0xFE, &prescale, 1);
+  tariroPcaWrite(address, 0x00, &awake, 1);
   delay(1); // the oscillator starts
 }
 
 // A servo pulse on `channel`: 544 us (0 degrees) to 2400 us (180 degrees), starting at count 0.
-void tariroPcaServo(uint8_t channel, double angle) {
-  tariroPcaBegin();
+void tariroPcaServo(uint8_t address, uint8_t channel, double angle) {
+  tariroPcaBegin(address);
   double us = 544 + constrain(angle, 0.0, 180.0) / 180.0 * 1856;
   uint16_t off = (uint16_t)(us * 4096.0 * 50.0288 / 1000000.0 + 0.5);
   const uint8_t data[4] = {0, 0, (uint8_t)(off & 0xFF), (uint8_t)(off >> 8)};
-  tariroPcaWrite(0x06 + 4 * (channel & 15), data, 4);
+  tariroPcaWrite(address, 0x06 + 4 * (channel & 15), data, 4);
 }
 
 // Point a joint's servo, on its pin or on its PCA9685 channel.
 void tariroArmWrite(TariroArmJoint &j, double angle) {
 #ifdef TARIRO_PCA9685
   if (j.pca >= 0) {
-    tariroPcaServo(j.pca, angle);
+    tariroPcaServo(j.pcaAddress, j.pca, angle);
     return;
   }
 #endif
@@ -77,9 +79,10 @@ void tariroArmJoint(uint8_t i, uint8_t pin, double minAngle, double maxAngle, do
 
 #ifdef TARIRO_PCA9685
 // The same, for a joint plugged into a channel of the PCA9685.
-void tariroArmJointPca(uint8_t i, uint8_t channel, double minAngle, double maxAngle, double home) {
+void tariroArmJointPca(uint8_t i, uint8_t address, uint8_t channel, double minAngle, double maxAngle, double home) {
   TariroArmJoint &j = tariroArm[i];
   j.pca = channel;
+  j.pcaAddress = address;
   j.minAngle = constrain(min(minAngle, maxAngle), 0.0, 180.0);
   j.maxAngle = constrain(max(minAngle, maxAngle), 0.0, 180.0);
   j.home = constrain(home, j.minAngle, j.maxAngle);
@@ -119,11 +122,11 @@ void tariroArmGo(uint8_t mask) {
 }
 
 void setup() {
-  tariroPcaBegin();
-  tariroArmJointPca(0, 0, 0, 180, 90);
-  tariroArmJointPca(1, 1, 30, 150, 90);
-  tariroArmJointPca(2, 2, 20, 160, 90);
-  tariroArmJointPca(4, 3, 40, 140, 110);
+  tariroPcaBegin(0x40);
+  tariroArmJointPca(0, 0x40, 0, 0, 180, 90);
+  tariroArmJointPca(1, 0x40, 1, 30, 150, 90);
+  tariroArmJointPca(2, 0x40, 2, 20, 160, 90);
+  tariroArmJointPca(4, 0x40, 3, 40, 140, 110);
   tariroArmSpeed = constrain(60, 5.0, 360.0);
 }
 

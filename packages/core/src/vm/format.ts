@@ -9,8 +9,14 @@
  */
 
 export const VM_BAUD = 9600;
-/** 2: calls to the learner's own blocks (CALL, RET, SWAP). */
-export const VM_FORMAT = 2;
+/**
+ * The newest program format a runner reads. 2: calls to the learner's own blocks (CALL, RET, SWAP);
+ * 3: the PCA9685 servo driver (PCA_INIT, PCA_SERVO). A program is stamped with the lowest format it
+ * needs, so a runner that reads format 2 still takes every program without a PCA9685.
+ */
+export const VM_FORMAT = 3;
+/** The format of programs that use nothing newer (what every runner since format 2 reads). */
+export const VM_BASE_FORMAT = 2;
 /** The ATmega328P's EEPROM: the whole program (header, code and texts) must fit. */
 export const VM_MAX_BYTES = 1024;
 export const VM_HEADER_BYTES = 10;
@@ -76,6 +82,8 @@ export const OP = {
   LCD_CURSOR: 0x5a, // row; pop column (1…16)
   LCD_PRINT: 0x5b, // pop number
   LCD_STR: 0x5c, // u16 offset
+  PCA_INIT: 0x60, // address: a PCA9685: sleep, 50 Hz, awake with auto-increment (format 3)
+  PCA_SERVO: 0x61, // address, channel; pop angle (format 3)
 } as const;
 export type Opcode = (typeof OP)[keyof typeof OP];
 
@@ -90,6 +98,8 @@ export function crc16(bytes: Uint8Array | number[], start = 0, end = bytes.lengt
 }
 
 export interface VmProgram {
+  /** The format it needs (VM_BASE_FORMAT when missing). */
+  format?: number;
   code: Uint8Array;
   /** NUL-terminated texts, referred to by their offset. */
   texts: Uint8Array;
@@ -101,7 +111,7 @@ export function packProgram(p: VmProgram): Uint8Array {
   const total = VM_HEADER_BYTES + p.code.length + p.texts.length;
   if (total > VM_MAX_BYTES) throw new Error(`The program is ${total} bytes; the board keeps up to ${VM_MAX_BYTES}. Make it shorter (fewer blocks or shorter texts).`);
   const out = new Uint8Array(total);
-  out.set([0x54, 0x56, VM_FORMAT, p.variables, p.code.length & 0xff, p.code.length >> 8, p.texts.length & 0xff, p.texts.length >> 8]);
+  out.set([0x54, 0x56, p.format ?? VM_BASE_FORMAT, p.variables, p.code.length & 0xff, p.code.length >> 8, p.texts.length & 0xff, p.texts.length >> 8]);
   out.set(p.code, VM_HEADER_BYTES);
   out.set(p.texts, VM_HEADER_BYTES + p.code.length);
   const crc = crc16(out, VM_HEADER_BYTES);
@@ -112,12 +122,12 @@ export function packProgram(p: VmProgram): Uint8Array {
 
 export function unpackProgram(bytes: Uint8Array): VmProgram {
   if (bytes.length < VM_HEADER_BYTES || bytes[0] !== 0x54 || bytes[1] !== 0x56) throw new Error('Not a Tariro VM program.');
-  if (bytes[2] !== VM_FORMAT) throw new Error(`Program format ${bytes[2]} is not known (this runner reads format ${VM_FORMAT}).`);
+  if (bytes[2]! < VM_BASE_FORMAT || bytes[2]! > VM_FORMAT) throw new Error(`Program format ${bytes[2]} is not known (this runner reads formats ${VM_BASE_FORMAT} to ${VM_FORMAT}).`);
   const codeLen = bytes[4]! | (bytes[5]! << 8);
   const textLen = bytes[6]! | (bytes[7]! << 8);
   if (VM_HEADER_BYTES + codeLen + textLen !== bytes.length) throw new Error('The program is cut short.');
   if (crc16(bytes, VM_HEADER_BYTES) !== (bytes[8]! | (bytes[9]! << 8))) throw new Error('The program is damaged (its checksum does not match).');
-  return { variables: bytes[3]!, code: bytes.slice(VM_HEADER_BYTES, VM_HEADER_BYTES + codeLen), texts: bytes.slice(VM_HEADER_BYTES + codeLen) };
+  return { ...(bytes[2]! > VM_BASE_FORMAT ? { format: bytes[2]! } : {}), variables: bytes[3]!, code: bytes.slice(VM_HEADER_BYTES, VM_HEADER_BYTES + codeLen), texts: bytes.slice(VM_HEADER_BYTES + codeLen) };
 }
 
 // ───────────────────────── the serial protocol ─────────────────────────

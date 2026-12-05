@@ -239,6 +239,24 @@ export class FirmataBoard implements LiveBoard {
     await this.analogMessage(pin, Math.min(Math.max(value, 0), 255));
   }
 
+  /**
+   * Bytes to an I²C device, as StandardFirmata's I2C_REQUEST (0x76) writes them: the first time,
+   * I2C_CONFIG (0x78) starts the I²C bus (Wire) on the board's SDA and SCL pins. A long write goes in
+   * pieces of up to 30 bytes, as the board's I²C buffer holds 32 (an LCD backpack takes each byte on
+   * its own, so the pieces do not change what it shows; a PCA9685's transfers are 5 bytes or less).
+   */
+  async i2cSend(address: number, bytes: number[]): Promise<void> {
+    if (!this.i2cReady) {
+      await this.send(0xf0, 0x78, 0, 0, 0xf7);
+      this.i2cReady = true;
+    }
+    for (let at = 0; at < bytes.length; at += 30) {
+      const piece = bytes.slice(at, at + 30);
+      await this.send(0xf0, 0x76, address & 0x7f, (address >> 7) & 0x07, ...piece.flatMap((b) => [b & 0x7f, (b >> 7) & 0x7f]), 0xf7);
+    }
+  }
+  private i2cReady = false;
+
   async servoWrite(pin: number, angle: number): Promise<void> {
     await this.mode(pin, 'servo');
     await this.analogMessage(pin, Math.min(Math.max(angle, 0), 180));

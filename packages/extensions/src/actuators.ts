@@ -15,6 +15,13 @@ const STEPPERS: Array<[string, string]> = [['1', '0'], ['2', '1']];
 const JOINTS: Array<[string, string]> = [['base', '0'], ['shoulder', '1'], ['elbow', '2'], ['wrist', '3'], ['gripper', '4']];
 /** The PCA9685's 16 channels. */
 const CHANNELS: Array<[string, string]> = Array.from({ length: 16 }, (_, i) => [String(i), String(i)]);
+/** PCA9685 boards by I²C address: 0x40 with no address jumpers closed, up to 0x47 with A0–A2. */
+const PCA_ADDRESSES: Array<[string, string]> = Array.from({ length: 8 }, (_, i) => [`0x${(0x40 + i).toString(16)}`, String(0x40 + i)]);
+/** The board's address in a block (0x40 for blocks saved before there was a choice). */
+const pcaAddress = (ctx: { field(name: string): string }): number => {
+  const a = Number(ctx.field('ADDR'));
+  return Number.isInteger(a) && a >= 0x40 && a <= 0x7f ? a : 0x40;
+};
 
 const blocks: ExtensionManifest['blocks'] = [
   {
@@ -253,18 +260,19 @@ const blocks: ExtensionManifest['blocks'] = [
     type: 'pca_setup',
     json: {
       type: 'pca_setup',
-      message0: 'set up PCA9685 servo driver',
+      message0: 'set up PCA9685 servo driver at %1',
+      args0: [dropdown('ADDR', PCA_ADDRESSES)],
       ...STATEMENT,
       style: STYLE,
-      tooltip: 'Starts the PCA9685 board (I²C address 0x40) at 50 Hz for servos. Its SDA and SCL go to the board’s SDA and SCL, VCC to 5V, and a battery pack to V+ to power the servos.',
+      tooltip: 'Starts the PCA9685 board at this I²C address (0x40 with no address jumpers closed) at 50 Hz for servos. Its SDA and SCL go to the board’s SDA and SCL, VCC to 5V, and a battery pack to V+ to power the servos.',
     },
   },
   {
     type: 'pca_servo',
     json: {
       type: 'pca_servo',
-      message0: 'PCA9685 channel %1 servo to %2 °',
-      args0: [dropdown('CHANNEL', CHANNELS), valueIn('ANGLE', 'Number')],
+      message0: 'PCA9685 %1 channel %2 servo to %3 °',
+      args0: [dropdown('ADDR', PCA_ADDRESSES), dropdown('CHANNEL', CHANNELS), valueIn('ANGLE', 'Number')],
       ...STATEMENT,
       style: STYLE,
       tooltip: 'Points the servo plugged into this channel of the PCA9685 at 0 to 180 degrees.',
@@ -286,8 +294,8 @@ const blocks: ExtensionManifest['blocks'] = [
     type: 'arm_joint_setup_pca',
     json: {
       type: 'arm_joint_setup_pca',
-      message0: 'set up arm %1 on PCA9685 channel %2: limits %3 ° to %4 °, home %5 °',
-      args0: [dropdown('JOINT', JOINTS), dropdown('CHANNEL', CHANNELS), valueIn('MIN', 'Number'), valueIn('MAX', 'Number'), valueIn('HOME', 'Number')],
+      message0: 'set up arm %1 on PCA9685 %2 channel %3: limits %4 ° to %5 °, home %6 °',
+      args0: [dropdown('JOINT', JOINTS), dropdown('ADDR', PCA_ADDRESSES), dropdown('CHANNEL', CHANNELS), valueIn('MIN', 'Number'), valueIn('MAX', 'Number'), valueIn('HOME', 'Number')],
       ...STATEMENT,
       style: STYLE,
       tooltip: 'One servo of the arm, plugged into a channel of the PCA9685 servo driver (its power from the battery pack on V+).',
@@ -533,7 +541,7 @@ function armRuntime(ctx: EmitContext): void {
     section: 'globals',
     key: 'act:arm:state',
     priority: 20,
-    code: 'struct TariroArmJoint {\n  Servo servo;\n  int8_t pca; // its PCA9685 channel, or -1 on a pin\n  bool ready;\n  double minAngle;\n  double maxAngle;\n  double home;\n  double angle;\n};\n// 0 base, 1 shoulder, 2 elbow, 3 wrist, 4 gripper.\nTariroArmJoint tariroArm[5];\ndouble tariroArmTarget[5] = {90, 90, 90, 90, 90};\ndouble tariroArmSpeed = 60; // degrees per second',
+    code: 'struct TariroArmJoint {\n  Servo servo;\n  int8_t pca; // its PCA9685 channel, or -1 on a pin\n  uint8_t pcaAddress; // that PCA9685\'s I2C address\n  bool ready;\n  double minAngle;\n  double maxAngle;\n  double home;\n  double angle;\n};\n// 0 base, 1 shoulder, 2 elbow, 3 wrist, 4 gripper.\nTariroArmJoint tariroArm[5];\ndouble tariroArmTarget[5] = {90, 90, 90, 90, 90};\ndouble tariroArmSpeed = 60; // degrees per second',
   });
   ctx.contribute({
     section: 'functions',
@@ -544,7 +552,7 @@ function armRuntime(ctx: EmitContext): void {
       'void tariroArmWrite(TariroArmJoint &j, double angle) {',
       '#ifdef TARIRO_PCA9685',
       '  if (j.pca >= 0) {',
-      '    tariroPcaServo(j.pca, angle);',
+      '    tariroPcaServo(j.pcaAddress, j.pca, angle);',
       '    return;',
       '  }',
       '#endif',
@@ -567,9 +575,10 @@ function armRuntime(ctx: EmitContext): void {
       '',
       '#ifdef TARIRO_PCA9685',
       '// The same, for a joint plugged into a channel of the PCA9685.',
-      'void tariroArmJointPca(uint8_t i, uint8_t channel, double minAngle, double maxAngle, double home) {',
+      'void tariroArmJointPca(uint8_t i, uint8_t address, uint8_t channel, double minAngle, double maxAngle, double home) {',
       '  TariroArmJoint &j = tariroArm[i];',
       '  j.pca = channel;',
+      '  j.pcaAddress = address;',
       '  j.minAngle = constrain(min(minAngle, maxAngle), 0.0, 180.0);',
       '  j.maxAngle = constrain(max(minAngle, maxAngle), 0.0, 180.0);',
       '  j.home = constrain(home, j.minAngle, j.maxAngle);',
@@ -624,33 +633,34 @@ function pcaRuntime(ctx: EmitContext): void {
     key: 'act:pca:fn',
     priority: 15,
     code: [
-      `// PCA9685 16-channel servo driver at I2C address 0x${PCA9685_ADDRESS.toString(16)}, ${PCA9685_SERVO_HZ} Hz.`,
-      'void tariroPcaWrite(uint8_t reg, const uint8_t *data, uint8_t n) {',
-      `  Wire.beginTransmission(0x${PCA9685_ADDRESS.toString(16)});`,
+      `// PCA9685 16-channel servo drivers (I2C addresses 0x${PCA9685_ADDRESS.toString(16)} to 0x7F, set by their A0-A5 jumpers), ${PCA9685_SERVO_HZ} Hz.`,
+      'void tariroPcaWrite(uint8_t address, uint8_t reg, const uint8_t *data, uint8_t n) {',
+      '  Wire.beginTransmission(address);',
       '  Wire.write(reg);',
       '  for (uint8_t i = 0; i < n; i++) Wire.write(data[i]);',
       '  Wire.endTransmission();',
       '}',
       '',
-      'void tariroPcaBegin() {',
-      '  static bool ready = false;',
-      '  if (ready) return;',
-      '  ready = true;',
+      'void tariroPcaBegin(uint8_t address) {',
+      '  static uint8_t ready[8]; // one bit per address 0x40-0x7F',
+      '  uint8_t n = (address - 0x40) & 63;',
+      '  if (ready[n >> 3] & (1 << (n & 7))) return;',
+      '  ready[n >> 3] |= 1 << (n & 7);',
       '  Wire.begin();',
       `  const uint8_t sleep = 0x10, prescale = ${pca9685Prescale(PCA9685_SERVO_HZ)}, awake = 0x20; // SLEEP; 25 MHz / (4096 x ${PCA9685_SERVO_HZ} Hz) - 1; auto-increment`,
-      '  tariroPcaWrite(0x00, &sleep, 1);',
-      '  tariroPcaWrite(0xFE, &prescale, 1);',
-      '  tariroPcaWrite(0x00, &awake, 1);',
+      '  tariroPcaWrite(address, 0x00, &sleep, 1);',
+      '  tariroPcaWrite(address, 0xFE, &prescale, 1);',
+      '  tariroPcaWrite(address, 0x00, &awake, 1);',
       '  delay(1); // the oscillator starts',
       '}',
       '',
       '// A servo pulse on `channel`: 544 us (0 degrees) to 2400 us (180 degrees), starting at count 0.',
-      'void tariroPcaServo(uint8_t channel, double angle) {',
-      '  tariroPcaBegin();',
+      'void tariroPcaServo(uint8_t address, uint8_t channel, double angle) {',
+      '  tariroPcaBegin(address);',
       `  double us = ${SERVO_MIN_US} + constrain(angle, 0.0, 180.0) / 180.0 * ${SERVO_MAX_US - SERVO_MIN_US};`,
       `  uint16_t off = (uint16_t)(us * 4096.0 * ${hz.toFixed(4)} / 1000000.0 + 0.5);`,
       '  const uint8_t data[4] = {0, 0, (uint8_t)(off & 0xFF), (uint8_t)(off >> 8)};',
-      '  tariroPcaWrite(0x06 + 4 * (channel & 15), data, 4);',
+      '  tariroPcaWrite(address, 0x06 + 4 * (channel & 15), data, 4);',
       '}',
     ].join('\n'),
   });
@@ -816,15 +826,15 @@ const emitters: Record<string, Emitter> = {
   arm_joint_setup_pca: statement((ctx) => {
     pcaRuntime(ctx);
     armRuntime(ctx);
-    return `tariroArmJointPca(${index(ctx, 'JOINT', 4)}, ${index(ctx, 'CHANNEL', 15)}, ${ctx.value('MIN', ORDER.COMMA, '0')}, ${ctx.value('MAX', ORDER.COMMA, '180')}, ${ctx.value('HOME', ORDER.COMMA, '90')});`;
+    return `tariroArmJointPca(${index(ctx, 'JOINT', 4)}, 0x${pcaAddress(ctx).toString(16)}, ${index(ctx, 'CHANNEL', 15)}, ${ctx.value('MIN', ORDER.COMMA, '0')}, ${ctx.value('MAX', ORDER.COMMA, '180')}, ${ctx.value('HOME', ORDER.COMMA, '90')});`;
   }),
   pca_setup: statement((ctx) => {
     pcaRuntime(ctx);
-    return 'tariroPcaBegin();';
+    return `tariroPcaBegin(0x${pcaAddress(ctx).toString(16)});`;
   }),
   pca_servo: statement((ctx) => {
     pcaRuntime(ctx);
-    return `tariroPcaServo(${index(ctx, 'CHANNEL', 15)}, ${ctx.value('ANGLE', ORDER.COMMA, '90')});`;
+    return `tariroPcaServo(0x${pcaAddress(ctx).toString(16)}, ${index(ctx, 'CHANNEL', 15)}, ${ctx.value('ANGLE', ORDER.COMMA, '90')});`;
   }),
   arm_speed: statement((ctx) => {
     armRuntime(ctx);

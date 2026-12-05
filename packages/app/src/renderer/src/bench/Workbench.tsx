@@ -63,6 +63,9 @@ import {
   parseFixtureConn,
   leadPin,
   withLeadPin,
+  parseChannelPlug,
+  channelPlug,
+  plugBoard,
   ARM_PLUG_LETTER,
   kitLeads,
   type LeadName,
@@ -242,6 +245,24 @@ export function carSensorPins(board: BoardDefinition): {
   return out;
 }
 
+/**
+ * The colour a wire to a kit's pin usually has: black for GND, red for power (VCC, V+, a battery's +,
+ * a servo's red), blue for SDA, yellow for SCL, orange for a servo's signal, white for OE. Undefined
+ * when neither end is a kit's pin (the learner's chosen colour is used).
+ */
+export function kitWireColour(from: string, to: string): string | undefined {
+  const kit = [from, to].map(parseFixtureConn).find((k) => k);
+  if (!kit) return undefined;
+  const pin = kit.pin;
+  if (pin === 'GND' || pin === 'TG' || pin === 'N' || pin === 'G' || /^[BHER]G$/.test(pin)) return '#212121';
+  if (pin === 'VCC' || pin === 'VP' || pin === 'TV' || pin === 'P' || pin === 'V' || /^[BHER]V$/.test(pin)) return '#e53935';
+  if (pin === 'SDA') return '#1e88e5';
+  if (pin === 'SCL') return '#fdd835';
+  if (pin === 'S' || /^[BHER]S$/.test(pin)) return '#fb8c00';
+  if (pin === 'OE') return '#f5f5f5';
+  return undefined;
+}
+
 let counter = 0;
 const newId = (kind: string) => `${kind}-${Date.now().toString(36)}${(counter++).toString(36)}`;
 
@@ -374,7 +395,8 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
           wire: (from, to) => {
             const l = live.current.layout;
             const id = newId('wire');
-            update({ ...l, wires: [...l.wires, { id, from, to, colour: wireColourRef.current }] });
+            // A wire to a kit's pin takes that pin's usual colour (GND black, power red, SDA blue, SCL yellow, servo signal orange).
+            update({ ...l, wires: [...l.wires, { id, from, to, colour: kitWireColour(from, to) ?? wireColourRef.current }] });
           },
           operate: (partId, value) => live.current.sim.sim.setInput(partId, value),
           probe: (conn, partId) => probeHandler.current?.(conn, partId),
@@ -652,7 +674,11 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
             : { x: (pca?.x ?? 150) + same * 70, z: (pca?.z ?? 130) + 100 };
     const id = `${prefix}-${n}`;
     // Everything comes as it does from the box: the servos not plugged in, nothing wired.
-    const extra = kind === 'servo-arm' ? { joints: UNPLUGGED, ...(parts ? { parts } : {}) } : kind === 'servo' ? { lead: '', angle: 90 } : {};
+    // A second PCA9685 comes with its next address jumper closed, so the boards do not answer at the same address.
+    const usedAddresses = new Set(fixtures.filter((f) => f.kind === 'pca9685').map((f) => f.address ?? 0x40));
+    const address = Array.from({ length: 64 }, (_, i) => 0x40 + i).find((a) => !usedAddresses.has(a)) ?? 0x40;
+    const extra =
+      kind === 'servo-arm' ? { joints: UNPLUGGED, ...(parts ? { parts } : {}) } : kind === 'servo' ? { lead: '', angle: 90 } : kind === 'pca9685' && address !== 0x40 ? { address } : {};
     update({ ...layout, fixtures: [...fixtures, { id, kind, ...at, turn: 0, ...extra }] });
     setSelected(id);
     requestAnimationFrame(() => scene.current?.resetView());
@@ -664,7 +690,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
         : kind === 'servo'
           ? 'Servo on the bench. Drag its plug onto the blue PCA9685 board, or wire its plug to the board with the Wire tool (brown to GND, red to 5V, orange to a pin).'
         : kind === 'pca9685'
-          ? `PCA9685 on the bench. With the Wire tool, wire its GND to GND, VCC to 5V${bus ? `, SDA to pin ${bus.sda} and SCL to pin ${bus.scl}` : ''}.`
+          ? `PCA9685 on the bench${address !== 0x40 ? ` at address 0x${address.toString(16)} (its address jumpers are set so it does not clash)` : ''}. With the Wire tool, wire its GND to GND, VCC to 5V${bus ? `, SDA to pin ${bus.sda} and SCL to pin ${bus.scl}` : ''}.`
           : 'Battery pack on the bench. With the Wire tool, run its red + to the PCA9685’s V+ screw terminal and its black − to the GND one.',
     );
   };
@@ -715,10 +741,16 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
       const l = live.current.layout;
       // One plug per channel: another servo's plug there comes off it.
       const taken: LeadName[] = [];
+      // The same channel on the same board, however it is written ("ch3" is the first board's).
+      const where1 = (p: string) => {
+        const plug = parseChannelPlug(p);
+        const board1 = plug && plugBoard(p, l.fixtures ?? []);
+        return plug && board1 ? `${board1.id}:${plug.channel}` : p;
+      };
       const fixturesNow = (l.fixtures ?? []).map((f) => {
         let next = f;
         for (const other of kitLeads(f))
-          if (pin && leadPin(f, other) === pin && !(f.id === kitId && other === lead)) {
+          if (pin && where1(leadPin(f, other)) === where1(pin) && !(f.id === kitId && other === lead)) {
             next = withLeadPin(next, other, '');
             taken.push(other);
           }
@@ -726,7 +758,10 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
       });
       update({ ...l, fixtures: fixturesNow });
       setMode({ kind: 'select' });
-      const where = pin.startsWith('ch') ? `channel ${pin.slice(2)} of the PCA9685` : pin ? `pin ${pin}` : '';
+      const plug = parseChannelPlug(pin);
+      const board1 = plug && plugBoard(pin, l.fixtures ?? []);
+      const boards = (l.fixtures ?? []).filter((f) => f.kind === 'pca9685');
+      const where = plug ? `channel ${plug.channel} of the PCA9685${boards.length > 1 && board1 ? ` at 0x${(board1.address ?? 0x40).toString(16)}` : ''}` : pin ? `pin ${pin}` : '';
       setNotice(
         pin
           ? `${leadLabel(lead)} plugged into ${where}.${taken.length ? ` ${taken.map(leadLabel).join(' and ')}: its plug came off it.` : ''}`
@@ -738,6 +773,32 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
   useEffect(() => {
     plugRef.current = plugServo;
   }, [plugServo]);
+  // Several PCA9685s: plugs and lists name the board by its address.
+  const pcaBoards = fixtures.filter((f) => f.kind === 'pca9685');
+  const pcaName = (f: Fixture) => `PCA9685 at 0x${(f.address ?? 0x40).toString(16)}`;
+  /** Where a plug is, said plainly: "channel 3", or "channel 3 of the PCA9685 at 0x41" with several boards. */
+  const plugText = (pin: string) => {
+    const plug = parseChannelPlug(pin);
+    if (!plug) return pin ? `pin ${pin}` : '';
+    const board1 = plugBoard(pin, fixtures);
+    return pcaBoards.length > 1 && board1 ? `channel ${plug.channel} of the ${pcaName(board1)}` : `channel ${plug.channel}`;
+  };
+  /** A plug as the lists write it (with several boards, always which board). */
+  const plugValue = (pin: string) => {
+    const plug = parseChannelPlug(pin);
+    const board1 = plug && plugBoard(pin, fixtures);
+    return plug && board1 ? channelPlug(plug.channel, pcaBoards.length > 1 ? board1.id : undefined) : pin;
+  };
+  const channelOptions = () =>
+    pcaBoards.map((b) => (
+      <optgroup key={b.id} label={pcaBoards.length > 1 ? pcaName(b) : 'PCA9685'}>
+        {Array.from({ length: 16 }, (_, ch) => (
+          <option key={ch} value={channelPlug(ch, pcaBoards.length > 1 ? b.id : undefined)}>
+            Channel {ch}
+          </option>
+        ))}
+      </optgroup>
+    ));
   /** Wires that end on a kit's pin, as "SDA → pin A4". */
   const kitWiring = (f: Fixture) =>
     FIXTURE_PINS[f.kind].map((pin) => {
@@ -1455,18 +1516,14 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
               <fieldset className="bench-joint" data-testid="bench-joint-servo">
                 <legend>Its plug</legend>
                 <p className={`bench-plug-status${fixture.lead ? ' on' : ''}`} data-testid="bench-joint-servo-status">
-                  {fixture.lead ? `Plugged into channel ${fixture.lead.slice(2)}` : layout.wires.some((w) => w.from.startsWith(`fx:${fixture.id}:`) || w.to.startsWith(`fx:${fixture.id}:`)) ? 'Wired with jumper wires' : 'Not plugged in: drag it onto the blue board'}
+                  {fixture.lead ? `Plugged into ${plugText(fixture.lead)}` : layout.wires.some((w) => w.from.startsWith(`fx:${fixture.id}:`) || w.to.startsWith(`fx:${fixture.id}:`)) ? 'Wired with jumper wires' : 'Not plugged in: drag it onto the blue board'}
                 </p>
                 {fixtures.some((f) => f.kind === 'pca9685') && (
                   <label className="bench-field inline">
                     Plugged into
-                    <select value={fixture.lead ?? ''} onChange={(e) => plugServo(fixture.id, 'servo', e.target.value)} disabled={sim.running} aria-label="Servo plugged into" data-testid="bench-joint-servo-lead">
+                    <select value={plugValue(fixture.lead ?? '')} onChange={(e) => plugServo(fixture.id, 'servo', e.target.value)} disabled={sim.running} aria-label="Servo plugged into" data-testid="bench-joint-servo-lead">
                       <option value="">Not plugged in</option>
-                      {Array.from({ length: 16 }, (_, ch) => (
-                        <option key={ch} value={`ch${ch}`}>
-                          Channel {ch}
-                        </option>
-                      ))}
+                      {channelOptions()}
                     </select>
                   </label>
                 )}
@@ -1504,6 +1561,22 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
                   ))}
                 </ul>
                 <p className="bench-muted">Use the Wire tool (W): click one of its pins, then where the wire goes.</p>
+              </fieldset>
+            )}
+            {fixture.kind === 'pca9685' && (
+              <fieldset className="bench-joint" data-testid="bench-kit-address">
+                <legend>I²C address 0x{(fixture.address ?? 0x40).toString(16)}</legend>
+                <div className="bench-jumpers">
+                  {[0, 1, 2, 3, 4, 5].map((bit) => {
+                    const bits = (fixture.address ?? 0x40) - 0x40;
+                    return (
+                      <label key={bit} className="check" data-tip={`Close the A${bit} solder jumper: adds ${1 << bit} to the address`}>
+                        <input type="checkbox" checked={((bits >> bit) & 1) === 1} disabled={sim.running} onChange={() => patchFixture(fixture.id, { address: 0x40 + (bits ^ (1 << bit)) })} data-testid={`bench-kit-a${bit}`} />A{bit}
+                      </label>
+                    );
+                  })}
+                </div>
+                <p className="bench-muted">Each PCA9685 needs its own address: 0x40 with no jumpers closed, A0 adds 1, A1 adds 2, A2 adds 4. Your blocks pick the board by its address.</p>
               </fieldset>
             )}
             {fixture.kind === 'pca9685' && (
@@ -1553,8 +1626,8 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
                   <fieldset key={name} className={`bench-joint${focusPart === JOINT_SERVO[name] ? ' focus' : ''}`} data-testid={`bench-joint-${name}`}>
                     <legend>{label} servo</legend>
                     <p className={`bench-plug-status${j.pin ? ' on' : ''}`} data-testid={`bench-joint-${name}-status`}>
-                      {j.pin.startsWith('ch')
-                        ? `Plugged into channel ${j.pin.slice(2)}`
+                      {parseChannelPlug(j.pin)
+                        ? `Plugged into ${plugText(j.pin)}`
                         : j.pin
                           ? `Plugged into pin ${j.pin}`
                           : layout.wires.some((w) => [w.from, w.to].some((end) => end.startsWith(`fx:${fixture.id}:${ARM_PLUG_LETTER[name]}`)))
@@ -1563,17 +1636,9 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
                     </p>
                     <label className="bench-field inline">
                       Plugged into
-                      <select value={j.pin} onChange={(e) => setJoint({ pin: e.target.value })} disabled={sim.running} aria-label={`${label} servo lead`} data-testid={`bench-joint-${name}-lead`}>
+                      <select value={plugValue(j.pin)} onChange={(e) => plugServo(fixture.id, name, e.target.value)} disabled={sim.running} aria-label={`${label} servo lead`} data-testid={`bench-joint-${name}-lead`}>
                         <option value="">Not plugged in</option>
-                        {fixtures.some((f) => f.kind === 'pca9685') && (
-                          <optgroup label="PCA9685">
-                            {Array.from({ length: 16 }, (_, ch) => (
-                              <option key={ch} value={`ch${ch}`}>
-                                Channel {ch}
-                              </option>
-                            ))}
-                          </optgroup>
-                        )}
+                        {channelOptions()}
                         {/^\d|^A/.test(j.pin) && <option value={j.pin}>Pin {j.pin} (from an older project)</option>}
                       </select>
                     </label>

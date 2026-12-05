@@ -14,7 +14,8 @@
 #include <Wire.h>
 #include <LiquidCrystal_I2C.h>
 
-#define VM_FORMAT 2 /* 2: the learner's own blocks (CALL, RET, SWAP) */
+#define VM_FORMAT 3 /* 2: the learner's own blocks (CALL, RET, SWAP); 3: the PCA9685 servo driver */
+#define VM_BASE_FORMAT 2
 #define HEADER 10
 #define MAX_VARS 32
 #define STACK 32
@@ -29,7 +30,8 @@ enum {
   OP_WAIT_MS = 0x30, OP_MILLIS = 0x31,
   OP_DWRITE = 0x40, OP_DREAD, OP_AREAD, OP_PWM, OP_SERVO, OP_TONE, OP_NOTONE, OP_SONAR,
   OP_PRINT = 0x50, OP_PRINT_STR, OP_PRINT_NL,
-  OP_LCD_INIT = 0x58, OP_LCD_CLEAR, OP_LCD_CURSOR, OP_LCD_PRINT, OP_LCD_STR
+  OP_LCD_INIT = 0x58, OP_LCD_CLEAR, OP_LCD_CURSOR, OP_LCD_PRINT, OP_LCD_STR,
+  OP_PCA_INIT = 0x60, OP_PCA_SERVO = 0x61
 };
 enum { CMD_INFO = 0x49, CMD_WRITE = 0x57, CMD_RUN = 0x52, CMD_STOP = 0x53 };
 
@@ -51,6 +53,33 @@ static uint8_t servoPin[MAX_SERVOS];
 static LiquidCrystal_I2C lcd27(0x27, 16, 2), lcd3F(0x3F, 16, 2);
 static LiquidCrystal_I2C *lcd;
 
+// ───────── PCA9685 16-channel servo drivers at 0x40-0x7F, 50 Hz (the same bytes as the uploaded C++) ─────────
+static uint8_t pcaReady[8]; // one bit per address 0x40-0x7F
+static void pcaWrite(uint8_t address, uint8_t reg, const uint8_t *data, uint8_t n) {
+  Wire.beginTransmission(address);
+  Wire.write(reg);
+  for (uint8_t i = 0; i < n; i++) Wire.write(data[i]);
+  Wire.endTransmission();
+}
+static void pcaBegin(uint8_t address) {
+  uint8_t i = (address - 0x40) & 63;
+  if (pcaReady[i >> 3] & (1 << (i & 7))) return;
+  pcaReady[i >> 3] |= 1 << (i & 7);
+  Wire.begin();
+  const uint8_t sleep = 0x10, prescale = 121, awake = 0x20; // SLEEP; 25 MHz / (4096 x 50 Hz) - 1; auto-increment
+  pcaWrite(address, 0x00, &sleep, 1);
+  pcaWrite(address, 0xFE, &prescale, 1);
+  pcaWrite(address, 0x00, &awake, 1);
+  delay(1);
+}
+static void pcaServo(uint8_t address, uint8_t channel, float angle) {
+  pcaBegin(address);
+  float us = 544 + constrain(angle, 0, 180) / 180.0 * 1856;
+  uint16_t off = (uint16_t)(us * 4096.0 * 50.0288 / 1000000.0 + 0.5);
+  const uint8_t data[4] = {0, 0, (uint8_t)(off & 0xFF), (uint8_t)(off >> 8)};
+  pcaWrite(address, 0x06 + 4 * (channel & 15), data, 4);
+}
+
 // ───────────────────────── program storage ─────────────────────────
 
 static uint16_t crc16Update(uint16_t crc, uint8_t b) {
@@ -61,7 +90,7 @@ static uint16_t crc16Update(uint16_t crc, uint8_t b) {
 
 /** The stored program is whole: "TV", this format, sizes that fit, and its checksum. */
 static bool programValid() {
-  if (EEPROM.read(0) != 'T' || EEPROM.read(1) != 'V' || EEPROM.read(2) != VM_FORMAT) return false;
+  if (EEPROM.read(0) != 'T' || EEPROM.read(1) != 'V' || EEPROM.read(2) < VM_BASE_FORMAT || EEPROM.read(2) > VM_FORMAT) return false;
   uint16_t c = EEPROM.read(4) | (EEPROM.read(5) << 8);
   uint16_t t = EEPROM.read(6) | (EEPROM.read(7) << 8);
   if ((uint32_t)HEADER + c + t > EEPROM.length() || EEPROM.read(3) > MAX_VARS) return false;
@@ -144,7 +173,7 @@ static void reply(const __FlashStringHelper *s) {
 
 static void handleFrame() {
   if (rxCmd == CMD_INFO) {
-    Serial.print(F("@TV OK tariro-runner 1 format "));
+    Serial.print(F("@TV OK tariro-runner 2 format "));
     Serial.print(VM_FORMAT);
     Serial.print(F(" bytes "));
     Serial.print(EEPROM.length());
@@ -325,6 +354,8 @@ static void step() {
       lcd->backlight();
       return;
     case OP_LCD_CLEAR: if (lcd) lcd->clear(); return;
+    case OP_PCA_INIT: pcaBegin(code(pc++)); return;
+    case OP_PCA_SERVO: { uint8_t address = code(pc++); p = code(pc++); a = pop(); pcaServo(address, p, a); return; }
     case OP_LCD_CURSOR: p = code(pc++); a = pop(); if (lcd) lcd->setCursor(constrain((int)a - 1, 0, 15), p ? 1 : 0); return;
     case OP_LCD_PRINT: a = pop(); if (lcd) printNumber(*lcd, a); return;
     case OP_LCD_STR: { uint16_t at = nextU16(); if (lcd) printText(*lcd, at); return; }

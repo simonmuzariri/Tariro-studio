@@ -123,3 +123,17 @@ describe('Tariro VM', { timeout: 30_000 }, () => {
     expect(compileVm(workspace([program(block('serial_print', { inputs: { VALUE: t('hi') } }))]), getBoard('malkon-esp32s3')).problems[0]!.message).toMatch(/MicroPython/);
   });
 });
+
+describe('the PCA9685 on the Tariro runner', () => {
+  it('needs format 3, and drives the servo on its channel the way the uploaded program does', async () => {
+    const ws = workspace([program(block('pca_setup'), block('pca_servo', { fields: { CHANNEL: '5' }, inputs: { ANGLE: n(150) } }), wait(0.1))]);
+    const { sim, bytes } = await runFor(ws, 50, getBoard('arduino-uno'));
+    expect(bytes[2]).toBe(3);
+    expect(sim.getState().parts['pca:servo:5']!.angle).toBeCloseTo(150, -0.5);
+  });
+
+  it('keeps format 2 for programs without it, so older runners still take them', () => {
+    const r = compileVm(workspace([program(block('io_digital_write', { fields: { PIN: '13', STATE: 'HIGH' } }))]), malkon);
+    expect(r.bytes![2]).toBe(2);
+  });
+});

@@ -60,19 +60,24 @@ export function deriveCircuit(workspace: WorkspaceJson, board: BoardDefinition):
   };
 
   /** The PCA9685 board (one, at 0x40), on the board's I²C pins with a battery pack on V+. False when the board has no I²C. */
-  const pca = (): boolean => {
+  /** The PCA9685 board at the block's address (0x40: "pca"; others "pca-41"…), on the board's I²C pins with a battery pack on V+; its id, or undefined when the board has no I²C. */
+  const pca = (b: BlockJson): string | undefined => {
     const bus = board.pins.i2c;
     const sda = bus && nodeOfPinField(board, String(bus.sda));
     const scl = bus && nodeOfPinField(board, String(bus.scl));
-    if (!sda || !scl) return false;
+    if (!sda || !scl) return undefined;
+    const a = Number(field(b, 'ADDR'));
+    const address = Number.isInteger(a) && a >= 0x40 && a <= 0x7f ? a : 0x40;
+    const id = address === 0x40 ? 'pca' : `pca-${address.toString(16)}`;
+    const at = `0x${address.toString(16)}`;
     // Its battery pack on V+ (red + to V+, black − to GND), drawn as part of the board here.
-    parts.set('pca:battery', { kind: 'battery', id: 'pca:battery', label: 'Battery pack (4 × AA)', pos: pcaPower('pca'), neg: 'GND', volts: BATTERY_PACK_OPEN_VOLTS, ohms: 0.6 });
+    parts.set(`${id}:battery`, { kind: 'battery', id: `${id}:battery`, label: 'Battery pack (4 × AA)', pos: pcaPower(id), neg: 'GND', volts: BATTERY_PACK_OPEN_VOLTS, ohms: 0.6 });
     add(
-      { kind: 'pca9685', id: 'pca', label: 'PCA9685 servo driver', vcc: '5V', gnd: 'GND', sda, scl, vplus: pcaPower('pca') },
-      'PCA9685 servo driver (I²C)',
-      `GND → GND, VCC → 5V, SDA → pin ${pinLabel(board, sda)}, SCL → pin ${pinLabel(board, scl)}. A 4 × AA battery pack (6 V) → the V+ screw terminal (red +, black −): the servos take their power from it, never from the board.`,
+      { kind: 'pca9685', id, label: address === 0x40 ? 'PCA9685 servo driver' : `PCA9685 at ${at}`, vcc: '5V', gnd: 'GND', sda, scl, vplus: pcaPower(id), address },
+      `PCA9685 servo driver at ${at} (I²C)`,
+      `GND → GND, VCC → 5V, SDA → pin ${pinLabel(board, sda)}, SCL → pin ${pinLabel(board, scl)}.${address === 0x40 ? '' : ` Close its address jumpers to make ${at} (0x40, plus A0 = 1, A1 = 2, A2 = 4).`} A 4 × AA battery pack (6 V) → the V+ screw terminal (red +, black −): the servos take their power from it, never from the board.`,
     );
-    return true;
+    return id;
   };
   const tops = (workspace.blocks?.blocks ?? []).filter((b) => !isDisabled(b));
   for (const b of walk(tops)) {
@@ -194,13 +199,14 @@ export function deriveCircuit(workspace: WorkspaceJson, board: BoardDefinition):
         break;
       }
       case 'pca_setup':
-        pca();
+        pca(b);
         break;
       case 'pca_servo': {
         const ch = Math.min(15, Math.max(0, Math.trunc(Number(field(b, 'CHANNEL')) || 0)));
-        if (pca())
+        const board1 = pca(b);
+        if (board1)
           add(
-            { kind: 'servo', id: `pca:servo:${ch}`, label: `Servo on PCA9685 channel ${ch}`, signal: pcaChannel('pca', ch), pos: pcaPower('pca'), neg: 'GND' },
+            { kind: 'servo', id: `${board1}:servo:${ch}`, label: `Servo on PCA9685 channel ${ch}`, signal: pcaChannel(board1, ch), pos: pcaPower(board1), neg: 'GND' },
             `Servo on PCA9685 channel ${ch}`,
             `Its plug in column ${ch} of the PCA9685's servo headers: brown → GND (black row), red → V+ (red row), orange → PWM (yellow row).`,
           );
@@ -209,9 +215,10 @@ export function deriveCircuit(workspace: WorkspaceJson, board: BoardDefinition):
       case 'arm_joint_setup_pca': {
         const ch = Math.min(15, Math.max(0, Math.trunc(Number(field(b, 'CHANNEL')) || 0)));
         const joint = ['base', 'shoulder', 'elbow', 'wrist', 'gripper'][Number(field(b, 'JOINT'))] ?? 'joint';
-        if (pca())
+        const armBoard = pca(b);
+        if (armBoard)
           add(
-            { kind: 'servo', id: `arm:${field(b, 'JOINT')}`, label: `Arm ${joint} (PCA9685 channel ${ch})`, signal: pcaChannel('pca', ch), pos: pcaPower('pca'), neg: 'GND' },
+            { kind: 'servo', id: `arm:${field(b, 'JOINT')}`, label: `Arm ${joint} (PCA9685 channel ${ch})`, signal: pcaChannel(armBoard, ch), pos: pcaPower(armBoard), neg: 'GND' },
             `Arm ${joint} servo on PCA9685 channel ${ch}`,
             `Its plug in column ${ch} of the PCA9685's servo headers: brown → GND, red → V+, orange → PWM.`,
           );

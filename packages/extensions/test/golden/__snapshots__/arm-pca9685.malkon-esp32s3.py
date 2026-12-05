@@ -5,32 +5,31 @@ from machine import I2C, PWM, Pin
 import time
 
 i2c = I2C(0, sda=Pin(40), scl=Pin(39), freq=400000)
-tariro_pca_ready = False
+tariro_pca_ready = set()  # the boards set up so far, by I2C address
 # Arm joints: 0 base, 1 shoulder, 2 elbow, 3 wrist, 4 gripper.
 tariro_arm = {"joints": [None] * 5, "target": [90.0] * 5, "speed": 60.0}
 
-# PCA9685 16-channel servo driver at I2C address 0x40, 50 Hz.
-def tariro_pca_begin():
-    global tariro_pca_ready
-    if tariro_pca_ready:
+# PCA9685 16-channel servo drivers (I2C addresses 0x40 to 0x7F, set by their A0-A5 jumpers), 50 Hz.
+def tariro_pca_begin(address):
+    if address in tariro_pca_ready:
         return
-    tariro_pca_ready = True
-    i2c.writeto_mem(0x40, 0x00, bytes([0x10]))  # sleep, to set the frequency
-    i2c.writeto_mem(0x40, 0xFE, bytes([121]))  # 25 MHz / (4096 x 50 Hz) - 1
-    i2c.writeto_mem(0x40, 0x00, bytes([0x20]))  # awake, auto-increment
+    tariro_pca_ready.add(address)
+    i2c.writeto_mem(address, 0x00, bytes([0x10]))  # sleep, to set the frequency
+    i2c.writeto_mem(address, 0xFE, bytes([121]))  # 25 MHz / (4096 x 50 Hz) - 1
+    i2c.writeto_mem(address, 0x00, bytes([0x20]))  # awake, auto-increment
     time.sleep_ms(1)
 
-def tariro_pca_servo(channel, angle):
+def tariro_pca_servo(address, channel, angle):
     # A servo pulse on the channel: 544 us (0 degrees) to 2400 us (180 degrees), starting at count 0.
-    tariro_pca_begin()
+    tariro_pca_begin(address)
     us = 544 + min(max(angle, 0), 180) / 180 * 1856
     off = int(us * 4096 * 50.0288 / 1000000 + 0.5)
-    i2c.writeto_mem(0x40, 0x06 + 4 * (channel & 15), bytes([0, 0, off & 0xFF, off >> 8]))
+    i2c.writeto_mem(address, 0x06 + 4 * (channel & 15), bytes([0, 0, off & 0xFF, off >> 8]))
 
 
 def tariro_arm_write(j, angle):
     if "pca" in j:
-        tariro_pca_servo(j["pca"], angle)  # plugged into a PCA9685 channel
+        tariro_pca_servo(j["address"], j["pca"], angle)  # plugged into a PCA9685 channel
         return
     j["pwm"].duty_ns(int((544 + (2400 - 544) * int(angle) / 180) * 1000))
 
@@ -44,12 +43,12 @@ def tariro_arm_joint(i, pin, min_angle, max_angle, home):
     tariro_arm["target"][i] = home
     tariro_arm_write(j, home)
 
-def tariro_arm_joint_pca(i, channel, min_angle, max_angle, home):
+def tariro_arm_joint_pca(i, address, channel, min_angle, max_angle, home):
     # The same, for a joint plugged into a channel of the PCA9685.
     lo = min(max(min(min_angle, max_angle), 0), 180)
     hi = min(max(max(min_angle, max_angle), 0), 180)
     home = min(max(home, lo), hi)
-    j = {"pca": channel, "min": lo, "max": hi, "home": home, "angle": home}
+    j = {"pca": channel, "address": address, "min": lo, "max": hi, "home": home, "angle": home}
     tariro_arm["joints"][i] = j
     tariro_arm["target"][i] = home
     tariro_arm_write(j, home)
@@ -72,11 +71,11 @@ def tariro_arm_go(mask):
         tariro_arm_write(joints[i], target[i])
         joints[i]["angle"] = target[i]
 
-tariro_pca_begin()
-tariro_arm_joint_pca(0, 0, 0, 180, 90)
-tariro_arm_joint_pca(1, 1, 30, 150, 90)
-tariro_arm_joint_pca(2, 2, 20, 160, 90)
-tariro_arm_joint_pca(4, 3, 40, 140, 110)
+tariro_pca_begin(0x40)
+tariro_arm_joint_pca(0, 0x40, 0, 0, 180, 90)
+tariro_arm_joint_pca(1, 0x40, 1, 30, 150, 90)
+tariro_arm_joint_pca(2, 0x40, 2, 20, 160, 90)
+tariro_arm_joint_pca(4, 0x40, 3, 40, 140, 110)
 tariro_arm["speed"] = min(max(60, 5), 360)
 
 while True:

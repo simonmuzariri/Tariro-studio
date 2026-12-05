@@ -8,6 +8,7 @@
 struct TariroArmJoint {
   Servo servo;
   int8_t pca; // its PCA9685 channel, or -1 on a pin
+  uint8_t pcaAddress; // that PCA9685's I2C address
   bool ready;
   double minAngle;
   double maxAngle;
@@ -29,7 +30,7 @@ String tariroText(double v) {
 void tariroArmWrite(TariroArmJoint &j, double angle) {
 #ifdef TARIRO_PCA9685
   if (j.pca >= 0) {
-    tariroPcaServo(j.pca, angle);
+    tariroPcaServo(j.pcaAddress, j.pca, angle);
     return;
   }
 #endif
@@ -52,9 +53,10 @@ void tariroArmJoint(uint8_t i, uint8_t pin, double minAngle, double maxAngle, do
 
 #ifdef TARIRO_PCA9685
 // The same, for a joint plugged into a channel of the PCA9685.
-void tariroArmJointPca(uint8_t i, uint8_t channel, double minAngle, double maxAngle, double home) {
+void tariroArmJointPca(uint8_t i, uint8_t address, uint8_t channel, double minAngle, double maxAngle, double home) {
   TariroArmJoint &j = tariroArm[i];
   j.pca = channel;
+  j.pcaAddress = address;
   j.minAngle = constrain(min(minAngle, maxAngle), 0.0, 180.0);
   j.maxAngle = constrain(max(minAngle, maxAngle), 0.0, 180.0);
   j.home = constrain(home, j.minAngle, j.maxAngle);

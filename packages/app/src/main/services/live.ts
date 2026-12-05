@@ -172,6 +172,9 @@ export class LiveService {
           return { value: await board.ultrasonicMm(op.trig, op.echo) };
         case 'encoder':
           return { value: await board.encoderCount(op.pin) };
+        case 'i2cWrite':
+          await board.i2cSend(op.address, op.bytes);
+          return { value: null };
       }
     } catch (err) {
       return { error: err instanceof Error ? err.message : String(err) };

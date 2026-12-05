@@ -235,3 +235,83 @@ describe('Build from blocks lays out servos as real kits, wired as the blocks sa
     expect(sim.getState().parts['arm-1:shoulder']!.angle).toBeCloseTo(60, 0);
   });
 });
+
+describe('several PCA9685 boards, told apart by their address jumpers', () => {
+  const uno = getBoard('arduino-uno');
+  const jumpers = (id: string) => [
+    { id: `${id}-gnd`, from: `fx:${id}:GND`, to: 'pin:GND', colour: '#212121' },
+    { id: `${id}-vcc`, from: `fx:${id}:VCC`, to: 'pin:5V', colour: '#e53935' },
+    { id: `${id}-sda`, from: `fx:${id}:SDA`, to: 'pin:A4', colour: '#1e88e5' },
+    { id: `${id}-scl`, from: `fx:${id}:SCL`, to: 'pin:A5', colour: '#fdd835' },
+    { id: `${id}-bp`, from: `fx:bat-${id}:P`, to: `fx:${id}:TV`, colour: '#e53935' },
+    { id: `${id}-bn`, from: `fx:bat-${id}:N`, to: `fx:${id}:TG`, colour: '#212121' },
+  ];
+  const bench = (secondAddress: number): CircuitLayout => ({
+    version: 1,
+    board: true,
+    parts: [],
+    wires: [...jumpers('pca-1'), ...jumpers('pca-2')],
+    fixtures: [
+      { id: 'pca-1', kind: 'pca9685', x: 150, z: 130, turn: 0 },
+      { id: 'pca-2', kind: 'pca9685', x: 240, z: 130, turn: 0, address: secondAddress },
+      { id: 'bat-pca-1', kind: 'battery-pack', x: 150, z: 230, turn: 0 },
+      { id: 'bat-pca-2', kind: 'battery-pack', x: 240, z: 230, turn: 0 },
+      { id: 'servo-1', kind: 'servo', x: 60, z: 130, turn: 0, lead: 'ch0@pca-1' },
+      { id: 'servo-2', kind: 'servo', x: 60, z: 180, turn: 0, lead: 'ch0@pca-2' },
+    ],
+  });
+
+  it('each board answers at its own address and moves only its own servos', () => {
+    const analysis = analyseLayout(bench(0x41), uno);
+    expect(analysis.problems.filter((p) => /answer at/.test(p.message))).toEqual([]);
+    const sim = new CircuitSimulator(analysis.circuit, uno);
+    for (const t of pca9685InitBytes()) sim.i2cWrite(0x41, t);
+    sim.i2cWrite(0x41, pca9685ServoBytes(0, 30));
+    expect(sim.getState().parts['servo-2']!.angle).toBeCloseTo(30, -0.5);
+    expect(sim.getState().parts['servo-1']!.angle).toBe(90); // the board at 0x40 was not told anything
+  });
+
+  it('two boards on the same address are flagged', () => {
+    expect(analyseLayout(bench(0x40), uno).problems.some((p) => /2 PCA9685 boards answer at I²C address 0x40/.test(p.message))).toBe(true);
+  });
+
+  it('a program talking to an address no board has is told which jumpers to close', () => {
+    const sim = new CircuitSimulator(analyseLayout(bench(0x41), uno).circuit, uno);
+    sim.i2cWrite(0x42, pca9685InitBytes()[0]!);
+    expect(sim.getState().problems.some((m) => /at 0x42, but no board on the bench has that address/.test(m))).toBe(true);
+  });
+});
+
+import { migrateProject, newProject } from '../src/index.js';
+
+describe('workbenches saved by the first PCA9685 version open working', () => {
+  it('turns its battery switch and self-drawn jumpers into a real battery pack and real wires', () => {
+    const old = {
+      ...newProject({ board: 'arduino-uno', workspace: { blocks: { languageVersion: 0, blocks: [] } }, appVersion: '0.1.0', name: 'Old arm' }),
+      circuit: {
+        version: 1,
+        board: true,
+        parts: [],
+        wires: [],
+        fixtures: [
+          { id: 'pca-1', kind: 'pca9685', x: 150, z: 130, turn: 0, battery: true },
+          { id: 'arm-1', kind: 'servo-arm', x: 260, z: -40, turn: 0, joints: PCA_ARM_JOINTS },
+        ],
+      },
+    };
+    const project = migrateProject(JSON.parse(JSON.stringify(old)));
+    const layout = project.circuit!;
+    expect(layout.fixtures!.map((f) => f.kind)).toEqual(['pca9685', 'battery-pack', 'servo-arm']);
+    expect(layout.wires.map((w) => `${w.from}>${w.to}`)).toEqual(['fx:pca-1:GND>pin:GND', 'fx:pca-1:VCC>pin:5V', 'fx:pca-1:SDA>pin:A4', 'fx:pca-1:SCL>pin:A5', 'fx:bat-1:P>fx:pca-1:TV', 'fx:bat-1:N>fx:pca-1:TG']);
+    const uno = getBoard('arduino-uno');
+    const sim = new CircuitSimulator(analyseLayout(layout, uno).circuit, uno);
+    for (const t of pca9685InitBytes()) sim.i2cWrite(0x40, t);
+    sim.i2cWrite(0x40, pca9685ServoBytes(0, 45));
+    expect(sim.getState().parts['arm-1:base']!.angle).toBeCloseTo(45, -0.5);
+  });
+
+  it('leaves a bench from today’s version alone', () => {
+    const now = { ...newProject({ board: 'arduino-uno', workspace: { blocks: { languageVersion: 0, blocks: [] } }, appVersion: '0.1.0', name: 'New' }), circuit: { version: 1, parts: [], wires: [], fixtures: [{ id: 'pca-1', kind: 'pca9685', x: 0, z: 0, turn: 0 }] } };
+    expect(migrateProject(JSON.parse(JSON.stringify(now))).circuit!.wires).toEqual([]);
+  });
+});

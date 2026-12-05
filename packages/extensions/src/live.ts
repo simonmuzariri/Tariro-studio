@@ -326,7 +326,7 @@ export const colourLive: Record<string, LiveHandler> = {
 
 /** The I²C LCD: the same bytes LiquidCrystal_I2C would send, to the LCD at the set-up block's address (0x27 without one). */
 async function lcdSend(ctx: LiveContext, bytes: (setup: boolean) => number[]): Promise<void> {
-  if (!ctx.io.i2cWrite) ctx.fail('Live mode cannot drive the LCD (Firmata here does not speak I²C). Use Upload, or the simulator.');
+  if (!ctx.io.i2cWrite) ctx.fail('This board link cannot drive the LCD over I²C. Use Upload, or the simulator.');
   const lcd = ctx.memory('lcd', () => ({ address: 0x27, ready: false }));
   const setup = !lcd.ready;
   lcd.ready = true;
@@ -421,8 +421,9 @@ const DRIVE: Record<string, [boolean, number, boolean, number]> = {
 
 interface ArmJoint {
   pin: number;
-  /** Plugged into this PCA9685 channel instead of a pin. */
+  /** Plugged into this PCA9685 channel instead of a pin, on the board at this address. */
   pca?: number;
+  pcaAddress?: number;
   min: number;
   max: number;
   home: number;
@@ -436,20 +437,25 @@ interface Arm {
 const arm = (ctx: LiveContext) => ctx.memory<Arm>('arm', () => ({ joints: [], target: [90, 90, 90, 90, 90], speed: 60 }));
 
 /** The PCA9685 at 0x40: set up for servos (50 Hz, awake) the first time it is used, as tariroPcaBegin does. */
-function pcaBegin(ctx: LiveContext): void {
-  if (!ctx.io.i2cWrite) ctx.fail('Live mode cannot drive the PCA9685 (Firmata here does not speak I²C). Use Upload, or the simulator.');
-  const pca = ctx.memory('pca', () => ({ ready: false }));
-  if (pca.ready) return;
-  for (const t of pca9685InitBytes()) ctx.io.i2cWrite!(PCA9685_ADDRESS, t);
-  pca.ready = true;
+/** The board's address in a block (0x40 for blocks saved before there was a choice). */
+function pcaAddress(ctx: LiveContext): number {
+  const a = Number(ctx.field('ADDR'));
+  return Number.isInteger(a) && a >= 0x40 && a <= 0x7f ? a : PCA9685_ADDRESS;
 }
-function pcaServo(ctx: LiveContext, channel: number, angle: number): void {
-  pcaBegin(ctx);
-  ctx.io.i2cWrite!(PCA9685_ADDRESS, pca9685ServoBytes(channel, angle));
+function pcaBegin(ctx: LiveContext, address: number): void {
+  if (!ctx.io.i2cWrite) ctx.fail('This board link cannot drive the PCA9685 over I²C. Use Upload, or the simulator.');
+  const ready = ctx.memory('pca', () => new Set<number>());
+  if (ready.has(address)) return;
+  for (const t of pca9685InitBytes()) ctx.io.i2cWrite!(address, t);
+  ready.add(address);
+}
+function pcaServo(ctx: LiveContext, address: number, channel: number, angle: number): void {
+  pcaBegin(ctx, address);
+  ctx.io.i2cWrite!(address, pca9685ServoBytes(channel, angle));
 }
 /** Point a joint's servo, on its pin or its PCA9685 channel (tariroArmWrite). */
 async function armWrite(ctx: LiveContext, j: ArmJoint, angle: number): Promise<void> {
-  if (j.pca !== undefined) pcaServo(ctx, j.pca, Math.trunc(angle));
+  if (j.pca !== undefined) pcaServo(ctx, j.pcaAddress ?? PCA9685_ADDRESS, j.pca, Math.trunc(angle));
   else await ctx.io.servoWrite(j.pin, Math.trunc(angle));
 }
 
@@ -533,12 +539,12 @@ export const actuatorsLive: Record<string, LiveHandler> = {
     const max = clamp(Math.max(lo, hi), 0, 180);
     const home = clamp(await ctx.number('HOME', 90), min, max);
     const a = arm(ctx);
-    a.joints[i] = { pin: -1, pca: indexField(ctx, 'CHANNEL', 15), min, max, home, angle: home };
+    a.joints[i] = { pin: -1, pca: indexField(ctx, 'CHANNEL', 15), pcaAddress: pcaAddress(ctx), min, max, home, angle: home };
     a.target[i] = home;
     await armWrite(ctx, a.joints[i], home);
   }),
-  pca_setup: statement(async (ctx) => pcaBegin(ctx)),
-  pca_servo: statement(async (ctx) => pcaServo(ctx, indexField(ctx, 'CHANNEL', 15), Math.trunc(clamp(await ctx.number('ANGLE', 90), 0, 180)))),
+  pca_setup: statement(async (ctx) => pcaBegin(ctx, pcaAddress(ctx))),
+  pca_servo: statement(async (ctx) => pcaServo(ctx, pcaAddress(ctx), indexField(ctx, 'CHANNEL', 15), Math.trunc(clamp(await ctx.number('ANGLE', 90), 0, 180)))),
   arm_speed: statement(async (ctx) => {
     arm(ctx).speed = clamp(await ctx.number('SPEED', 60), 5, 360);
   }),

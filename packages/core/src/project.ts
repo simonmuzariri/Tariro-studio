@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { FlightLogSchema } from './drone/flight.js';
 import { PRODUCT } from './product.js';
 import { CircuitLayoutSchema } from './sim/layout.js';
+import { BOARDS } from './boards.js';
 import { StageSchema } from './creative/model.js';
 import { ImageModelSchema } from './ai.js';
 import { DataModelSchema, MAX_DATA_MODELS } from './ml.js';
@@ -115,9 +116,57 @@ export function migrateProject(raw: unknown): Project {
   if (typeof r.formatVersion !== 'number') throw new ProjectFileError('This project file is damaged (no format version).');
   if (r.formatVersion > PROJECT_FORMAT_VERSION)
     throw new ProjectFileError('This project was made with a newer version of Tariro Studio. Please update the app to open it.');
-  const parsed = ProjectSchema.safeParse(raw);
+  const parsed = ProjectSchema.safeParse(upgradeLegacyKits(raw));
   if (!parsed.success) throw new ProjectFileError(`This project file is damaged: ${z.prettifyError(parsed.error)}`);
   return parsed.data;
+}
+
+type RawWire = { id: string; from: string; to: string; colour: string };
+type RawKit = { id: string; kind: string; x: number; z: number; turn: number; battery?: boolean };
+
+/**
+ * Workbenches saved by the first PCA9685 version (December 2026), before kits were wired by hand:
+ * that PCA9685 had a `battery` switch and drew its four jumpers to the board by itself. Opened now,
+ * those become real wires to the board's GND, 5V, SDA and SCL pins and, with the switch on, a real
+ * battery pack wired to its V+ screw terminal, so the project works as it did and every wire can be
+ * pulled out. A bench with nothing of the sort is left as it is.
+ */
+export function upgradeLegacyKits(raw: unknown): unknown {
+  const r = raw as { board?: unknown; circuit?: { fixtures?: RawKit[]; wires?: RawWire[] } };
+  const circuit = r.circuit;
+  if (!circuit?.fixtures?.some((f) => f?.kind === 'pca9685' && 'battery' in f)) return raw;
+  const board = BOARDS.find((b) => b.id === r.board);
+  const bus = board?.pins.i2c;
+  const rail = board && (board.family === 'esp32' || board.family === 'rp2040') ? '3V3' : '5V';
+  const wires = [...(circuit.wires ?? [])];
+  const fixtures: RawKit[] = [];
+  const ids = new Set(circuit.fixtures.map((f) => f.id));
+  const wire = (id: string, from: string, to: string, colour: string) => wires.push({ id, from, to, colour });
+  for (const f of circuit.fixtures) {
+    if (f?.kind !== 'pca9685' || !('battery' in f)) {
+      fixtures.push(f);
+      continue;
+    }
+    const { battery, ...kit } = f;
+    fixtures.push(kit);
+    const own = (w: RawWire) => w.from.startsWith(`fx:${f.id}:`) || w.to.startsWith(`fx:${f.id}:`);
+    if (!wires.some(own) && bus) {
+      wire(`${f.id}-gnd`, `fx:${f.id}:GND`, 'pin:GND', '#212121');
+      wire(`${f.id}-vcc`, `fx:${f.id}:VCC`, `pin:${rail}`, '#e53935');
+      wire(`${f.id}-sda`, `fx:${f.id}:SDA`, `pin:${bus.sda}`, '#1e88e5');
+      wire(`${f.id}-scl`, `fx:${f.id}:SCL`, `pin:${bus.scl}`, '#fdd835');
+    }
+    if (battery) {
+      let n = 1;
+      while (ids.has(`bat-${n}`)) n++;
+      const pack = `bat-${n}`;
+      ids.add(pack);
+      fixtures.push({ id: pack, kind: 'battery-pack', x: f.x, z: f.z + 100, turn: f.turn });
+      wire(`${pack}-plus`, `fx:${pack}:P`, `fx:${f.id}:TV`, '#e53935');
+      wire(`${pack}-minus`, `fx:${pack}:N`, `fx:${f.id}:TG`, '#212121');
+    }
+  }
+  return { ...(raw as object), circuit: { ...circuit, fixtures, wires } };
 }
 
 export function encodeProject(project: Project, thumbnail?: Uint8Array): Uint8Array {

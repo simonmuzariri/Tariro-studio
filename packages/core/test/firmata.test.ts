@@ -155,3 +155,24 @@ describe('the Tariro live firmware', () => {
     expect(() => tariroFirmata('void setup() {}')).toThrow(/StandardFirmata/);
   });
 });
+
+describe('I²C writes over Firmata (the PCA9685 in live mode)', () => {
+  it('starts the bus once, then sends each write as StandardFirmata I2C_REQUEST with 7-bit data', async () => {
+    const sent: number[] = [];
+    const board = new FirmataBoard((bytes) => void sent.push(...bytes), { sleep: async () => {}, now: () => 0, replyMs: 10 });
+    await board.i2cSend(0x40, [0x06, 0, 0, 0xcd, 0x01]);
+    await board.i2cSend(0x40, [0x00, 0x20]);
+    expect(sent).toEqual([
+      0xf0, 0x78, 0, 0, 0xf7, // I2C_CONFIG, once
+      0xf0, 0x76, 0x40, 0x00, 0x06, 0, 0, 0, 0, 0, 0x4d, 1, 0x01, 0, 0xf7, // write 06 00 00 CD 01
+      0xf0, 0x76, 0x40, 0x00, 0x00, 0, 0x20, 0, 0xf7,
+    ]);
+  });
+
+  it('splits a long write to fit the board’s 32-byte I²C buffer', async () => {
+    const sent: number[] = [];
+    const board = new FirmataBoard((bytes) => void sent.push(...bytes), { sleep: async () => {}, now: () => 0, replyMs: 10 });
+    await board.i2cSend(0x27, Array.from({ length: 65 }, (_, i) => i));
+    expect(sent.filter((b) => b === 0x76)).toHaveLength(3); // 30 + 30 + 5 bytes
+  });
+});

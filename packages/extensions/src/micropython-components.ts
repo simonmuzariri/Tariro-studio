@@ -412,7 +412,7 @@ function armRuntime(ctx: EmitContext): void {
     lines(
       'def tariro_arm_write(j, angle):',
       '    if "pca" in j:',
-      '        tariro_pca_servo(j["pca"], angle)  # plugged into a PCA9685 channel',
+      '        tariro_pca_servo(j["address"], j["pca"], angle)  # plugged into a PCA9685 channel',
       '        return',
       '    j["pwm"].duty_ns(int((544 + (2400 - 544) * int(angle) / 180) * 1000))',
       '',
@@ -426,12 +426,12 @@ function armRuntime(ctx: EmitContext): void {
       '    tariro_arm["target"][i] = home',
       '    tariro_arm_write(j, home)',
       '',
-      'def tariro_arm_joint_pca(i, channel, min_angle, max_angle, home):',
+      'def tariro_arm_joint_pca(i, address, channel, min_angle, max_angle, home):',
       '    # The same, for a joint plugged into a channel of the PCA9685.',
       '    lo = min(max(min(min_angle, max_angle), 0), 180)',
       '    hi = min(max(max(min_angle, max_angle), 0), 180)',
       '    home = min(max(home, lo), hi)',
-      '    j = {"pca": channel, "min": lo, "max": hi, "home": home, "angle": home}',
+      '    j = {"pca": channel, "address": address, "min": lo, "max": hi, "home": home, "angle": home}',
       '    tariro_arm["joints"][i] = j',
       '    tariro_arm["target"][i] = home',
       '    tariro_arm_write(j, home)',
@@ -495,6 +495,11 @@ const pyBool = (b: boolean) => (b ? 'True' : 'False');
  * The PCA9685 over I²C on the board's SDA and SCL pins: asleep to set 50 Hz, then awake with
  * auto-increment, then four bytes per servo pulse (the same bytes as the C++ and the simulator).
  */
+/** The board's address in a block, as "0x41" (0x40 for blocks saved before there was a choice). */
+function pcaAddressHex(ctx: EmitContext): string {
+  const a = Number(ctx.field('ADDR'));
+  return `0x${(Number.isInteger(a) && a >= 0x40 && a <= 0x7f ? a : 0x40).toString(16)}`;
+}
 function pcaRuntime(ctx: EmitContext): boolean {
   imp(ctx, 'import time');
   imp(ctx, 'from machine import Pin, I2C');
@@ -504,42 +509,41 @@ function pcaRuntime(ctx: EmitContext): boolean {
     return false;
   }
   global(ctx, 'i2c:0', `i2c = I2C(0, sda=Pin(${bus.sda}), scl=Pin(${bus.scl}), freq=400000)`);
-  global(ctx, 'act:pca:state', 'tariro_pca_ready = False');
+  global(ctx, 'act:pca:state', 'tariro_pca_ready = set()  # the boards set up so far, by I2C address');
   const hz = pca9685Hz(PCA9685_SERVO_HZ);
   ctx.contribute({
     section: 'functions',
     key: 'act:pca:fn',
     priority: 15,
     code: lines(
-      `# PCA9685 16-channel servo driver at I2C address 0x${PCA9685_ADDRESS.toString(16)}, ${PCA9685_SERVO_HZ} Hz.`,
-      'def tariro_pca_begin():',
-      '    global tariro_pca_ready',
-      '    if tariro_pca_ready:',
+      `# PCA9685 16-channel servo drivers (I2C addresses 0x${PCA9685_ADDRESS.toString(16)} to 0x7F, set by their A0-A5 jumpers), ${PCA9685_SERVO_HZ} Hz.`,
+      'def tariro_pca_begin(address):',
+      '    if address in tariro_pca_ready:',
       '        return',
-      '    tariro_pca_ready = True',
-      `    i2c.writeto_mem(0x${PCA9685_ADDRESS.toString(16)}, 0x00, bytes([0x10]))  # sleep, to set the frequency`,
-      `    i2c.writeto_mem(0x${PCA9685_ADDRESS.toString(16)}, 0xFE, bytes([${pca9685Prescale(PCA9685_SERVO_HZ)}]))  # 25 MHz / (4096 x ${PCA9685_SERVO_HZ} Hz) - 1`,
-      `    i2c.writeto_mem(0x${PCA9685_ADDRESS.toString(16)}, 0x00, bytes([0x20]))  # awake, auto-increment`,
+      '    tariro_pca_ready.add(address)',
+      '    i2c.writeto_mem(address, 0x00, bytes([0x10]))  # sleep, to set the frequency',
+      `    i2c.writeto_mem(address, 0xFE, bytes([${pca9685Prescale(PCA9685_SERVO_HZ)}]))  # 25 MHz / (4096 x ${PCA9685_SERVO_HZ} Hz) - 1`,
+      '    i2c.writeto_mem(address, 0x00, bytes([0x20]))  # awake, auto-increment',
       '    time.sleep_ms(1)',
       '',
-      'def tariro_pca_servo(channel, angle):',
+      'def tariro_pca_servo(address, channel, angle):',
       '    # A servo pulse on the channel: 544 us (0 degrees) to 2400 us (180 degrees), starting at count 0.',
-      '    tariro_pca_begin()',
+      '    tariro_pca_begin(address)',
       `    us = ${SERVO_MIN_US} + min(max(angle, 0), 180) / 180 * ${SERVO_MAX_US - SERVO_MIN_US}`,
       `    off = int(us * 4096 * ${hz.toFixed(4)} / 1000000 + 0.5)`,
-      `    i2c.writeto_mem(0x${PCA9685_ADDRESS.toString(16)}, 0x06 + 4 * (channel & 15), bytes([0, 0, off & 0xFF, off >> 8]))`,
+      '    i2c.writeto_mem(address, 0x06 + 4 * (channel & 15), bytes([0, 0, off & 0xFF, off >> 8]))',
     ),
   });
   return true;
 }
 
 export const actuatorsMicroPython: Record<string, Emitter> = {
-  pca_setup: statement((ctx) => (pcaRuntime(ctx) ? 'tariro_pca_begin()' : 'pass')),
-  pca_servo: statement((ctx) => (pcaRuntime(ctx) ? `tariro_pca_servo(${index(ctx, 'CHANNEL', 15)}, ${ctx.value('ANGLE', PY.NONE, '90')})` : 'pass')),
+  pca_setup: statement((ctx) => (pcaRuntime(ctx) ? `tariro_pca_begin(${pcaAddressHex(ctx)})` : 'pass')),
+  pca_servo: statement((ctx) => (pcaRuntime(ctx) ? `tariro_pca_servo(${pcaAddressHex(ctx)}, ${index(ctx, 'CHANNEL', 15)}, ${ctx.value('ANGLE', PY.NONE, '90')})` : 'pass')),
   arm_joint_setup_pca: statement((ctx) => {
     if (!pcaRuntime(ctx)) return 'pass';
     armRuntime(ctx);
-    return `tariro_arm_joint_pca(${index(ctx, 'JOINT', 4)}, ${index(ctx, 'CHANNEL', 15)}, ${ctx.value('MIN', PY.NONE, '0')}, ${ctx.value('MAX', PY.NONE, '180')}, ${ctx.value('HOME', PY.NONE, '90')})`;
+    return `tariro_arm_joint_pca(${index(ctx, 'JOINT', 4)}, ${pcaAddressHex(ctx)}, ${index(ctx, 'CHANNEL', 15)}, ${ctx.value('MIN', PY.NONE, '0')}, ${ctx.value('MAX', PY.NONE, '180')}, ${ctx.value('HOME', PY.NONE, '90')})`;
   }),
   act_servo: statement((ctx) => {
     const n = servoInstance(ctx);

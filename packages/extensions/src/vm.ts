@@ -445,6 +445,15 @@ class Compiler {
         this.printParts(inputBlock(b, 'VALUE'), OP.PRINT_STR, OP.PRINT);
         if (this.field(b, 'MODE') !== 'print') this.emit(OP.PRINT_NL);
         return;
+      case 'pca_setup':
+        this.format = 3;
+        return this.emit(OP.PCA_INIT, this.pcaAddress(b));
+      case 'pca_servo': {
+        // The firmware sets the chip up the first time it is used, as tariroPcaServo does.
+        this.format = 3;
+        v('ANGLE', 90);
+        return this.emit(OP.PCA_SERVO, this.pcaAddress(b), Math.min(Math.max(Math.trunc(Number(this.field(b, 'CHANNEL')) || 0), 0), 15));
+      }
       case 'lcd_setup':
         return this.emit(OP.LCD_INIT, this.field(b, 'ADDR') === '0x3F' ? 0x3f : 0x27);
       case 'lcd_clear':
@@ -539,8 +548,15 @@ class Compiler {
     this.procedureBodies();
     if (this.problems.length) throw new Fail(this.problems[0]!.message, this.problems[0]!.blockId);
     if (this.here() > 0xffff) throw new Fail('The program is too long for the runner.');
-    return { code: new Uint8Array(this.code), texts: new Uint8Array(this.texts), variables: this.vars.size };
+    return { ...(this.format > 2 ? { format: this.format } : {}), code: new Uint8Array(this.code), texts: new Uint8Array(this.texts), variables: this.vars.size };
   }
+  /** A PCA9685 block's board address (0x40 for blocks saved before there was a choice). */
+  private pcaAddress(b: BlockJson): number {
+    const a = Number(this.field(b, 'ADDR'));
+    return Number.isInteger(a) && a >= 0x40 && a <= 0x7f ? a : 0x40;
+  }
+  /** The program format the blocks need (3 with the PCA9685). */
+  private format = 2;
 }
 
 const u16 = (v: number) => [v & 0xff, v >> 8];

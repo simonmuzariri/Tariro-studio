@@ -153,7 +153,7 @@ export const ARM_PART_STEPS: Record<ArmPart, { step: number; how: string }> = {
 export const JOINT_SERVO: Record<'base' | 'shoulder' | 'elbow' | 'gripper', ArmPart> = { base: 'base-servo', shoulder: 'shoulder-servo', elbow: 'elbow-servo', gripper: 'gripper-servo' };
 
 /** A servo arm joint's lead: a board pin ("9"), a PCA9685 channel ("ch0"–"ch15") or nothing (""); and its angle when the program is not driving it. */
-const ArmJoint = z.object({ pin: z.string().regex(/^(A?\d{1,2}|ch(\d|1[0-5]))?$/), angle: z.number().min(0).max(180) });
+const ArmJoint = z.object({ pin: z.string().regex(/^(A?\d{1,2}|ch(\d|1[0-5])(@[a-z0-9-]{1,40})?)?$/), angle: z.number().min(0).max(180) });
 /**
  * A kit that stands on the table and is not plugged into the breadboard: the Servo Mini Arm (its four
  * servos follow the board pins the arm blocks drive) or a PCA9685 16-channel servo driver board.
@@ -167,7 +167,9 @@ export const FixtureSchema = z.object({
   turn: z.number().min(-360).max(360),
   joints: z.object({ base: ArmJoint, shoulder: ArmJoint, elbow: ArmJoint, gripper: ArmJoint }).optional(),
   /** Servo (on its own): its plug on a PCA9685 channel ("ch3"), or "" / missing: not plugged in (jumper wires may go to its plug). */
-  lead: z.string().regex(/^(ch(\d|1[0-5]))?$/).optional(),
+  lead: z.string().regex(/^(ch(\d|1[0-5])(@[a-z0-9-]{1,40})?)?$/).optional(),
+  /** PCA9685: its I²C address, 0x40 plus the solder jumpers A0–A5 that are closed (0x40 when missing). */
+  address: z.number().int().min(0x40).max(0x7f).optional(),
   /** Servo (on its own): where its horn points while no program drives it, 0–180°. */
   angle: z.number().min(0).max(180).optional(),
   /** Servo arm: the parts fitted so far, in building order. Missing: the whole arm, built. */
@@ -249,6 +251,22 @@ export const FIXTURE_PIN_NAMES: Record<string, string> = {
 };
 /** The letter of each arm servo's plug sockets ("B" base: BG, BV, BS). */
 export const ARM_PLUG_LETTER: Record<ArmJointName, string> = { base: 'B', shoulder: 'H', elbow: 'E', gripper: 'R' };
+/**
+ * A servo plug on a PCA9685 channel: "ch3" (on the first PCA9685 on the bench, as projects before
+ * several boards had it) or "ch3@pca-2" (on that one).
+ */
+export function parseChannelPlug(pin: string): { channel: number; pcaId?: string } | undefined {
+  const m = /^ch(\d{1,2})(?:@([a-z0-9-]{1,40}))?$/.exec(pin);
+  return m ? { channel: Number(m[1]), ...(m[2] ? { pcaId: m[2] } : {}) } : undefined;
+}
+export const channelPlug = (channel: number, pcaId?: string): string => (pcaId ? `ch${channel}@${pcaId}` : `ch${channel}`);
+/** The PCA9685 a plug is on (the first one for a plain "ch3"), if it is on the bench. */
+export function plugBoard<T extends { id: string; kind: string }>(pin: string, kits: readonly T[]): T | undefined {
+  const plug = parseChannelPlug(pin);
+  if (!plug) return undefined;
+  const boards = kits.filter((f) => f.kind === 'pca9685');
+  return plug.pcaId ? boards.find((f) => f.id === plug.pcaId) : boards[0];
+}
 /** A servo lead: one of the arm's four servos, or a servo on its own ("servo"). */
 export type LeadName = ArmJointName | 'servo';
 /** Where a servo lead is plugged in ("ch3", a board pin for an arm's servo, or "" for nowhere). */
@@ -258,7 +276,7 @@ export function leadPin(f: Fixture, lead: LeadName): string {
 }
 /** The kit with that lead plugged in elsewhere (or "" to unplug it). */
 export function withLeadPin(f: Fixture, lead: LeadName, pin: string): Fixture {
-  if (lead === 'servo') return { ...f, lead: /^ch\d+$/.test(pin) ? pin : '' };
+  if (lead === 'servo') return { ...f, lead: parseChannelPlug(pin) ? pin : '' };
   const joints = { ...(f.joints ?? DEFAULT_ARM_JOINTS) };
   joints[lead] = { ...joints[lead], pin };
   return { ...f, joints };
@@ -952,11 +970,16 @@ export function analyseLayout(layout: CircuitLayout, board: BoardDefinition): La
   // Kits on the table, on the nets their pins are wired into (a pin wired to nothing is its own net).
   const kitNode = (id: string) => nodeOf.get(id) ?? id;
   const pcas = (layout.fixtures ?? []).filter((f) => f.kind === 'pca9685');
+  const byAddress = new Map<number, number>();
+  for (const f of pcas) byAddress.set(f.address ?? 0x40, (byAddress.get(f.address ?? 0x40) ?? 0) + 1);
+  for (const [address, n] of byAddress)
+    if (n > 1) problems.push({ message: `${n} PCA9685 boards answer at I²C address 0x${address.toString(16)}: they would fight. Close a different address jumper (A0–A5) on each.`, severity: 'warning' });
   for (const f of pcas)
     parts.push({
       kind: 'pca9685',
       id: f.id,
-      label: 'PCA9685 servo driver',
+      label: pcas.length > 1 ? `PCA9685 at 0x${(f.address ?? 0x40).toString(16)}` : 'PCA9685 servo driver',
+      address: f.address ?? 0x40,
       vcc: kitNode(fixtureConn(f.id, 'VCC')),
       gnd: kitNode(fixtureConn(f.id, 'GND')),
       sda: kitNode(fixtureConn(f.id, 'SDA')),
@@ -969,13 +992,13 @@ export function analyseLayout(layout: CircuitLayout, board: BoardDefinition): La
   // Servos on their own: their plug on a PCA9685 channel (power from its V+), or jumper wires to their plug's sockets.
   for (const f of layout.fixtures ?? []) {
     if (f.kind !== 'servo') continue;
-    const ch = /^ch(\d+)$/.exec(f.lead ?? '');
-    const pca = ch ? pcas[0] : undefined;
+    const plug = parseChannelPlug(f.lead ?? '');
+    const pca = plug ? plugBoard(f.lead ?? '', pcas) : undefined;
     parts.push({
       kind: 'servo',
       id: f.id,
-      label: pca ? `Servo (PCA9685 channel ${ch![1]})` : 'Servo',
-      signal: pca ? pcaChannel(pca.id, Number(ch![1])) : kitNode(fixtureConn(f.id, 'S')),
+      label: pca ? `Servo (PCA9685 channel ${plug!.channel})` : 'Servo',
+      signal: pca ? pcaChannel(pca.id, plug!.channel) : kitNode(fixtureConn(f.id, 'S')),
       pos: pca ? kitNode(fixtureConn(pca.id, 'VP')) : kitNode(fixtureConn(f.id, 'V')),
       neg: pca ? kitNode(fixtureConn(pca.id, 'GND')) : kitNode(fixtureConn(f.id, 'G')),
     });
@@ -987,10 +1010,12 @@ export function analyseLayout(layout: CircuitLayout, board: BoardDefinition): La
     for (const [joint, j] of Object.entries(f.joints ?? DEFAULT_ARM_JOINTS)) {
       // A servo not fitted yet has nothing to turn, and no lead plugged in.
       if (!fitted.includes(JOINT_SERVO[joint as ArmJointName])) continue;
-      const ch = /^ch(\d+)$/.exec(j.pin);
+      const plug = parseChannelPlug(j.pin);
+      const onBoard = plug ? plugBoard(j.pin, pcas) : undefined;
+      const ch = plug && onBoard ? [j.pin, String(plug.channel)] : null;
       const socket = (s: string) => kitNode(fixtureConn(f.id, `${ARM_PLUG_LETTER[joint as ArmJointName]}${s}`));
       // On a PCA9685 channel; on a board pin (projects from before plugs); or through jumper wires to its plug's sockets.
-      const signal = ch ? (pcas[0] ? pcaChannel(pcas[0].id, Number(ch[1])) : undefined) : j.pin ? (showsBoard(layout) ? nodeOfPinField(board, j.pin) : undefined) : socket('S');
+      const signal = plug ? (onBoard ? pcaChannel(onBoard.id, plug.channel) : undefined) : j.pin ? (showsBoard(layout) ? nodeOfPinField(board, j.pin) : undefined) : socket('S');
       if (!signal) continue;
       parts.push({
         kind: 'servo',
@@ -998,8 +1023,8 @@ export function analyseLayout(layout: CircuitLayout, board: BoardDefinition): La
         label: `Arm ${joint} servo${ch ? ` (PCA9685 channel ${ch[1]})` : j.pin ? ` (pin ${j.pin})` : ''}`,
         signal,
         // On a PCA9685 channel its red and brown wires are on the board's V+ and GND rows.
-        pos: ch ? kitNode(fixtureConn(pcas[0]!.id, 'VP')) : j.pin ? '5V' : socket('V'),
-        neg: ch ? kitNode(fixtureConn(pcas[0]!.id, 'GND')) : j.pin ? 'GND' : socket('G'),
+        pos: ch ? kitNode(fixtureConn(onBoard!.id, 'VP')) : j.pin ? '5V' : socket('V'),
+        neg: ch ? kitNode(fixtureConn(onBoard!.id, 'GND')) : j.pin ? 'GND' : socket('G'),
       });
     }
   }
@@ -1202,7 +1227,7 @@ export function layoutFromCircuit(circuit: Circuit, board: BoardDefinition): Bui
     } else if (p.kind === 'motor' && /^motor:[AB]$/.test(p.id) && benchConnectors(board).includes(`M${p.id.slice(6)}1`)) {
       // A motor the board's own driver runs (Motor A or B): straight into that screw terminal.
       layout.parts.push({ id: id('dc-motor'), kind: 'dc-motor', row: 0, col: 1, rotation: 0, terminal: p.id.slice(6) as 'A' | 'B' });
-    } else if (p.kind === 'servo' || p.kind === 'pca9685' || (p.kind === 'battery' && p.id === 'pca:battery')) {
+    } else if (p.kind === 'servo' || p.kind === 'pca9685' || (p.kind === 'battery' && p.id.endsWith(':battery'))) {
       kitParts.push(p); // laid out below, as kits on the table
     } else skipped.push(p.label);
   }
@@ -1211,17 +1236,27 @@ export function layoutFromCircuit(circuit: Circuit, board: BoardDefinition): Bui
   const fixtures: Fixture[] = [];
   const kitWire = (from: string, to: string, colour: string) => layout.wires.push({ id: id('w'), from, to, colour });
   const rail = logicRail(board) === '3V3' ? '3V3' : '5V';
-  const pca = kitParts.find((p): p is Extract<Part, { kind: 'pca9685' }> => p.kind === 'pca9685');
-  if (pca) {
-    fixtures.push({ id: 'pca-1', kind: 'pca9685', x: 150, z: 130, turn: 0 }, { id: 'bat-1', kind: 'battery-pack', x: 150, z: 230, turn: 0 });
-    kitWire('fx:pca-1:GND', 'pin:GND', '#212121');
-    kitWire('fx:pca-1:VCC', `pin:${rail}`, '#e53935');
-    kitWire('fx:pca-1:SDA', `pin:${pinOf(pca.sda)}`, '#1e88e5');
-    kitWire('fx:pca-1:SCL', `pin:${pinOf(pca.scl)}`, '#fdd835');
-    kitWire('fx:bat-1:P', 'fx:pca-1:TV', '#e53935');
-    kitWire('fx:bat-1:N', 'fx:pca-1:TG', '#212121');
-  }
-  const channelOf = (signal: string) => /:ch(\d+)$/.exec(signal)?.[1];
+  // One PCA9685 (with its address jumpers set) and battery pack for each address the blocks use.
+  const pcaParts = kitParts.filter((p): p is Extract<Part, { kind: 'pca9685' }> => p.kind === 'pca9685');
+  const boardOfPart = new Map<string, string>();
+  pcaParts.forEach((p, i) => {
+    const [board1, pack] = [`pca-${i + 1}`, `bat-${i + 1}`];
+    boardOfPart.set(p.id, board1);
+    fixtures.push({ id: board1, kind: 'pca9685', x: 150 + i * 90, z: 130, turn: 0, ...((p.address ?? 0x40) !== 0x40 ? { address: p.address } : {}) }, { id: pack, kind: 'battery-pack', x: 150 + i * 90, z: 230, turn: 0 });
+    kitWire(`fx:${board1}:GND`, 'pin:GND', '#212121');
+    kitWire(`fx:${board1}:VCC`, `pin:${rail}`, '#e53935');
+    kitWire(`fx:${board1}:SDA`, `pin:${pinOf(p.sda)}`, '#1e88e5');
+    kitWire(`fx:${board1}:SCL`, `pin:${pinOf(p.scl)}`, '#fdd835');
+    kitWire(`fx:${pack}:P`, `fx:${board1}:TV`, '#e53935');
+    kitWire(`fx:${pack}:N`, `fx:${board1}:TG`, '#212121');
+  });
+  const pca = pcaParts[0];
+  /** A servo signal from a PCA9685 channel ("pca:ch3"): the plug for it on the bench ("ch3", or "ch3@pca-2"). */
+  const channelOf = (signal: string): string | undefined => {
+    const m = /^(.+):ch(\d+)$/.exec(signal);
+    const board1 = m && boardOfPart.get(m[1]!);
+    return m && board1 ? channelPlug(Number(m[2]), pcaParts.length > 1 ? board1 : undefined) : undefined;
+  };
   const ARM_JOINT_OF: Record<string, ArmJointName> = { '0': 'base', '1': 'shoulder', '2': 'elbow', '4': 'gripper' };
   const servos = kitParts.filter((p): p is Extract<Part, { kind: 'servo' }> => p.kind === 'servo');
   const armServos = servos.filter((p) => p.id.startsWith('arm:'));
@@ -1234,7 +1269,7 @@ export function layoutFromCircuit(circuit: Circuit, board: BoardDefinition): Bui
         continue;
       }
       const ch = channelOf(p.signal);
-      if (ch !== undefined) joints[joint] = { pin: `ch${ch}`, angle: 90 };
+      if (ch !== undefined) joints[joint] = { pin: ch, angle: 90 };
       else {
         const l = ARM_PLUG_LETTER[joint];
         kitWire(`fx:arm-1:${l}G`, 'pin:GND', '#6d4c41');
@@ -1249,7 +1284,7 @@ export function layoutFromCircuit(circuit: Circuit, board: BoardDefinition): Bui
     .forEach((p, i) => {
       const kit = `servo-${i + 1}`;
       const ch = channelOf(p.signal);
-      fixtures.push({ id: kit, kind: 'servo', x: 40 + i * 45, z: pca ? 120 : 110, turn: 0, lead: ch !== undefined ? `ch${ch}` : '', angle: 90 });
+      fixtures.push({ id: kit, kind: 'servo', x: 40 + i * 45, z: pca ? 120 : 110, turn: 0, lead: ch ?? '', angle: 90 });
       if (ch === undefined) {
         kitWire(`fx:${kit}:G`, 'pin:GND', '#6d4c41');
         kitWire(`fx:${kit}:V`, `pin:${pinOf(p.pos)}`, '#e53935');

@@ -118,6 +118,10 @@ export class SafetyLayer {
       case 'digitalWrite':
       case 'digitalRead':
         return this.validPin(op.pin) ? { allow: true, op } : { allow: false, reason: `Pin ${op.pin} is not a pin on ${this.board?.name ?? 'this board'}.` };
+      case 'i2cWrite':
+        // A 7-bit device address (not the reserved ones at either end), and only through the board's I²C pins.
+        if (!this.board?.pins.i2c) return { allow: false, reason: `${this.board?.name ?? 'This board'} has no I²C pins listed.` };
+        return op.address >= 0x08 && op.address <= 0x77 ? { allow: true, op } : { allow: false, reason: `0x${op.address.toString(16)} is not an I²C device address.` };
       case 'analogRead':
       case 'analogPin':
         return op.channel < (this.board?.pins.analog.length ?? 16) ? { allow: true, op } : { allow: false, reason: `A${op.channel} is not an analog pin on ${this.board?.name ?? 'this board'}.` };

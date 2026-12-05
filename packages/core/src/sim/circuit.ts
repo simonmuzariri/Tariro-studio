@@ -150,7 +150,7 @@ export type Part =
    * pull-ups on the board) wherever the learner wired them; the servos on its channels take their
    * power from V+ (`vplus`: the V+ pin and screw terminal, with whatever is wired there).
    */
-  | (Base & { kind: 'pca9685'; vcc: string; gnd: string; sda: string; scl: string; vplus: string });
+  | (Base & { kind: 'pca9685'; vcc: string; gnd: string; sda: string; scl: string; vplus: string; address?: number });
 
 export interface Circuit {
   parts: Part[];
@@ -345,6 +345,8 @@ export class CircuitSimulator implements LiveBoard {
   private readonly pcas = new Map<string, Pca9685>();
   /** PCA9685 boards the program tried to reach that did not answer (miswired). */
   private readonly pcaUnanswered = new Set<string>();
+  /** PCA9685 addresses the program used that no board on the bench has (said once each). */
+  private readonly pcaMissing = new Set<number>();
   /** The address an I²C transfer from the chip (i2cStart) is open to; its bytes then come one by one. */
   private i2cOpen: number | undefined;
   /** What is in front of each colour sensor. */
@@ -463,11 +465,12 @@ export class CircuitSimulator implements LiveBoard {
   /** The PCA9685 boards that answer at `address` (logic powered, SDA and SCL on the board's I²C pins). */
   private i2cPcas(address: number): Array<Extract<Part, { kind: 'pca9685' }>> {
     const bus = this.board.pins.i2c;
-    if (!bus || address !== PCA9685_ADDRESS) return [];
+    if (!bus) return [];
     const sda = nodeOfPinField(this.board, String(bus.sda));
     const scl = nodeOfPinField(this.board, String(bus.scl));
     const v = (node: string) => this.state.nodes[node] ?? 0;
-    return this.circuit.parts.filter((p): p is Extract<Part, { kind: 'pca9685' }> => p.kind === 'pca9685' && !p.fault && p.sda === sda && p.scl === scl && v(p.vcc) - v(p.gnd) >= MODULE.pca9685.minVolts);
+    // Each board answers at its own address (0x40 plus its closed jumpers).
+    return this.circuit.parts.filter((p): p is Extract<Part, { kind: 'pca9685' }> => p.kind === 'pca9685' && (p.address ?? PCA9685_ADDRESS) === address && !p.fault && p.sda === sda && p.scl === scl && v(p.vcc) - v(p.gnd) >= MODULE.pca9685.minVolts);
   }
 
   private pcaOf(id: string): Pca9685 {
@@ -497,13 +500,23 @@ export class CircuitSimulator implements LiveBoard {
     if (across < MODULE.pca9685.minVolts) missing.push(`VCC to ${logicRail(this.board) === SUPPLY_3V3 ? '3V3' : '5V'} and GND to GND`);
     if (p.sda !== sda) missing.push(`SDA to pin ${name(sda)}`);
     if (p.scl !== scl) missing.push(`SCL to pin ${name(scl)}`);
-    return `${p.label}: the program talks to it at address 0x40 but it does not answer. Wire ${missing.length ? missing.join(', ') : 'its SDA and SCL to the board’s SDA and SCL'}.`;
+    return `${p.label}: the program talks to it at address 0x${(p.address ?? PCA9685_ADDRESS).toString(16)} but it does not answer. Wire ${missing.length ? missing.join(', ') : 'its SDA and SCL to the board’s SDA and SCL'}.`;
   }
 
   /** The program addressed the PCA9685: if none answered, say why on each board on the bench (once). */
   private notePcaReach(address: number, answered: boolean): void {
-    if (address !== PCA9685_ADDRESS) return;
-    const boards = this.circuit.parts.filter((q): q is Extract<Part, { kind: 'pca9685' }> => q.kind === 'pca9685');
+    const boards = this.circuit.parts.filter((q): q is Extract<Part, { kind: 'pca9685' }> => q.kind === 'pca9685' && (q.address ?? PCA9685_ADDRESS) === address);
+    if (!boards.length) {
+      // A PCA9685 address no board on the bench has: its address jumpers are probably not set to match.
+      const any = this.circuit.parts.some((q) => q.kind === 'pca9685');
+      if (any && address >= 0x40 && address <= 0x7f && !this.pcaMissing.has(address)) {
+        this.pcaMissing.add(address);
+        const message = `The program talks to a PCA9685 at 0x${address.toString(16)}, but no board on the bench has that address. Close its address jumpers to match: 0x40, plus A0 = 1, A1 = 2, A2 = 4, A3 = 8, A4 = 16, A5 = 32.`;
+        this.state = { ...this.state, problems: [...this.state.problems, message] };
+        this.listener?.(this.state);
+      }
+      return;
+    }
     const change = boards.filter((q) => this.pcaUnanswered.has(q.id) === answered);
     if (!change.length) return;
     for (const q of change) {

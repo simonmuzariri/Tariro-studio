@@ -14,7 +14,17 @@ export interface LiveStatus {
 /** Every pin operation goes to the Firmata connection in the main process. */
 /** The board on the live-mode link (connect it first with window.studio.live.connect). */
 export const remoteBoard: LiveBoard = (() => {
+  // I²C writes return at once (as the simulator's do) but go to the board in order, before the next
+  // command; one that failed stops the program at the next command, with its reason.
+  let pending: Promise<unknown> = Promise.resolve();
+  let failed: Error | null = null;
   const io = async (op: LiveOp): Promise<number | null> => {
+    await pending;
+    if (failed) {
+      const e = failed;
+      failed = null;
+      throw e;
+    }
     const r = await window.studio.live.io(op);
     if ('error' in r) throw new Error(r.error);
     return r.value;
@@ -28,6 +38,17 @@ export const remoteBoard: LiveBoard = (() => {
     analogPin: async (channel) => (await io({ op: 'analogPin', channel })) ?? undefined,
     // The Tariro live firmware times the echo on the board (mm → cm, like the uploaded program's reading).
     ultrasonicCm: async (trig, echo) => ((await io({ op: 'ultrasonic', trig, echo })) ?? 0) / 10,
+    i2cWrite: (address, bytes) => {
+      pending = pending
+        .then(() => window.studio.live.io({ op: 'i2cWrite', address, bytes }))
+        .then((r) => {
+          if ('error' in r) failed = new Error(r.error);
+        })
+        .catch((e: unknown) => {
+          failed = e instanceof Error ? e : new Error(String(e));
+        });
+      return true;
+    },
   };
 })();
 
@@ -62,6 +83,20 @@ function mirrored(board: LiveBoard, mirror: (LiveBoard & { reset(): void }) | nu
       await board.servoWrite(pin, angle);
       also(() => mirror.servoWrite(pin, angle));
     },
+    // The PCA9685 and the LCD on the real board, and on the bench's twin.
+    ...(board.i2cWrite
+      ? {
+          i2cWrite: (address: number, bytes: number[]) => {
+            const ok = board.i2cWrite!(address, bytes);
+            try {
+              mirror.i2cWrite?.(address, bytes);
+            } catch {
+              /* the twin can never stop the real board */
+            }
+            return ok;
+          },
+        }
+      : {}),
   };
 }
 

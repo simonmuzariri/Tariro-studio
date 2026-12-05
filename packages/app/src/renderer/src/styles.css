@@ -623,6 +623,7 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 /* The Simulator tab's note that a circuit worked out from the blocks is taken as wired correctly. */
 .sim-ideal { display: flex; gap: 8px; align-items: flex-start; margin: 0; padding: 8px 12px; border-radius: var(--r-md); background: var(--surface-1); border: 1px solid var(--border); color: var(--text-2); font-size: var(--fs-sm); }
 .sim-ideal .icon { flex: none; margin-top: 2px; color: var(--muted); }
+.bench-jumpers { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 /* A fitted part reads as done, not as unavailable. */
 .bench-tool.active:disabled { opacity: 1; cursor: default; }
 .bench-tool .icon.bench-fitted { margin-left: auto; color: var(--ok); }
