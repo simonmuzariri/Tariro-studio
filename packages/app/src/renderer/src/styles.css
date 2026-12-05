@@ -617,6 +617,9 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 /* Full screen: the bench over the whole window (also when the browser's own full screen is refused). */
 .bench.full { position: fixed; inset: 0; z-index: 900; border: 0; border-radius: 0; }
 .bench.full:fullscreen { background: var(--ws-bg); }
+/* Where a servo is plugged in, said plainly: green when it is. */
+.bench-plug-status { margin: 0; font-size: var(--fs-sm); color: var(--muted); }
+.bench-plug-status.on { color: var(--ok); font-weight: 600; }
 /* A fitted part reads as done, not as unavailable. */
 .bench-tool.active:disabled { opacity: 1; cursor: default; }
 .bench-tool .icon.bench-fitted { margin-left: auto; color: var(--ok); }

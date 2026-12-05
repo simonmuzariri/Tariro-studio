@@ -150,6 +150,8 @@ export interface BenchEvents {
   pickArmPart?(fixtureId: string, part: ArmPart | undefined): void;
   /** Plug mode: the servo's lead was pushed onto a PCA9685 channel ("ch3"). */
   plugServo?(armId: string, joint: ArmJointName, pin: string): void;
+  /** Plug mode: the learner clicked away from the PCA9685, putting the plug down. */
+  endPlug?(): void;
 }
 
 /** Which of the arm blocks' joints drives each of the Servo Mini Arm's servos (it has no wrist, joint 3). */
@@ -258,6 +260,10 @@ export class BenchScene {
   private readonly fixtureWires = new THREE.Group();
   /** The arm servos' cables to the PCA9685 (drawn again as the arm moves). */
   private readonly armCables = new THREE.Group();
+  /** A servo's cable being dragged to a channel (or off the board). */
+  private cableDrag: { armId: string; joint: ArmJointName; startX: number; startY: number; moved: boolean; channel?: number | undefined } | null = null;
+  private readonly heldCable = new THREE.Group();
+  private readonly channelNumbers = new THREE.Group();
   private readonly armPoses = new Map<string, Record<ArmJointName, number>>();
   /** The first layout has been drawn in full (until then every change draws everything). */
   private built = false;
@@ -362,7 +368,7 @@ export class BenchScene {
     this.carInner.add(this.boardPivot, this.carParts);
     this.carPivot.add(this.carInner);
     this.rebuildBreadboard();
-    this.scene.add(this.breadboardGroup, this.carPivot, this.partsRoot, this.wiresRoot, this.handlesRoot, this.fixturesRoot, this.fixtureWires, this.armCables);
+    this.scene.add(this.breadboardGroup, this.carPivot, this.partsRoot, this.wiresRoot, this.handlesRoot, this.fixturesRoot, this.fixtureWires, this.armCables, this.heldCable, this.channelNumbers);
     this.rebuildBoard();
 
     const ring = (colour: number) => {
@@ -434,6 +440,7 @@ export class BenchScene {
     this.mode = mode;
     this.wireStart = null;
     this.marker.scale.setScalar(1);
+    this.showChannelNumbers(mode.kind === 'plug');
     this.startMarker.visible = false;
     this.removeGhost();
     if (mode.kind === 'place') {
@@ -554,12 +561,19 @@ export class BenchScene {
       }
       x.f = { ...f };
       x.view.setParts?.(armParts(f));
-      // A servo whose lead is not plugged onto a PCA9685 channel shows its own lead and plug.
-      const hasPca = list.some((q) => q.kind === 'pca9685');
-      x.view.setLooseLeads?.(Object.fromEntries((['base', 'shoulder', 'elbow', 'gripper'] as const).map((j) => [j, !(hasPca && /^ch\d+$/.test((f.joints ?? DEFAULT_ARM_JOINTS)[j].pin))])));
+      this.showLooseLeads(x);
     }
     this.placeFixtures();
     this.poseArms();
+  }
+
+  /** A servo whose lead is not plugged onto a PCA9685 channel shows its own lead and plug (not the one in the hand). */
+  private showLooseLeads(x: { f: Fixture; view: FixtureView }, held?: ArmJointName): void {
+    const hasPca = [...this.fixtures.values()].some((q) => q.f.kind === 'pca9685');
+    // The bench draws every cable itself (a loose one rests its plug on the table), so the model's own leads stay hidden.
+    void hasPca;
+    void held;
+    x.view.setLooseLeads?.({});
   }
 
   private placeFixtures(): void {
@@ -582,15 +596,14 @@ export class BenchScene {
    * the servo's case, down the arm to the edge of the base facing the PCA9685, across the table, and
    * into a 3-pin plug pushed onto its channel's pins. Drawn again whenever the arm moves.
    */
-  private rebuildArmCables(): void {
+  private rebuildArmCables(holding?: { armId: string; joint: ArmJointName }): void {
     this.disposeGroup(this.armCables);
     this.armCables.clear();
     const pca = [...this.fixtures.values()].find((x) => x.f.kind === 'pca9685');
-    if (!pca) return;
     this.scene.updateMatrixWorld(true);
     const G = PCA_GEOMETRY;
-    const onPca = (x: number, y: number, z: number) => pca.view.group.localToWorld(new THREE.Vector3(x, y, z));
-    const pcaTurn = pca.view.group.getWorldQuaternion(new THREE.Quaternion());
+    const onPca = (x: number, y: number, z: number) => (pca ? pca.view.group.localToWorld(new THREE.Vector3(x, y, z)) : new THREE.Vector3(x, y, z));
+    const pcaTurn = pca ? pca.view.group.getWorldQuaternion(new THREE.Quaternion()) : new THREE.Quaternion();
     const plugBottom = 6;
     const plugTop = 20;
     const plugMat = new THREE.MeshStandardMaterial({ color: 0x1b1b1d, roughness: 0.6 });
@@ -605,17 +618,49 @@ export class BenchScene {
       if (!exits) continue;
       const joints = f.joints ?? DEFAULT_ARM_JOINTS;
       const centre = view.group.getWorldPosition(new THREE.Vector3());
-      const toPca = onPca(0, 0, 0).sub(centre).setY(0).normalize();
+      // Towards the PCA9685 (or, with none on the bench, the front of the table).
+      const toPca = pca ? onPca(0, 0, 0).sub(centre).setY(0).normalize() : new THREE.Vector3(0, 0, 1);
       const across = new THREE.Vector3(-toPca.z, 0, toPca.x);
       (['base', 'shoulder', 'elbow', 'gripper'] as const).forEach((name, k) => {
+        if (!armParts(f).includes(JOINT_SERVO[name])) return;
+        if (holding && holding.armId === f.id && holding.joint === name) return; // in the hand
         const ch = /^ch(\d+)$/.exec(joints[name].pin);
-        if (!ch || !armParts(f).includes(JOINT_SERVO[name])) return;
+        if (!ch || !pca) {
+          // Not plugged in: its cable runs down to the base, and its plug rests on the table just
+          // outside the base plate, facing the PCA9685, the four plugs side by side: easy to grab.
+          if (joints[name].pin && !ch) return; // on a board pin (through jumper wires)
+          const exit = exits[name];
+          const side = across.clone().multiplyScalar((k - 1.5) * 16);
+          const rest = centre.clone().add(toPca.clone().multiplyScalar(ARM_BASE_R + 22)).add(side).setY(2.6);
+          const loosePlug = new THREE.Mesh(new THREE.BoxGeometry(7.8, 4.6, 14), plugMat);
+          loosePlug.position.copy(rest);
+          loosePlug.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), toPca);
+          loosePlug.castShadow = true;
+          loosePlug.userData['cable'] = { armId: f.id, joint: name };
+          this.armCables.add(loosePlug);
+          const back = rest.clone().sub(toPca.clone().multiplyScalar(7));
+          for (const [, colour, off] of WIRES) {
+            const o = across.clone().multiplyScalar(off);
+            const start = exit.at.clone().add(o);
+            const onPlate = centre.clone().add(toPca.clone().multiplyScalar(ARM_BASE_R - 10)).add(side).add(o).setY(5.6);
+            const end = back.clone().add(o).setY(2.4);
+            const path = new THREE.CurvePath<THREE.Vector3>();
+            path.add(new THREE.CubicBezierCurve3(start, start.clone().add(exit.dir.clone().multiplyScalar(12)), onPlate.clone().add(new THREE.Vector3(0, Math.max(18, (start.y - onPlate.y) * 0.6), 0)), onPlate));
+            path.add(new THREE.CubicBezierCurve3(onPlate, onPlate.clone().add(toPca.clone().multiplyScalar(8)), end.clone().sub(toPca.clone().multiplyScalar(8)).add(new THREE.Vector3(0, 3, 0)), end));
+            const m = new THREE.Mesh(new THREE.TubeGeometry(path, 80, 0.5, 6), new THREE.MeshStandardMaterial({ color: colour, roughness: 0.5 }));
+            m.castShadow = true;
+            m.userData['cable'] = { armId: f.id, joint: name };
+            this.armCables.add(m);
+          }
+          return;
+        }
         const x = G.channelX[Number(ch[1])] ?? 0;
         // The plug on the channel's three pins (GND, V+, PWM rows).
         const plug = new THREE.Mesh(new THREE.BoxGeometry(2.5, plugTop - plugBottom, 7.8), plugMat);
         plug.position.copy(onPca(x, (plugTop + plugBottom) / 2, G.rows.vplus));
         plug.quaternion.copy(pcaTurn);
         plug.castShadow = true;
+        plug.userData['cable'] = { armId: f.id, joint: name };
         this.armCables.add(plug);
         const exit = exits[name];
         const lane = (k - 1.5) * 4.5; // the four cables lie side by side on the table
@@ -649,6 +694,7 @@ export class BenchScene {
           }
           const m = new THREE.Mesh(new THREE.TubeGeometry(path, 120, 0.5, 6), new THREE.MeshStandardMaterial({ color: colour, roughness: 0.5 }));
           m.castShadow = true;
+          m.userData['cable'] = { armId: f.id, joint: name };
           this.armCables.add(m);
         }
       });
@@ -682,6 +728,18 @@ export class BenchScene {
   /** Where each arm's servos point now (for tests). */
   armPose(id: string): Record<ArmJointName, number> | undefined {
     return this.armPoses.get(id);
+  }
+
+  /** Where a servo's body is on screen, just inside its case from where its lead leaves (for tests). */
+  screenOfServo(armId: string, joint: ArmJointName): { x: number; y: number } | undefined {
+    const arm = this.fixtures.get(armId);
+    const exit = arm?.view.leadExits?.()?.[joint];
+    if (!arm || !exit) return undefined;
+    // Its plug (resting on the table, or on its channel), where a child would grab it.
+    const plug = this.armCables.children.find((m) => (m as THREE.Mesh).geometry?.type === 'BoxGeometry' && (m.userData['cable'] as { armId?: string; joint?: string } | undefined)?.armId === armId && (m.userData['cable'] as { joint?: string }).joint === joint);
+    const p = this.screenOfPoint(plug ? plug.position.clone() : exit.at.clone().sub(exit.dir.clone().multiplyScalar(8)));
+    const r = this.renderer.domElement.getBoundingClientRect();
+    return { x: r.left + p.x, y: r.top + p.y };
   }
 
   /** Where a PCA9685 channel's header column is on screen (for tests). */
@@ -2219,7 +2277,12 @@ export class BenchScene {
   }
 
   /** Plug mode: the PCA9685 channel whose header column is under the pointer. */
-  private channelAt(e: PointerEvent): { channel: number; at: THREE.Vector3 } | undefined {
+  /**
+   * The channel a plug dropped here goes on. Anywhere over the board counts. Zoomed in far enough to
+   * aim at a column, the column under the pointer; otherwise the first free channel (0, 1, 2…), so a
+   * plug never lands on another by accident. `holding`: the servo whose plug is in the hand.
+   */
+  private channelAt(e: PointerEvent, holding?: { armId: string; joint: ArmJointName }): { channel: number; at: THREE.Vector3 } | undefined {
     const pca = [...this.fixtures.values()].find((x) => x.f.kind === 'pca9685');
     if (!pca) return undefined;
     this.raycaster.setFromCamera(this.ndc(e), this.camera);
@@ -2228,9 +2291,9 @@ export class BenchScene {
     const p = new THREE.Vector3();
     if (!this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -top), p)) return undefined;
     const local = pca.view.group.worldToLocal(p.clone());
-    // Over the three header rows (GND, V+, PWM), give or take a pin.
-    if (local.z < PCA_GEOMETRY.rows.gnd - 3 || local.z > PCA_GEOMETRY.rows.pwm + 3) return undefined;
-    let channel = -1;
+    // Anywhere over the board (and a little around it) counts: the nearest channel's column is meant.
+    if (Math.abs(local.x) > 48 || local.z < -32 || local.z > 24) return undefined;
+    let channel = 0;
     let best = Infinity;
     PCA_GEOMETRY.channelX.forEach((x, ch) => {
       const d = Math.abs(local.x - x);
@@ -2239,8 +2302,109 @@ export class BenchScene {
         channel = ch;
       }
     });
-    if (best > 1.6) return undefined;
+    // How far apart two neighbouring columns are on screen: too close to aim, the first free channel.
+    const onScreen = (ch: number) => this.screenOfPoint(pca.view.group.localToWorld(new THREE.Vector3(PCA_GEOMETRY.channelX[ch]!, PCA_GEOMETRY.pinTop, PCA_GEOMETRY.rows.vplus)));
+    const a = onScreen(0);
+    const b = onScreen(1);
+    if (Math.hypot(a.x - b.x, a.y - b.y) < 12) {
+      const used = new Set<number>();
+      for (const { f } of this.fixtures.values())
+        if (f.kind === 'servo-arm')
+          for (const j of ['base', 'shoulder', 'elbow', 'gripper'] as const) {
+            const m = /^ch(\d+)$/.exec((f.joints ?? DEFAULT_ARM_JOINTS)[j].pin);
+            if (m && !(holding && f.id === holding.armId && j === holding.joint)) used.add(Number(m[1]));
+          }
+      const mine = holding ? /^ch(\d+)$/.exec((this.fixtures.get(holding.armId)?.f.joints ?? DEFAULT_ARM_JOINTS)[holding.joint].pin) : null;
+      channel = mine ? Number(mine[1]) : (Array.from({ length: 16 }, (_, i) => i).find((i) => !used.has(i)) ?? channel);
+    }
     return { channel, at: pca.view.group.localToWorld(new THREE.Vector3(PCA_GEOMETRY.channelX[channel]!, PCA_GEOMETRY.pinTop + 0.2, PCA_GEOMETRY.rows.vplus)) };
+  }
+
+  /** A servo's cable under the pointer (plugged in: its drawn cable or plug; or the servo itself). */
+  private cableAt(e: PointerEvent): { armId: string; joint: ArmJointName } | undefined {
+    this.raycaster.setFromCamera(this.ndc(e), this.camera);
+    const hit = this.raycaster.intersectObject(this.armCables, true)[0];
+    const c = hit?.object.userData['cable'] as { armId: string; joint: ArmJointName } | undefined;
+    if (c) return c;
+    const at = this.tableObjectAt(e);
+    const joint = at?.what === 'fixture' && at.part ? (Object.keys(JOINT_SERVO) as ArmJointName[]).find((j) => JOINT_SERVO[j] === at.part) : undefined;
+    return at && joint ? { armId: at.id, joint } : undefined;
+  }
+
+  /** The PCA9685's channel numbers, shown over its header while a cable is in the hand. */
+  private showChannelNumbers(on: boolean, lit?: number): void {
+    const pca = [...this.fixtures.values()].find((x) => x.f.kind === 'pca9685');
+    if (!on || !pca) {
+      this.channelNumbers.visible = false;
+      this.requestRender();
+      return;
+    }
+    if (this.channelNumbers.children.length !== 16) {
+      this.disposeGroup(this.channelNumbers);
+      this.channelNumbers.clear();
+      for (let ch = 0; ch < 16; ch++) {
+        const c = document.createElement('canvas');
+        c.width = c.height = 64;
+        const g = c.getContext('2d')!;
+        g.fillStyle = '#ffffff';
+        g.beginPath();
+        g.arc(32, 32, 30, 0, Math.PI * 2);
+        g.fill();
+        g.fillStyle = '#1c2333';
+        g.font = '600 34px sans-serif';
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.fillText(String(ch), 32, 34);
+        const tex = new THREE.CanvasTexture(c);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        // The same size on screen at any zoom, so the numbers can always be read.
+        const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true, sizeAttenuation: false }));
+        sprite.renderOrder = 20;
+        sprite.userData['channel'] = ch;
+        this.channelNumbers.add(sprite);
+      }
+    }
+    pca.view.group.updateWorldMatrix(true, false);
+    // Too close together to read side by side: only the number the plug is going to.
+    const first = this.screenOfPoint(pca.view.group.localToWorld(new THREE.Vector3(PCA_GEOMETRY.channelX[0]!, PCA_GEOMETRY.pinTop, 0)));
+    const second = this.screenOfPoint(pca.view.group.localToWorld(new THREE.Vector3(PCA_GEOMETRY.channelX[1]!, PCA_GEOMETRY.pinTop, 0)));
+    const crowded = Math.hypot(first.x - second.x, first.y - second.y) < 22;
+    this.channelNumbers.children.forEach((sprite, ch) => {
+      sprite.position.copy(pca.view.group.localToWorld(new THREE.Vector3(PCA_GEOMETRY.channelX[ch]!, PCA_GEOMETRY.pinTop + 9, PCA_GEOMETRY.rows.gnd - 4)));
+      sprite.visible = !crowded || ch === lit;
+      const big = ch === lit;
+      sprite.scale.setScalar(big ? 0.05 : 0.032);
+      (sprite as THREE.Sprite).material.color.setHex(big ? 0x3fb950 : 0xffffff);
+    });
+    this.channelNumbers.visible = true;
+    this.requestRender();
+  }
+
+  /** The cable in the hand: from the servo's lead to the channel it would go on, or to the pointer. */
+  private drawHeldCable(armId: string, joint: ArmJointName, end: THREE.Vector3, plugged: boolean): void {
+    this.disposeGroup(this.heldCable);
+    this.heldCable.clear();
+    const exit = this.fixtures.get(armId)?.view.leadExits?.()?.[joint];
+    if (!exit) return;
+    const flat = end.clone().sub(exit.at).setY(0);
+    const across = new THREE.Vector3(-flat.z, 0, flat.x).normalize();
+    for (const [colour, off] of [
+      [0x6d4c41, -1.15],
+      [0xd32f2f, 0],
+      [0xfb8c00, 1.15],
+    ] as const) {
+      const a = exit.at.clone().add(across.clone().multiplyScalar(off));
+      const b = end.clone().add(across.clone().multiplyScalar(off));
+      const lift = Math.max(a.y, b.y) + 20;
+      const curve = new THREE.CubicBezierCurve3(a, a.clone().add(exit.dir.clone().multiplyScalar(14)), b.clone().setY(lift), b);
+      const m = new THREE.Mesh(new THREE.TubeGeometry(curve, 40, 0.55, 6), new THREE.MeshStandardMaterial({ color: colour, roughness: 0.5 }));
+      this.heldCable.add(m);
+    }
+    // The plug in the hand (black, the size of a servo plug), green-edged when it would go on.
+    const plug = new THREE.Mesh(new THREE.BoxGeometry(3.4, 8, 8.4), new THREE.MeshStandardMaterial({ color: 0x1b1b1d, roughness: 0.6, emissive: plugged ? 0x1f7a3a : 0x000000, emissiveIntensity: plugged ? 0.6 : 0 }));
+    plug.position.copy(end).add(new THREE.Vector3(0, 4, 0));
+    this.heldCable.add(plug);
+    this.requestRender();
   }
 
   private onDown = (e: PointerEvent): void => {
@@ -2248,11 +2412,19 @@ export class BenchScene {
     if (this.mode.kind === 'plug') {
       // Push the servo's plug onto the channel clicked (a click elsewhere leaves it in the hand).
       const mode = this.mode;
-      const ch = this.channelAt(e);
-      if (ch) {
-        this.marker.visible = false;
-        this.events.plugServo?.(mode.armId, mode.joint, `ch${ch.channel}`);
-      }
+      const ch = this.channelAt(e, mode);
+      this.marker.visible = false;
+      if (ch) this.events.plugServo?.(mode.armId, mode.joint, `ch${ch.channel}`);
+      else this.events.endPlug?.();
+      return;
+    }
+    // A servo or its cable: pick the cable up, to drag its plug onto a channel of the PCA9685 (or off it).
+    const cable = this.mode.kind === 'select' ? this.cableAt(e) : undefined;
+    if (cable) {
+      this.cableDrag = { ...cable, startX: e.clientX, startY: e.clientY, moved: false };
+      this.renderer.domElement.style.cursor = 'grabbing';
+      this.controls.enabled = false;
+      this.renderer.domElement.setPointerCapture(e.pointerId);
       return;
     }
     // An obstacle or a kit: drag it anywhere on the table (even while the program runs), or click to pick it.
@@ -2343,8 +2515,42 @@ export class BenchScene {
   private downAt: { x: number; y: number; partId?: string | undefined; wireId?: string | undefined; whole?: 'board' | 'breadboard' | undefined } | null = null;
 
   private onMove = (e: PointerEvent): void => {
+    if (this.mode.kind === 'select' && !(e.buttons & 1) && !this.cableDrag && !this.obDrag && !this.drag && !this.objDrag && !this.wireDrag) {
+      const over = this.fixtures.size ? this.cableAt(e) : undefined;
+      const canvas = this.renderer.domElement;
+      if (over) {
+        const plugged = /^ch\d+$/.test((this.fixtures.get(over.armId)?.f.joints ?? DEFAULT_ARM_JOINTS)[over.joint].pin);
+        const name = `${over.joint[0]!.toUpperCase()}${over.joint.slice(1)} servo`;
+        canvas.style.cursor = 'grab';
+        this.events.hover(plugged ? `${name}: drag its cable to another place on the blue board, or off it to unplug.` : `${name}: drag it onto the blue PCA9685 board to plug its cable in.`);
+        return;
+      }
+      if (canvas.style.cursor === 'grab') {
+        canvas.style.cursor = '';
+        this.events.hover(null);
+      }
+    }
+    if (this.cableDrag) {
+      const d = this.cableDrag;
+      if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) > 4) d.moved = true;
+      if (!d.moved) return;
+      if (this.running) {
+        this.events.hover('Stop the program first, then plug the cable in.');
+        return;
+      }
+      const ch = this.channelAt(e, d);
+      d.channel = ch?.channel;
+      // Its own cable leaves its resting place (or its channel) while it is in the hand.
+      if (!this.heldCable.children.length) this.rebuildArmCables(d);
+      const end = ch ? ch.at.clone().setY(ch.at.y + 6) : this.tablePoint(e, 8);
+      if (end) this.drawHeldCable(d.armId, d.joint, end, !!ch);
+      this.showChannelNumbers(true, ch?.channel);
+      this.events.hover(ch ? `Let go to plug it into channel ${ch.channel}.` : 'Drag the plug onto the PCA9685 (the blue board) and let go.');
+      return;
+    }
     if (this.mode.kind === 'plug' && !(e.buttons & 1)) {
-      const ch = this.channelAt(e);
+      const ch = this.channelAt(e, this.mode);
+      this.showChannelNumbers(true, ch?.channel);
       if (ch) {
         this.marker.position.copy(ch.at);
         (this.marker.material as THREE.MeshBasicMaterial).color.setHex(0x3fb950);
@@ -2488,6 +2694,29 @@ export class BenchScene {
 
   private onUp = (e: PointerEvent): void => {
     this.controls.enabled = true;
+    if (this.cableDrag) {
+      const d = this.cableDrag;
+      this.cableDrag = null;
+      this.renderer.domElement.style.cursor = '';
+      if (this.renderer.domElement.hasPointerCapture(e.pointerId)) this.renderer.domElement.releasePointerCapture(e.pointerId);
+      this.disposeGroup(this.heldCable);
+      this.heldCable.clear();
+      this.showChannelNumbers(false);
+      this.events.hover(null);
+      this.rebuildArmCables();
+      if (!d.moved) {
+        // A click: the arm and that servo in Details.
+        this.events.select(d.armId);
+        this.events.pickArmPart?.(d.armId, JOINT_SERVO[d.joint]);
+        return;
+      }
+      if (this.running) return;
+      const plugged = /^ch\d+$/.test(((this.fixtures.get(d.armId)?.f.joints ?? DEFAULT_ARM_JOINTS)[d.joint]).pin);
+      if (d.channel !== undefined) this.events.plugServo?.(d.armId, d.joint, `ch${d.channel}`);
+      else if (plugged) this.events.plugServo?.(d.armId, d.joint, ''); // dropped on the table: unplugged
+      this.requestRender();
+      return;
+    }
     this.showLegHoles(undefined, false);
     if (this.obDrag) {
       const d = this.obDrag;

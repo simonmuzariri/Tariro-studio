@@ -27,7 +27,7 @@ export interface FixtureView {
    * The arm: where each servo's lead leaves its case now (world mm), and the way it points, so its
    * cable can be drawn from there. Undefined until the model has loaded.
    */
-  leadExits?(): Record<ArmJointName, { at: THREE.Vector3; dir: THREE.Vector3 }> | undefined;
+  leadExits?(): Record<ArmJointName, { at: THREE.Vector3; dir: THREE.Vector3; plug: THREE.Vector3 }> | undefined;
   /** The arm: show only the parts fitted so far. */
   setParts?(parts: readonly ArmPart[]): void;
 }
@@ -59,11 +59,12 @@ export function armPartOf(o: THREE.Object3D | null): ArmPart | undefined {
  * Where each servo's lead leaves its case: the strain-relief tab at the end of the case, in the
  * frame of the joint the servo rides on (mm), and the way the lead points out of it.
  */
-const LEAD_EXITS: Record<ArmJointName, { servo: string; at: [number, number, number]; dir: [number, number, number] }> = {
-  base: { servo: 'servo_base', at: [17.3, 31.5, 0], dir: [1, 0, 0] },
-  shoulder: { servo: 'servo_shoulder', at: [17.3, 40, -7.7], dir: [1, 0, 0] },
-  elbow: { servo: 'servo_elbow', at: [-17.3, 0, -7.7], dir: [-1, 0, 0] },
-  gripper: { servo: 'servo_gripper', at: [-59.7, -19.5, 9.2], dir: [1, 0, 0] },
+const LEAD_EXITS: Record<ArmJointName, { servo: string; at: [number, number, number]; dir: [number, number, number]; plug: [number, number, number] }> = {
+  // `plug`: the middle of the lead's own plug, where it hangs while not plugged in.
+  base: { servo: 'servo_base', at: [17.3, 31.5, 0], dir: [1, 0, 0], plug: [40.2, -1, 12.2] },
+  shoulder: { servo: 'servo_shoulder', at: [17.3, 40, -7.7], dir: [1, 0, 0], plug: [34, -1, -14] },
+  elbow: { servo: 'servo_elbow', at: [-17.3, 0, -7.7], dir: [-1, 0, 0], plug: [-30, -29.5, -26.3] },
+  gripper: { servo: 'servo_gripper', at: [-59.7, -19.5, 9.2], dir: [1, 0, 0], plug: [-39.9, -35.4, 9.2] },
 };
 
 /**
@@ -276,13 +277,13 @@ export function buildFixture(kind: Fixture['kind'], onReady: () => void, onError
           leadExits() {
             if (servos.size < 4) return undefined;
             group.updateWorldMatrix(true, true);
-            const out = {} as Record<ArmJointName, { at: THREE.Vector3; dir: THREE.Vector3 }>;
+            const out = {} as Record<ArmJointName, { at: THREE.Vector3; dir: THREE.Vector3; plug: THREE.Vector3 }>;
             for (const [name, e] of Object.entries(LEAD_EXITS) as Array<[ArmJointName, (typeof LEAD_EXITS)[ArmJointName]]>) {
               const node = servos.get(e.servo)!;
               // The model is in metres inside the millimetre group.
               const at = node.localToWorld(new THREE.Vector3(...e.at).multiplyScalar(0.001));
               const tip = node.localToWorld(new THREE.Vector3(...e.at).add(new THREE.Vector3(...e.dir)).multiplyScalar(0.001));
-              out[name] = { at, dir: tip.sub(at).normalize() };
+              out[name] = { at, dir: tip.sub(at).normalize(), plug: node.localToWorld(new THREE.Vector3(...e.plug).multiplyScalar(0.001)) };
             }
             return out;
           },

@@ -269,6 +269,31 @@ test('PCA9685: the arm on channels 0–3 moves only with the battery pack wired 
   await page.getByTestId('bench-stop').click();
 });
 
+test('PLUG: a child drags each servo onto the PCA9685 and it plugs into the next free channel; dragged off, it unplugs', async () => {
+  await page.getByTestId('bench-toggle').click();
+  await expect(page.getByTestId('bench-canvas')).toBeVisible({ timeout: 20_000 });
+  await toggleBenchBoard();
+  for (const k of ['pca9685', 'battery-pack', 'servo-arm']) await page.getByTestId(`bench-add-kit-${k}`).click();
+  await page.getByTestId('bench-view-fit').click();
+  const bench = <T>(expr: string) => page.evaluate<T>(`window.__tariroBench.${expr}`);
+  const leads = async () => Object.values((await bench<Array<{ kind: string; joints: Record<string, { pin: string }> }>>('fixtures()')).find((f) => f.kind === 'servo-arm')!.joints).map((j) => j.pin);
+  expect(await leads()).toEqual(['', '', '', '']); // out of the box: nothing plugged in
+  const drag = async (from: { x: number; y: number }, to: { x: number; y: number }) => {
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    for (let i = 1; i <= 12; i++) await page.mouse.move(from.x + ((to.x - from.x) * i) / 12, from.y + ((to.y - from.y) * i) / 12);
+    await page.mouse.up();
+  };
+  for (const [i, joint] of ['base', 'shoulder', 'elbow', 'gripper'].entries()) {
+    await drag((await bench<{ x: number; y: number }>(`screenOfServo('arm-1', '${joint}')`))!, (await bench<{ x: number; y: number }>('screenOfChannel(8)'))!);
+    await expect.poll(async () => (await leads())[i]).toBe(`ch${i}`);
+  }
+  // Off the board onto the table: unplugged.
+  const ch1 = (await bench<{ x: number; y: number }>(`screenOfServo('arm-1', 'shoulder')`))!;
+  await drag(ch1, { x: ch1.x - 160, y: ch1.y + 90 });
+  await expect.poll(async () => (await leads())[1]).toBe('');
+});
+
 test('KITS: the Servo Mini Arm follows the arm blocks, drags across the bench, and the view buttons zoom and turn the view', async () => {
   await page.getByTestId('file-menu').click();
   await page.getByTestId('example-arm-pick-and-place').click();

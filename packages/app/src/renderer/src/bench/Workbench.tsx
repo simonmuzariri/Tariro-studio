@@ -406,6 +406,10 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
           },
           pickArmPart: (id, part) => armPartPicked.current?.(part, id),
           plugServo: (armId, joint, pin) => plugRef.current(armId, joint, pin),
+          endPlug: () => {
+            setMode({ kind: 'select' });
+            setNotice('Plug put down. Drag a servo onto the blue PCA9685 board to plug it in.');
+          },
           moveBreadboard: (at) => {
             const l = live.current.layout;
             update({ ...l, breadboardAt: at });
@@ -446,6 +450,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
         screenOfFixture: (id: string) => scene.current?.screenOfFixture(id),
         armPose: (id: string) => scene.current?.armPose(id),
         screenOfChannel: (ch: number) => scene.current?.screenOfChannel(ch),
+        screenOfServo: (armId: string, joint: ArmJointName) => scene.current?.screenOfServo(armId, joint),
         camera: () => scene.current?.cameraState(),
       };
     } catch (e) {
@@ -637,7 +642,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
     const bus = board.pins.i2c;
     setNotice(
       kind === 'servo-arm'
-        ? 'Servo arm on the bench. Click a servo, then a channel on the PCA9685, to plug its lead in.'
+        ? 'Servo arm on the bench. Drag each servo onto the blue PCA9685 board to plug its cable in.'
         : kind === 'pca9685'
           ? `PCA9685 on the bench. With the Wire tool, wire its GND to GND, VCC to 5V${bus ? `, SDA to pin ${bus.sda} and SCL to pin ${bus.scl}` : ''}.`
           : 'Battery pack on the bench. With the Wire tool, run its red + to the PCA9685’s V+ screw terminal and its black − to the GND one.',
@@ -675,7 +680,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
       const l = live.current.layout;
       if (joint && !live.current.sim.running && l.fixtures?.some((f) => f.kind === 'pca9685')) {
         setMode({ kind: 'plug', armId, joint });
-        setNotice(`${JOINT_LABEL[joint]} servo's plug in your hand: click a channel on the PCA9685 to push it on (Esc puts it down).`);
+        setNotice(`${JOINT_LABEL[joint]} servo's plug is in your hand: click a number on the blue PCA9685 board to plug it in.`);
       }
     };
   }, [setPropsOpen]);
@@ -1412,7 +1417,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
             <h3>{KIT_NAMES[fixture.kind]}</h3>
             <p className="bench-muted" data-testid="bench-kit-help">
               {fixture.kind === 'servo-arm'
-                ? 'Four servos: base, shoulder, elbow and gripper. Click a servo (or Pick up plug), then a channel on the PCA9685, to plug its lead in; while your program runs it follows that channel. The sliders set where it rests.'
+                ? 'Four servos: base, shoulder, elbow and gripper. Drag a servo onto the blue PCA9685 board to plug its cable into the nearest channel; drag the cable off the board to unplug it. While your program runs each servo follows its channel.'
                 : fixture.kind === 'pca9685'
                   ? `16-channel servo driver at I²C address 0x40. Wire GND to GND, VCC to 5V, SDA and SCL to ${boardName}'s SDA and SCL${board.pins.i2c ? ` (pins ${board.pins.i2c.sda} and ${board.pins.i2c.scl})` : ''}. The servos take their power from the V+ screw terminal: wire a battery pack there.`
                   : 'Four AA cells, 6 V. Wire its red + to the PCA9685’s V+ screw terminal and its black − to the GND one: the servos take their power from it, never from the board.'}
@@ -1477,8 +1482,11 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
                 return (
                   <fieldset key={name} className={`bench-joint${focusPart === JOINT_SERVO[name] ? ' focus' : ''}`} data-testid={`bench-joint-${name}`}>
                     <legend>{label} servo</legend>
+                    <p className={`bench-plug-status${j.pin ? ' on' : ''}`} data-testid={`bench-joint-${name}-status`}>
+                      {j.pin.startsWith('ch') ? `Plugged into channel ${j.pin.slice(2)}` : j.pin ? `Plugged into pin ${j.pin}` : 'Not plugged in: drag it onto the blue board'}
+                    </p>
                     <label className="bench-field inline">
-                      Lead
+                      Plugged into
                       <select value={j.pin} onChange={(e) => setJoint({ pin: e.target.value })} disabled={sim.running} aria-label={`${label} servo lead`} data-testid={`bench-joint-${name}-lead`}>
                         <option value="">Not plugged in</option>
                         {fixtures.some((f) => f.kind === 'pca9685') && (
