@@ -212,7 +212,7 @@ const pcaJoint = (j: string, channel: string, min: number, max: number, home: nu
 const armPca: ExampleProject = {
   name: 'arm-pca9685',
   title: 'Servo Mini Arm on a PCA9685',
-  description: 'A Malkon One drives the four-servo Mini Arm through a PCA9685 servo driver (channels 0 to 3, over I²C on A4 and A5), with a 4 × AA battery pack on its V+ terminal. It picks up on the left and puts down on the right.',
+  description: 'A Malkon One drives the four-servo Mini Arm through a PCA9685 servo driver (channels 0 to 3, over I²C on A4 and A5), with a 4 × AA battery pack wired to its V+ screw terminal. It picks up on the left and puts down on the right.',
   kit: 'Robotics',
   boards: ['malkon-one', 'arduino-uno', 'arduino-mega', 'malkon-esp32s3'],
   workspace: workspace([
@@ -240,9 +240,19 @@ const armPca: ExampleProject = {
     version: 1,
     board: true,
     parts: [],
-    wires: [],
+    // Jumpers from the PCA9685's header to the board (GND, 5V, SDA on A4, SCL on A5), and the
+    // battery pack's leads in its V+ screw terminal (red + to V+, black − to GND).
+    wires: [
+      { id: 'pca-gnd', from: 'fx:pca-1:GND', to: 'pin:GND', colour: '#212121' },
+      { id: 'pca-vcc', from: 'fx:pca-1:VCC', to: 'pin:5V', colour: '#e53935' },
+      { id: 'pca-sda', from: 'fx:pca-1:SDA', to: 'pin:A4', colour: '#1e88e5' },
+      { id: 'pca-scl', from: 'fx:pca-1:SCL', to: 'pin:A5', colour: '#fdd835' },
+      { id: 'battery-plus', from: 'fx:bat-1:P', to: 'fx:pca-1:TV', colour: '#e53935' },
+      { id: 'battery-minus', from: 'fx:bat-1:N', to: 'fx:pca-1:TG', colour: '#212121' },
+    ],
     fixtures: [
-      { id: 'pca-1', kind: 'pca9685', x: 150, z: 130, turn: 0, battery: true },
+      { id: 'pca-1', kind: 'pca9685', x: 150, z: 130, turn: 0 },
+      { id: 'bat-1', kind: 'battery-pack', x: 150, z: 230, turn: 0 },
       { id: 'arm-1', kind: 'servo-arm', x: 260, z: -40, turn: 0, joints: PCA_ARM_JOINTS },
     ],
   },

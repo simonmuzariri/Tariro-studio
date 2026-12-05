@@ -250,7 +250,7 @@ test('SENSOR CAR: the robot car with sensors comes with wheel encoders, an ultra
   expect(await page.evaluate(`window.__tariroBench.carSonarCm()`)).toBeUndefined();
 });
 
-test('PCA9685: the arm on channels 0–3 moves only with the battery pack on V+', async () => {
+test('PCA9685: the arm on channels 0–3 moves only with the battery pack wired to V+', async () => {
   await page.getByTestId('file-menu').click();
   await page.getByTestId('example-arm-pca9685').click();
   await page.getByTestId('bench-toggle').click();
@@ -261,9 +261,8 @@ test('PCA9685: the arm on channels 0–3 moves only with the battery pack on V+'
   await expect.poll(async () => (await pose()).base, { timeout: 15_000 }).toBeLessThan(45);
   await page.getByTestId('bench-stop').click();
   // Without the battery pack the servos have no power: the arm stays, and the bench says why.
-  const at = (await page.evaluate<{ x: number; y: number }>(`window.__tariroBench.screenOfFixture('pca-1')`))!;
-  await page.mouse.click(at.x, at.y);
-  await page.getByTestId('bench-kit-battery').uncheck();
+  await page.getByTestId('bench-kits').getByRole('button', { name: 'Battery pack (4 × AA)' }).click();
+  await page.getByTestId('bench-kit-remove').click();
   await page.getByTestId('bench-run').click();
   await expect(page.getByTestId('bench-problem').filter({ hasText: 'battery pack' })).toBeVisible({ timeout: 10_000 });
   expect((await pose()).base).toBe(90);
@@ -280,6 +279,9 @@ test('KITS: the Servo Mini Arm follows the arm blocks, drags across the bench, a
   await page.getByTestId('bench-add-kit-pca9685').click();
   await expect.poll(() => bench<Array<{ kind: string }>>('fixtures()').then((f) => f.map((x) => x.kind))).toEqual(['servo-arm', 'pca9685']);
   await expect.poll(() => bench<Record<string, number> | undefined>(`armPose('arm-1')`)).toEqual({ base: 90, shoulder: 90, elbow: 90, gripper: 90 });
+  // Out of the box its servos are not plugged in: the base servo's lead to pin 3, as the example's blocks say.
+  await page.getByTestId('bench-kits').getByRole('button', { name: 'Servo arm' }).click();
+  await page.getByTestId('bench-joint-base-lead').selectOption('3');
   // Running the example swings the base to 40° to pick up on the left.
   await page.getByTestId('bench-run').click();
   await expect.poll(async () => (await bench<Record<string, number>>(`armPose('arm-1')`)).base, { timeout: 15_000 }).toBeLessThan(45);

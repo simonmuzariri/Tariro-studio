@@ -7,7 +7,7 @@
  * Only blocks that have a part model appear here. The rest of the program still runs; blocks
  * the simulator cannot run at all are reported by `checkLive(…, 'simulation')`.
  */
-import { BATTERY_PACK_VOLTS, isDisabled, logicRail, nodeOfPinField, pcaChannel, pcaPower, pinLabel, walk, type BlockJson, type BoardDefinition, type Circuit, type LedColour, type Part, type WorkspaceJson } from '@tariro-studio/core';
+import { BATTERY_PACK_OPEN_VOLTS, isDisabled, logicRail, nodeOfPinField, pcaChannel, pcaPower, pinLabel, walk, type BlockJson, type BoardDefinition, type Circuit, type LedColour, type Part, type WorkspaceJson } from '@tariro-studio/core';
 import { DETECTOR_ACTIVE } from './live.js';
 
 export interface WiringStep {
@@ -65,8 +65,10 @@ export function deriveCircuit(workspace: WorkspaceJson, board: BoardDefinition):
     const sda = bus && nodeOfPinField(board, String(bus.sda));
     const scl = bus && nodeOfPinField(board, String(bus.scl));
     if (!sda || !scl) return false;
+    // Its battery pack on V+ (red + to V+, black − to GND), drawn as part of the board here.
+    parts.set('pca:battery', { kind: 'battery', id: 'pca:battery', label: 'Battery pack (4 × AA)', pos: pcaPower('pca'), neg: 'GND', volts: BATTERY_PACK_OPEN_VOLTS, ohms: 0.6 });
     add(
-      { kind: 'pca9685', id: 'pca', label: 'PCA9685 servo driver', vcc: '5V', gnd: 'GND', sda, scl, servoVolts: BATTERY_PACK_VOLTS },
+      { kind: 'pca9685', id: 'pca', label: 'PCA9685 servo driver', vcc: '5V', gnd: 'GND', sda, scl, vplus: pcaPower('pca') },
       'PCA9685 servo driver (I²C)',
       `GND → GND, VCC → 5V, SDA → pin ${pinLabel(board, sda)}, SCL → pin ${pinLabel(board, scl)}. A 4 × AA battery pack (6 V) → the V+ screw terminal (red +, black −): the servos take their power from it, never from the board.`,
     );

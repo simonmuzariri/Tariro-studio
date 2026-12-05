@@ -17,7 +17,7 @@
  */
 import { z } from 'zod';
 import type { BoardDefinition } from '../types.js';
-import { logicRail, nodeOfPinField, pcaChannel, pcaPower, type Circuit, type LedColour, type Part } from './circuit.js';
+import { logicRail, nodeOfPinField, pcaChannel, type Circuit, type LedColour, type Part } from './circuit.js';
 import { MALKON_ONE_PINS } from './malkon-one.js';
 import { MALKON_ESP32_OUTLINE, MALKON_ESP32_PINS } from './malkon-esp32.js';
 import { DEVBOARD_OUTLINES, DEVKITC_PINS, PICO_PINS } from './devboards.js';
@@ -37,7 +37,8 @@ export type Rail = (typeof RAILS)[number];
 export const PLACEABLE = ['led', 'resistor', 'button', 'switch', 'potentiometer', 'buzzer', 'dc-motor', 'chassis', 'rgb-led', 'servo', 'ldr', 'ir-obstacle', 'ultrasonic', 'speed-sensor', 'battery', 'traffic-light', 'lcd', 'soil-moisture', 'water-pump', 'colour-sensor'] as const;
 export type PlaceableKind = (typeof PLACEABLE)[number];
 
-const ConnId = z.string().regex(/^(bb:[a-j]([1-9]|[1-5]\d|6[0-3])|bb:(top|bot)[+-]([1-9]|[1-5]\d|6[0-3])|pin:[A-Za-z0-9]{1,6})$/);
+/** A connection: a breadboard hole or rail hole, a board pin, or a pin of a kit on the table ("fx:pca-1:SDA"). */
+const ConnId = z.string().regex(/^(bb:[a-j]([1-9]|[1-5]\d|6[0-3])|bb:(top|bot)[+-]([1-9]|[1-5]\d|6[0-3])|pin:[A-Za-z0-9]{1,6}|fx:[a-z0-9-]{1,40}:(GND|OE|SCL|SDA|VCC|VP|TG|TV|P|N))$/);
 export const PlacedPartSchema = z.object({
   id: z.string().regex(/^[a-z0-9-]{1,40}$/),
   kind: z.enum(PLACEABLE),
@@ -160,13 +161,11 @@ const ArmJoint = z.object({ pin: z.string().regex(/^(A?\d{1,2}|ch(\d|1[0-5]))?$/
  */
 export const FixtureSchema = z.object({
   id: z.string().regex(/^[a-z0-9-]{1,40}$/),
-  kind: z.enum(['servo-arm', 'pca9685']),
+  kind: z.enum(['servo-arm', 'pca9685', 'battery-pack']),
   x: z.number().min(-1500).max(1500),
   z: z.number().min(-1500).max(1500),
   turn: z.number().min(-360).max(360),
   joints: z.object({ base: ArmJoint, shoulder: ArmJoint, elbow: ArmJoint, gripper: ArmJoint }).optional(),
-  /** PCA9685: a 4 × AA battery pack (6 V) on its V+ screw terminal, powering the servos on it. */
-  battery: z.boolean().optional(),
   /** Servo arm: the parts fitted so far, in building order. Missing: the whole arm, built. */
   parts: z.array(z.enum(ARM_PARTS)).max(ARM_PARTS.length).optional(),
 });
@@ -198,7 +197,41 @@ export const BATTERY_PACK_VOLTS = 6;
 export const FIXTURE_SIZE: Record<Fixture['kind'], { w: number; d: number }> = {
   'servo-arm': { w: 210, d: 210 },
   pca9685: { w: 63, d: 26 },
+  'battery-pack': { w: 62, d: 58 },
 };
+
+/**
+ * The pins of a kit that jumper wires go to: the PCA9685's input header (GND, OE, SCL, SDA, VCC,
+ * V+) and its two-way V+ screw terminal (GND and V+, joined on the board to the header's GND and
+ * V+); the battery pack's red + and black − leads.
+ */
+export const FIXTURE_PINS: Record<Fixture['kind'], string[]> = {
+  pca9685: ['GND', 'OE', 'SCL', 'SDA', 'VCC', 'VP', 'TG', 'TV'],
+  'battery-pack': ['P', 'N'],
+  'servo-arm': [],
+};
+export const FIXTURE_PIN_NAMES: Record<string, string> = {
+  GND: 'GND',
+  OE: 'OE',
+  SCL: 'SCL',
+  SDA: 'SDA',
+  VCC: 'VCC',
+  VP: 'V+',
+  TG: 'GND screw terminal',
+  TV: 'V+ screw terminal',
+  P: '+ (red lead)',
+  N: '− (black lead)',
+};
+/** The connection id of a kit's pin. */
+export const fixtureConn = (fixtureId: string, pin: string): string => `fx:${fixtureId}:${pin}`;
+/** A kit pin's connection id, split: the kit and the pin. */
+export function parseFixtureConn(id: string): { fixtureId: string; pin: string } | undefined {
+  const m = /^fx:([a-z0-9-]{1,40}):([A-Z+]{1,3})$/.exec(id);
+  return m ? { fixtureId: m[1]!, pin: m[2]! } : undefined;
+}
+/** Four fresh alkaline AA cells in a holder: about 6.4 V with no load, about 0.6 Ω inside. */
+export const BATTERY_PACK_OPEN_VOLTS = 6.4;
+const BATTERY_PACK_OHMS = 0.6;
 
 export const CircuitLayoutSchema = z.object({
   version: z.literal(1),
@@ -751,6 +784,21 @@ export function analyseLayout(layout: CircuitLayout, board: BoardDefinition): La
     if (w.fault !== 'loose') uf.union(w.from, w.to);
   }
 
+  // Kits on the table: each pin is a point wires go to; on the PCA9685 the header's GND and V+ are
+  // the same copper as its screw terminal's. A wire to a kit that is not on the bench joins nothing.
+  const kitIds = new Set((layout.fixtures ?? []).map((f) => f.id));
+  for (const f of layout.fixtures ?? []) {
+    for (const pin of FIXTURE_PINS[f.kind]) used.add(fixtureConn(f.id, pin));
+    if (f.kind === 'pca9685') {
+      uf.union(fixtureConn(f.id, 'GND'), fixtureConn(f.id, 'TG'));
+      uf.union(fixtureConn(f.id, 'VP'), fixtureConn(f.id, 'TV'));
+    }
+  }
+  for (const w of layout.wires)
+    for (const end of [w.from, w.to]) {
+      const kit = parseFixtureConn(end);
+      if (kit && !kitIds.has(kit.fixtureId)) problems.push({ id: w.id, message: 'A wire goes to a kit that is no longer on the bench. Remove it.', severity: 'warning' });
+    }
   // Name each group after the board pin it reaches. Two different pins in one group is a short.
   const groupNode = new Map<string, string>();
   const groupPins = new Map<string, string[]>();
@@ -854,20 +902,23 @@ export function analyseLayout(layout: CircuitLayout, board: BoardDefinition): La
         gnd: 'GND',
       });
   }
-  // PCA9685 servo drivers on the table: their jumper wires go to the board's 5V, GND and I²C pins.
-  const bus = board.pins.i2c;
-  const pcas = bus && showsBoard(layout) ? (layout.fixtures ?? []).filter((f) => f.kind === 'pca9685') : [];
+  // Kits on the table, on the nets their pins are wired into (a pin wired to nothing is its own net).
+  const kitNode = (id: string) => nodeOf.get(id) ?? id;
+  const pcas = (layout.fixtures ?? []).filter((f) => f.kind === 'pca9685');
   for (const f of pcas)
     parts.push({
       kind: 'pca9685',
       id: f.id,
       label: 'PCA9685 servo driver',
-      vcc: '5V',
-      gnd: 'GND',
-      sda: nodeOfBoardPin(board, String(bus!.sda)) ?? 'SDA',
-      scl: nodeOfBoardPin(board, String(bus!.scl)) ?? 'SCL',
-      servoVolts: f.battery ? BATTERY_PACK_VOLTS : 0,
+      vcc: kitNode(fixtureConn(f.id, 'VCC')),
+      gnd: kitNode(fixtureConn(f.id, 'GND')),
+      sda: kitNode(fixtureConn(f.id, 'SDA')),
+      scl: kitNode(fixtureConn(f.id, 'SCL')),
+      vplus: kitNode(fixtureConn(f.id, 'VP')),
     });
+  for (const f of layout.fixtures ?? [])
+    if (f.kind === 'battery-pack')
+      parts.push({ kind: 'battery', id: f.id, label: 'Battery pack (4 × AA)', pos: kitNode(fixtureConn(f.id, 'P')), neg: kitNode(fixtureConn(f.id, 'N')), volts: BATTERY_PACK_OPEN_VOLTS, ohms: BATTERY_PACK_OHMS });
   // The servo arms: each servo's lead in a board pin or a channel of the first PCA9685 (its power then from V+).
   for (const f of layout.fixtures ?? []) {
     if (f.kind !== 'servo-arm') continue;
@@ -883,8 +934,9 @@ export function analyseLayout(layout: CircuitLayout, board: BoardDefinition): La
         id: `${f.id}:${joint}`,
         label: `Arm ${joint} servo (${ch ? `PCA9685 channel ${ch[1]}` : `pin ${j.pin}`})`,
         signal,
-        pos: ch ? pcaPower(pcas[0]!.id) : '5V',
-        neg: 'GND',
+        // On a PCA9685 channel its red and brown wires are on the board's V+ and GND rows.
+        pos: ch ? kitNode(fixtureConn(pcas[0]!.id, 'VP')) : '5V',
+        neg: ch ? kitNode(fixtureConn(pcas[0]!.id, 'GND')) : 'GND',
       });
     }
   }

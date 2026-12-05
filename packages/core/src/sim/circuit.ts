@@ -122,8 +122,8 @@ export type Part =
    * LOW while light passes. A slotted disc turning in it gives `slots` pulses a turn.
    */
   | (Base & { kind: 'speed-sensor'; vcc: string; gnd: string; out: string; slots: number })
-  /** A 9 V (PP3) battery on its snap: red lead +, black lead −. */
-  | (Base & { kind: 'battery'; pos: string; neg: string })
+  /** A 9 V (PP3) battery on its snap: red lead +, black lead −. Or another pack: its open-circuit `volts` and inside `ohms`. */
+  | (Base & { kind: 'battery'; pos: string; neg: string; volts?: number; ohms?: number })
   /** Traffic light module: red, yellow and green LEDs, each with its own resistor on the module, cathodes joined to GND. */
   | (Base & { kind: 'traffic-light'; r: string; y: string; g: string; gnd: string })
   /**
@@ -147,10 +147,10 @@ export type Part =
   | (Base & { kind: 'colour-sensor'; s0: string; s1: string; oe: string; gnd: string; s3: string; s2: string; out: string; vcc: string })
   /**
    * PCA9685 16-channel PWM servo driver board at 0x40: its logic (VCC, GND, SDA, SCL, with 10 kΩ
-   * pull-ups on the board) on the board's I²C pins; the servos on its channels take their power from
-   * V+, here a battery pack of `servoVolts` (0: nothing on V+).
+   * pull-ups on the board) wherever the learner wired them; the servos on its channels take their
+   * power from V+ (`vplus`: the V+ pin and screw terminal, with whatever is wired there).
    */
-  | (Base & { kind: 'pca9685'; vcc: string; gnd: string; sda: string; scl: string; servoVolts: number });
+  | (Base & { kind: 'pca9685'; vcc: string; gnd: string; sda: string; scl: string; vplus: string });
 
 export interface Circuit {
   parts: Part[];
@@ -343,6 +343,8 @@ export class CircuitSimulator implements LiveBoard {
   /** Each LCD's controller (what it has been sent). */
   private readonly lcds = new Map<string, LcdController>();
   private readonly pcas = new Map<string, Pca9685>();
+  /** PCA9685 boards the program tried to reach that did not answer (miswired). */
+  private readonly pcaUnanswered = new Set<string>();
   /** The address an I²C transfer from the chip (i2cStart) is open to; its bytes then come one by one. */
   private i2cOpen: number | undefined;
   /** What is in front of each colour sensor. */
@@ -475,13 +477,46 @@ export class CircuitSimulator implements LiveBoard {
   }
 
   /** A PCA9685's state: its channels' pulses, and whether its servos have power to follow them. */
-  private pcaState(p: Extract<Part, { kind: 'pca9685' }>, across: number, milliamps: number): PartState {
+  private pcaState(p: Extract<Part, { kind: 'pca9685' }>, across: number, milliamps: number, servoVolts = (this.state.nodes[p.vplus] ?? 0) - (this.state.nodes[p.gnd] ?? 0)): PartState {
     const chip = this.pcas.get(p.id);
     const powered = across >= MODULE.pca9685.minVolts;
-    const s: PartState = { volts: across, milliamps, level: powered ? 1 : 0, amount: p.servoVolts, channels: powered && chip ? chip.pulses() : Array<number>(16).fill(0) };
-    if (powered && chip && !chip.sleeping && p.servoVolts < SERVO_MIN_VOLTS)
-      s.problem = `${p.label}: the servos on it have no power. Connect a battery pack (4 × AA, 6 V) to its V+ screw terminal.`;
+    const s: PartState = { volts: across, milliamps, level: powered ? 1 : 0, amount: Math.round(servoVolts * 10) / 10, channels: powered && chip ? chip.pulses() : Array<number>(16).fill(0) };
+    if (this.pcaUnanswered.has(p.id)) s.problem = this.pcaWiringProblem(p, across);
+    else if (powered && chip && !chip.sleeping && servoVolts < SERVO_MIN_VOLTS)
+      s.problem = `${p.label}: the servos on it have no power. Wire a battery pack (4 × AA) to its V+ screw terminal: red + to V+, black − to GND.`;
     return s;
+  }
+
+  /** Why the program cannot reach a PCA9685: what is not wired as the I²C bus needs. */
+  private pcaWiringProblem(p: Extract<Part, { kind: 'pca9685' }>, across: number): string {
+    const bus = this.board.pins.i2c;
+    const name = (node: string | undefined) => (node ? pinLabel(this.board, node) : '?');
+    const sda = bus ? nodeOfPinField(this.board, String(bus.sda)) : undefined;
+    const scl = bus ? nodeOfPinField(this.board, String(bus.scl)) : undefined;
+    const missing: string[] = [];
+    if (across < MODULE.pca9685.minVolts) missing.push(`VCC to ${logicRail(this.board) === SUPPLY_3V3 ? '3V3' : '5V'} and GND to GND`);
+    if (p.sda !== sda) missing.push(`SDA to pin ${name(sda)}`);
+    if (p.scl !== scl) missing.push(`SCL to pin ${name(scl)}`);
+    return `${p.label}: the program talks to it at address 0x40 but it does not answer. Wire ${missing.length ? missing.join(', ') : 'its SDA and SCL to the board’s SDA and SCL'}.`;
+  }
+
+  /** The program addressed the PCA9685: if none answered, say why on each board on the bench (once). */
+  private notePcaReach(address: number, answered: boolean): void {
+    if (address !== PCA9685_ADDRESS) return;
+    const boards = this.circuit.parts.filter((q): q is Extract<Part, { kind: 'pca9685' }> => q.kind === 'pca9685');
+    const change = boards.filter((q) => this.pcaUnanswered.has(q.id) === answered);
+    if (!change.length) return;
+    for (const q of change) {
+      if (answered) this.pcaUnanswered.delete(q.id);
+      else this.pcaUnanswered.add(q.id);
+    }
+    const parts = { ...this.state.parts };
+    const v = (node: string) => this.state.nodes[node] ?? 0;
+    for (const q of boards) if (parts[q.id]) parts[q.id] = this.pcaState(q, v(q.vcc) - v(q.gnd), parts[q.id]!.milliamps);
+    const before = new Set(Object.values(this.state.parts).flatMap((x) => (x.problem ? [x.problem] : [])));
+    const problems = [...this.state.problems.filter((m) => !before.has(m)), ...Object.values(parts).flatMap((x) => (x.problem ? [x.problem] : []))];
+    this.state = { ...this.state, parts, problems: [...new Set(problems)] };
+    this.listener?.(this.state);
   }
 
   /** A servo's signal from a PCA9685 channel (its node is "<pca id>:ch<n>"). */
@@ -499,15 +534,14 @@ export class CircuitSimulator implements LiveBoard {
     const powered = volts >= SERVO_MIN_VOLTS;
     const angle = powered && asked !== undefined ? asked : (this.servoAngles.get(p.id) ?? 90);
     this.servoAngles.set(p.id, angle);
-    const s: PartState = { volts, milliamps, level: angle / 180, angle };
-    // No battery pack on V+ at all: the PCA9685 says so once, for all its servos.
-    if (!powered && us > 0 && pca.servoVolts >= SERVO_MIN_VOLTS) s.problem = `${p.label}: it has no power. The servos on the PCA9685 take theirs from its V+ terminal: connect a battery pack there.`;
-    return s;
+    // No power on V+: the PCA9685 says so, once for all its servos.
+    return { volts, milliamps, level: angle / 180, angle };
   }
 
   /** An I²C transfer starts: does a device answer (ACK) at `address`? */
   i2cStart(address: number): boolean {
     const pcas = this.i2cPcas(address);
+    this.notePcaReach(address, pcas.length > 0);
     for (const p of pcas) this.pcaOf(p.id).begin();
     this.i2cOpen = pcas.length ? address : undefined;
     return pcas.length > 0 || this.i2cDevices(address).length > 0;
@@ -516,6 +550,7 @@ export class CircuitSimulator implements LiveBoard {
   /** Bytes written to `address` over I²C (a whole transfer, or the next bytes of one i2cStart began); false when nothing answered. */
   i2cWrite(address: number, bytes: number[]): boolean {
     const pcas = this.i2cPcas(address);
+    this.notePcaReach(address, pcas.length > 0);
     if (pcas.length) {
       for (const p of pcas) {
         const chip = this.pcaOf(p.id);
@@ -706,8 +741,6 @@ export class CircuitSimulator implements LiveBoard {
           break;
         case 'pca9685':
           els.push({ type: 'R', id: p.id, a: p.vcc, b: p.gnd, ohms: MODULE.pca9685.ohms });
-          // The battery pack on V+: the servos on its channels draw from it, not from the board.
-          if (p.servoVolts > 0) els.push({ type: 'V', id: `${p.id}:battery`, pos: pcaPower(p.id), neg: p.gnd, volts: p.servoVolts });
           els.push({ type: 'R', id: `${p.id}:sda`, a: p.vcc, b: p.sda, ohms: 10_000 });
           els.push({ type: 'R', id: `${p.id}:scl`, a: p.vcc, b: p.scl, ohms: 10_000 });
           break;
@@ -746,8 +779,8 @@ export class CircuitSimulator implements LiveBoard {
         }
         case 'battery':
           if (!powered) break;
-          els.push({ type: 'V', id: `${p.id}:cell`, pos: `${p.id}:src`, neg: p.neg, volts: BATTERY_VOLTS });
-          els.push({ type: 'R', id: p.id, a: `${p.id}:src`, b: p.pos, ohms: BATTERY_OHMS });
+          els.push({ type: 'V', id: `${p.id}:cell`, pos: `${p.id}:src`, neg: p.neg, volts: p.volts ?? BATTERY_VOLTS });
+          els.push({ type: 'R', id: p.id, a: `${p.id}:src`, b: p.pos, ohms: p.ohms ?? BATTERY_OHMS });
           // Not joined to anything else, a battery still has a voltage to GND (keeps the solver defined).
           els.push({ type: 'R', id: `${p.id}:float`, a: p.neg, b: GROUND, ohms: 100e6 });
           break;
@@ -930,7 +963,7 @@ export class CircuitSimulator implements LiveBoard {
           const across = v(p.vcc) - v(p.gnd);
           // Without logic power the chip forgets its set-up; it starts asleep again when power returns.
           if (across < MODULE.pca9685.minVolts) this.pcas.delete(p.id);
-          s = this.pcaState(p, across, mA(p.id));
+          s = this.pcaState(p, across, mA(p.id), v(p.vplus) - v(p.gnd));
           break;
         }
         case 'lcd': {
@@ -983,8 +1016,10 @@ export class CircuitSimulator implements LiveBoard {
         case 'battery': {
           const amps = mA(p.id);
           s = { volts: v(p.pos) - v(p.neg), milliamps: amps, level: 1 };
-          if (amps > 1000) s.problem = `${p.label}: ${(amps / 1000).toFixed(1)} A flows: its + and − are joined (a short circuit). The battery gets hot and runs flat in minutes.`;
-          else if (amps > 300) s.problem = `${p.label}: ${Math.round(amps)} mA is more than a 9 V battery gives for long; it sags and runs flat quickly.`;
+          // A pack of AA cells gives far more current than a 9 V battery before it is in trouble.
+          const pack = p.volts !== undefined;
+          if (amps > (pack ? 4000 : 1000)) s.problem = `${p.label}: ${(amps / 1000).toFixed(1)} A flows: its + and − are joined (a short circuit). The battery gets hot and runs flat in minutes.`;
+          else if (!pack && amps > 300) s.problem = `${p.label}: ${Math.round(amps)} mA is more than a 9 V battery gives for long; it sags and runs flat quickly.`;
           break;
         }
       }

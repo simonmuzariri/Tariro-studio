@@ -21,8 +21,8 @@ export interface FixtureView {
   group: THREE.Group;
   /** The arm: point its servos (0…180° each, 90° straight up). */
   setPose?(pose: Record<ArmJointName, number>): void;
-  /** The PCA9685: show or hide the battery pack wired to its V+ terminal. */
-  setBattery?(on: boolean): void;
+  /** The arm: show each servo's own lead and plug while it is not plugged in anywhere. */
+  setLooseLeads?(loose: Partial<Record<ArmJointName, boolean>>): void;
   /**
    * The arm: where each servo's lead leaves its case now (world mm), and the way it points, so its
    * cable can be drawn from there. Undefined until the model has loaded.
@@ -90,13 +90,35 @@ export const PCA_GEOMETRY = {
   terminal: { gnd: { x: 7, z: 12.6 }, vplus: { x: 12, z: 12.6 }, y: 8 },
 };
 
-/** A 4 × AA battery holder (6 V) in front of the board, its red and black leads screwed into the V+ terminal. */
+/**
+ * Where each kit's pins are, in the kit's own frame (mm): the end of a jumper wire goes there. The
+ * PCA9685's header pin tips, and its V+ terminal's two screws (wires go in from the front); the
+ * battery pack's red + and black − leads, where they leave its end.
+ */
+export const KIT_PINS: Record<string, Record<string, [number, number, number]>> = {
+  pca9685: {
+    GND: [29.7, 13, -6.35],
+    OE: [29.7, 13, -3.81],
+    SCL: [29.7, 13, -1.27],
+    SDA: [29.7, 13, 1.27],
+    VCC: [29.7, 13, 3.81],
+    VP: [29.7, 13, 6.35],
+    TG: [7, 11, 13],
+    TV: [12, 11, 13],
+  },
+  'battery-pack': {
+    P: [14, 9, -30],
+    N: [22, 9, -30],
+  },
+};
+
+/** A 4 × AA battery holder (6 V), centred on its place; its leads leave from one end. */
 function batteryPack(): THREE.Group {
   const g = new THREE.Group();
   const holder = new THREE.MeshStandardMaterial({ color: 0x1b1b1d, roughness: 0.7 });
   const W = 62;
   const D = 58;
-  const at = { x: 0, z: 12.7 + 14 + D / 2 };
+  const at = { x: 0, z: 0 };
   const base = new THREE.Mesh(new THREE.BoxGeometry(W, 6, D), holder);
   base.position.set(at.x, 3, at.z);
   g.add(base);
@@ -127,15 +149,14 @@ function batteryPack(): THREE.Group {
     cell.position.set(x, 13, at.z);
     g.add(cell);
   }
-  // Its leads: out of the end facing the board, into the V+ terminal (red +, black −).
-  const lead = (colour: number, fromX: number, to: { x: number; z: number }) => {
-    const pts = [new THREE.Vector3(fromX, 6, at.z - D / 2), new THREE.Vector3(fromX, 7, at.z - D / 2 - 4), new THREE.Vector3((fromX + to.x) / 2, 12, (at.z - D / 2 + to.z) / 2), new THREE.Vector3(to.x, PCA_GEOMETRY.terminal.y + 3, to.z + 2), new THREE.Vector3(to.x, PCA_GEOMETRY.terminal.y, to.z - 1)];
-    const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 32, 0.9, 8), new THREE.MeshStandardMaterial({ color: colour, roughness: 0.5 }));
-    tube.castShadow = true;
-    g.add(tube);
-  };
-  lead(0xd32f2f, 18, PCA_GEOMETRY.terminal.vplus);
-  lead(0x202020, 24, PCA_GEOMETRY.terminal.gnd);
+  // Where its leads leave: a red and a black grommet on the end (the leads are wired by the learner).
+  for (const [pin, colour] of [['P', 0xd32f2f], ['N', 0x202020]] as const) {
+    const [x, y, z] = KIT_PINS['battery-pack']![pin]!;
+    const grommet = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.6, 3, 12), new THREE.MeshStandardMaterial({ color: colour, roughness: 0.5 }));
+    grommet.rotation.x = Math.PI / 2;
+    grommet.position.set(x, y, z + 1);
+    g.add(grommet);
+  }
   g.traverse((o) => {
     if ((o as THREE.Mesh).isMesh) o.castShadow = o.receiveShadow = true;
   });
@@ -178,6 +199,19 @@ export function buildFixture(kind: Fixture['kind'], onReady: () => void, onError
     }
   };
 
+  const leads = new Map<string, THREE.Object3D>();
+  let loose: Partial<Record<ArmJointName, boolean>> = {};
+  const showLeads = () => {
+    for (const name of ['base', 'shoulder', 'elbow', 'gripper'] as const) {
+      const lead = leads.get(`servo_${name}_lead`);
+      if (lead) lead.visible = !!loose[name];
+    }
+  };
+  if (kind === 'battery-pack') {
+    group.add(batteryPack());
+    queueMicrotask(onReady);
+    return { group };
+  }
   loadGlb(kind === 'servo-arm' ? armUrl : pcaUrl).then(
     (scene) => {
       const copy = scene.clone(true);
@@ -189,6 +223,7 @@ export function buildFixture(kind: Fixture['kind'], onReady: () => void, onError
         if (/MG90S$/.test(o.name) || /right_angle/.test(o.name) || /^servo_.*_lead$/.test(o.name) || o.name === 'base_updated' || o.name === 'arduino_cover') o.visible = false;
         if (/^servo_(base|shoulder|elbow|gripper)$/.test(o.name)) servos.set(o.name, o);
         if (NODE_PART.has(o.name)) partNodes.set(o.name, o);
+        if (/^servo_.*_lead$/.test(o.name)) leads.set(o.name, o);
         const joint = o.userData['joint'] as { axis?: number[]; min_deg?: number; max_deg?: number; mimic?: { multiplier?: number } } | undefined;
         if (joint?.axis) {
           const [x = 0, y = 0, z = 0] = joint.axis;
@@ -199,6 +234,7 @@ export function buildFixture(kind: Fixture['kind'], onReady: () => void, onError
       group.add(copy);
       if (pending) apply(pending);
       showParts();
+      showLeads();
       if (kind === 'servo-arm')
         // The plain base plate (5 mm, the same ring and servo mount, no enclosure), where the other base was.
         loadGlb(armBaseUrl).then(
@@ -221,26 +257,17 @@ export function buildFixture(kind: Fixture['kind'], onReady: () => void, onError
     (e: unknown) => onError(e),
   );
 
-  const pack = kind === 'pca9685' ? batteryPack() : undefined;
-  if (pack) {
-    pack.visible = false;
-    group.add(pack);
-  }
-
   return {
     group,
-    ...(pack
-      ? {
-          setBattery(on: boolean) {
-            pack.visible = on;
-          },
-        }
-      : {}),
     ...(kind === 'servo-arm'
       ? {
           setPose(pose: Record<ArmJointName, number>) {
             pending = pose;
             apply(pose);
+          },
+          setLooseLeads(next: Partial<Record<ArmJointName, boolean>>) {
+            loose = next;
+            showLeads();
           },
           setParts(parts: readonly ArmPart[]) {
             fitted = parts;

@@ -19,6 +19,10 @@ import {
   FIXTURE_SIZE,
   JOINT_SERVO,
   armParts,
+  parseFixtureConn,
+  FIXTURE_PINS,
+  FIXTURE_PIN_NAMES,
+  fixtureConn,
   type ArmPart,
   allHoles,
   benchConnectors,
@@ -77,10 +81,10 @@ import { buildColourSensor, buildLcd, buildPump, buildSoilPot } from './tableMod
 import { buildBoardModel } from './boardModels';
 import { buildArduinoBoard } from './arduinoModel';
 import { buildSmrsBoard } from './smrsModel';
-import { armPartOf, buildFixture, PCA_GEOMETRY, type FixtureView } from './fixtureModels';
+import { armPartOf, buildFixture, KIT_PINS, PCA_GEOMETRY, type FixtureView } from './fixtureModels';
 import { buildWorkbench } from './workbenchModel';
 
-export type BenchMode = { kind: 'select' } | { kind: 'place'; part: PlaceableKind } | { kind: 'wire'; colour: string } | { kind: 'probe' };
+export type BenchMode = { kind: 'select' } | { kind: 'place'; part: PlaceableKind } | { kind: 'wire'; colour: string } | { kind: 'probe' } | { kind: 'plug'; armId: string; joint: ArmJointName };
 
 /** An instrument probe touching a connection point. */
 export interface Probe {
@@ -144,6 +148,8 @@ export interface BenchEvents {
   fixtures(list: Fixture[]): void;
   /** One of the arm's parts was clicked (a servo: to choose where its lead goes). */
   pickArmPart?(fixtureId: string, part: ArmPart | undefined): void;
+  /** Plug mode: the servo's lead was pushed onto a PCA9685 channel ("ch3"). */
+  plugServo?(armId: string, joint: ArmJointName, pin: string): void;
 }
 
 /** Which of the arm blocks' joints drives each of the Servo Mini Arm's servos (it has no wrist, joint 3). */
@@ -427,6 +433,7 @@ export class BenchScene {
   setMode(mode: BenchMode): void {
     this.mode = mode;
     this.wireStart = null;
+    this.marker.scale.setScalar(1);
     this.startMarker.visible = false;
     this.removeGhost();
     if (mode.kind === 'place') {
@@ -546,8 +553,10 @@ export class BenchScene {
         this.fixtures.set(f.id, x);
       }
       x.f = { ...f };
-      x.view.setBattery?.(!!f.battery);
       x.view.setParts?.(armParts(f));
+      // A servo whose lead is not plugged onto a PCA9685 channel shows its own lead and plug.
+      const hasPca = list.some((q) => q.kind === 'pca9685');
+      x.view.setLooseLeads?.(Object.fromEntries((['base', 'shoulder', 'elbow', 'gripper'] as const).map((j) => [j, !(hasPca && /^ch\d+$/.test((f.joints ?? DEFAULT_ARM_JOINTS)[j].pin))])));
     }
     this.placeFixtures();
     this.poseArms();
@@ -562,42 +571,9 @@ export class BenchScene {
     this.requestRender();
   }
 
-  /**
-   * The PCA9685's wiring, drawn: four jumper wires from its input header to the board's GND, 5V, SDA
-   * and SCL, and each arm servo's cable (brown GND, red V+, orange PWM) into its channel's column.
-   */
+  /** What follows the kits: the learner's wires to their pins, and the arm servos' cables. */
   private rebuildFixtureWires(): void {
-    this.disposeGroup(this.fixtureWires);
-    this.fixtureWires.clear();
-    const pcas = [...this.fixtures.values()].filter((x) => x.f.kind === 'pca9685');
-    const pca = pcas[0];
-    if (!pca) return;
-    this.scene.updateMatrixWorld(true);
-    const onPca = (x: number, y: number, z: number) => pca.view.group.localToWorld(new THREE.Vector3(x, y, z));
-    const tube = (pts: THREE.Vector3[], colour: number, r = 0.55) => {
-      const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'centripetal'), 40, r, 8), new THREE.MeshStandardMaterial({ color: colour, roughness: 0.45 }));
-      m.castShadow = true;
-      this.fixtureWires.add(m);
-    };
-    const G = PCA_GEOMETRY;
-    // Jumpers to the board (only with the board on the bench, and a board with I²C pins).
-    const bus = this.board.pins.i2c;
-    if (bus && showsBoard(this.layout))
-      for (const [name, pin, colour] of [
-        ['GND', 'GND', 0x212121],
-        ['VCC', '5V', 0xe53935],
-        ['SDA', String(bus.sda), 0x1e88e5],
-        ['SCL', String(bus.scl), 0xfdd835],
-      ] as const) {
-        const id = `pin:${pin}`;
-        const to = this.pos(id);
-        if (!to) continue;
-        const from = onPca(G.input.x, G.pinTop, G.input[name]);
-        const end = new THREE.Vector3(to.x, this.connY(id), to.z);
-        const mid = from.clone().lerp(end, 0.5);
-        mid.y = Math.max(from.y, end.y) + 18 + from.distanceTo(end) * 0.08;
-        tube([from.clone().setY(from.y - 2), from.clone().setY(from.y + 5), mid, end.clone().setY(end.y + 5), end.clone().setY(end.y - 2)], colour);
-      }
+    this.rebuildWires(false);
     this.rebuildArmCables();
   }
 
@@ -706,6 +682,16 @@ export class BenchScene {
   /** Where each arm's servos point now (for tests). */
   armPose(id: string): Record<ArmJointName, number> | undefined {
     return this.armPoses.get(id);
+  }
+
+  /** Where a PCA9685 channel's header column is on screen (for tests). */
+  screenOfChannel(channel: number): { x: number; y: number } | undefined {
+    const pca = [...this.fixtures.values()].find((x) => x.f.kind === 'pca9685');
+    if (!pca) return undefined;
+    pca.view.group.updateWorldMatrix(true, false);
+    const p = this.screenOfPoint(pca.view.group.localToWorld(new THREE.Vector3(PCA_GEOMETRY.channelX[channel]!, PCA_GEOMETRY.pinTop, PCA_GEOMETRY.rows.vplus)));
+    const r = this.renderer.domElement.getBoundingClientRect();
+    return { x: r.left + p.x, y: r.top + p.y };
   }
 
   /** The kits on the table (for tests). */
@@ -852,7 +838,29 @@ export class BenchScene {
   }
 
   /** Height of a connection point: the breadboard's top, a header's top, or a screw terminal's wire entry. */
+  /** A connection's name for the hover text: a hole, a board pin, or a kit's pin. */
+  private connName(conn: string): string {
+    const kit = parseFixtureConn(conn);
+    if (kit) {
+      const f = this.fixtures.get(kit.fixtureId)?.f;
+      return `${f?.kind === 'battery-pack' ? 'Battery pack' : 'PCA9685'} ${FIXTURE_PIN_NAMES[kit.pin] ?? kit.pin}`;
+    }
+    return conn.startsWith('pin:') ? (isMotorTerminal(conn.slice(4)) ? motorTerminalName(conn.slice(4)) : `Pin ${canonicalPin(conn.slice(4))}`) : describeHole(conn);
+  }
+
+  /** Where a kit's pin is now (a jumper wire's end goes there), or undefined while the kit is not on the bench. */
+  private kitPinPos(id: string): { x: number; y: number; z: number } | undefined {
+    const at = parseFixtureConn(id);
+    const kit = at && this.fixtures.get(at.fixtureId);
+    const local = kit && KIT_PINS[kit.f.kind]?.[at.pin];
+    if (!kit || !local) return undefined;
+    kit.view.group.updateWorldMatrix(true, false);
+    const p = kit.view.group.localToWorld(new THREE.Vector3(...local));
+    return { x: p.x, y: p.y, z: p.z };
+  }
+
   private connY(id: string): number {
+    if (id.startsWith('fx:')) return this.kitPinPos(id)?.y ?? BB_H;
     if (!id.startsWith('pin:')) return BB_H;
     const y = pinPosition(this.board, id, this.place)?.y;
     return (y === undefined ? PIN_TOP : PCB_Y + PCB_T + y) + this.place.lift;
@@ -863,6 +871,7 @@ export class BenchScene {
    * or on the robot car, wherever it has driven to).
    */
   private pos(id: string): { x: number; z: number; y?: number } | undefined {
+    if (id.startsWith('fx:')) return this.kitPinPos(id);
     const p = connectionPosition(this.board, id, this.place, this.bb);
     return p && id.startsWith('pin:') ? { ...p, ...this.onCar(p.x, p.z) } : p;
   }
@@ -2040,6 +2049,24 @@ export class BenchScene {
       const p = new THREE.Vector3();
       return this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -y), p) ? p : undefined;
     };
+    // A kit's pins (the PCA9685's header and screw terminal, the battery pack's leads): the nearest, close enough to be meant.
+    {
+      let best: string | undefined;
+      let bestD = Infinity;
+      for (const { f } of this.fixtures.values())
+        for (const pin of FIXTURE_PINS[f.kind]) {
+          const id = fixtureConn(f.id, pin);
+          const p = this.kitPinPos(id);
+          const at = p && hit(p.y);
+          if (!p || !at) continue;
+          const d = Math.hypot(at.x - p.x, at.z - p.z);
+          if (d < PITCH * 0.55 && d < bestD) {
+            bestD = d;
+            best = id;
+          }
+        }
+      if (best) return best;
+    }
     const atPins = this.boardRoot.visible ? hit(PIN_TOP + this.place.lift) : undefined;
     if (atPins) {
       // The nearest pin, close enough to be meant (headers with two rows have pins on both sides).
@@ -2191,8 +2218,43 @@ export class BenchScene {
     this.marker.visible = true;
   }
 
+  /** Plug mode: the PCA9685 channel whose header column is under the pointer. */
+  private channelAt(e: PointerEvent): { channel: number; at: THREE.Vector3 } | undefined {
+    const pca = [...this.fixtures.values()].find((x) => x.f.kind === 'pca9685');
+    if (!pca) return undefined;
+    this.raycaster.setFromCamera(this.ndc(e), this.camera);
+    pca.view.group.updateWorldMatrix(true, false);
+    const top = pca.view.group.localToWorld(new THREE.Vector3(0, PCA_GEOMETRY.pinTop, 0)).y;
+    const p = new THREE.Vector3();
+    if (!this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -top), p)) return undefined;
+    const local = pca.view.group.worldToLocal(p.clone());
+    // Over the three header rows (GND, V+, PWM), give or take a pin.
+    if (local.z < PCA_GEOMETRY.rows.gnd - 3 || local.z > PCA_GEOMETRY.rows.pwm + 3) return undefined;
+    let channel = -1;
+    let best = Infinity;
+    PCA_GEOMETRY.channelX.forEach((x, ch) => {
+      const d = Math.abs(local.x - x);
+      if (d < best) {
+        best = d;
+        channel = ch;
+      }
+    });
+    if (best > 1.6) return undefined;
+    return { channel, at: pca.view.group.localToWorld(new THREE.Vector3(PCA_GEOMETRY.channelX[channel]!, PCA_GEOMETRY.pinTop + 0.2, PCA_GEOMETRY.rows.vplus)) };
+  }
+
   private onDown = (e: PointerEvent): void => {
     if (e.button !== 0) return;
+    if (this.mode.kind === 'plug') {
+      // Push the servo's plug onto the channel clicked (a click elsewhere leaves it in the hand).
+      const mode = this.mode;
+      const ch = this.channelAt(e);
+      if (ch) {
+        this.marker.visible = false;
+        this.events.plugServo?.(mode.armId, mode.joint, `ch${ch.channel}`);
+      }
+      return;
+    }
     // An obstacle or a kit: drag it anywhere on the table (even while the program runs), or click to pick it.
     const at = this.mode.kind === 'select' ? this.tableObjectAt(e) : undefined;
     if (at) {
@@ -2281,6 +2343,22 @@ export class BenchScene {
   private downAt: { x: number; y: number; partId?: string | undefined; wireId?: string | undefined; whole?: 'board' | 'breadboard' | undefined } | null = null;
 
   private onMove = (e: PointerEvent): void => {
+    if (this.mode.kind === 'plug' && !(e.buttons & 1)) {
+      const ch = this.channelAt(e);
+      if (ch) {
+        this.marker.position.copy(ch.at);
+        (this.marker.material as THREE.MeshBasicMaterial).color.setHex(0x3fb950);
+        this.marker.scale.setScalar(2.2);
+        this.marker.visible = true;
+        this.events.hover(`PCA9685 channel ${ch.channel}: click to push the plug on here (brown to GND, red to V+, orange to PWM).`);
+      } else {
+        this.marker.visible = false;
+        this.marker.scale.setScalar(1);
+        this.events.hover(null);
+      }
+      this.requestRender();
+      return;
+    }
     if (this.obDrag) {
       const d = this.obDrag;
       if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) > 4) d.moved = true;
@@ -2404,7 +2482,7 @@ export class BenchScene {
     } else {
       this.marker.visible = false;
     }
-    this.events.hover(conn ? `${conn.startsWith('pin:') ? (isMotorTerminal(conn.slice(4)) ? motorTerminalName(conn.slice(4)) : `Pin ${canonicalPin(conn.slice(4))}`) : describeHole(conn)} · ${this.events.describe(conn)}` : this.boardPartAt(e));
+    this.events.hover(conn ? `${this.connName(conn)} · ${this.events.describe(conn)}` : this.boardPartAt(e));
     this.requestRender();
   };
 

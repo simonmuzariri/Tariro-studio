@@ -51,41 +51,57 @@ describe('PCA9685', () => {
 
 import { analyseLayout, CircuitSimulator, getBoard, PCA_ARM_JOINTS, type CircuitLayout } from '../src/index.js';
 
-describe('PCA9685 on the workbench, driving the Servo Mini Arm', () => {
+describe('PCA9685 on the workbench, wired by the learner, driving the Servo Mini Arm', () => {
   const uno = getBoard('arduino-uno');
-  const bench = (battery: boolean): CircuitLayout => ({
+  const JUMPERS = [
+    { id: 'pca-gnd', from: 'fx:pca-1:GND', to: 'pin:GND', colour: '#212121' },
+    { id: 'pca-vcc', from: 'fx:pca-1:VCC', to: 'pin:5V', colour: '#e53935' },
+    { id: 'pca-sda', from: 'fx:pca-1:SDA', to: 'pin:A4', colour: '#1e88e5' },
+    { id: 'pca-scl', from: 'fx:pca-1:SCL', to: 'pin:A5', colour: '#fdd835' },
+  ];
+  const PACK = [
+    { id: 'bat-p', from: 'fx:bat-1:P', to: 'fx:pca-1:TV', colour: '#e53935' },
+    { id: 'bat-n', from: 'fx:bat-1:N', to: 'fx:pca-1:TG', colour: '#212121' },
+  ];
+  const bench = (wires: CircuitLayout['wires']): CircuitLayout => ({
     version: 1,
     board: true,
     parts: [],
-    wires: [],
+    wires,
     fixtures: [
-      { id: 'pca-1', kind: 'pca9685', x: 150, z: 130, turn: 0, battery },
+      { id: 'pca-1', kind: 'pca9685', x: 150, z: 130, turn: 0 },
+      { id: 'bat-1', kind: 'battery-pack', x: 150, z: 230, turn: 0 },
       { id: 'arm-1', kind: 'servo-arm', x: 260, z: -40, turn: 0, joints: PCA_ARM_JOINTS },
     ],
   });
-  const run = (battery: boolean) => {
-    const sim = new CircuitSimulator(analyseLayout(bench(battery), uno).circuit, uno);
+  const run = (wires: CircuitLayout['wires']) => {
+    const sim = new CircuitSimulator(analyseLayout(bench(wires), uno).circuit, uno);
     for (const t of pca9685InitBytes()) sim.i2cWrite(0x40, t);
     sim.i2cWrite(0x40, pca9685ServoBytes(0, 40)); // base
     sim.i2cWrite(0x40, pca9685ServoBytes(3, 150)); // gripper
     return sim.getState();
   };
 
-  it('answers at 0x40 on the board’s I²C pins, and the arm’s servos follow channels 0–3', () => {
-    const s = run(true);
+  it('answers on the board’s I²C pins once wired, and the arm’s servos follow channels 0–3 on the battery pack’s power', () => {
+    const s = run([...JUMPERS, ...PACK]);
     expect(s.parts['pca-1']!.channels![0]).toBeGreaterThan(900);
     expect(s.parts['arm-1:base']!.angle).toBeCloseTo(40, -0.5);
     expect(s.parts['arm-1:gripper']!.angle).toBeCloseTo(150, -0.5);
     expect(s.parts['arm-1:shoulder']!.angle).toBe(90); // channel 1 not driven: it stays
-    expect(s.parts['arm-1:base']!.volts).toBeGreaterThan(5.5); // the 6 V battery pack on V+
+    expect(s.parts['arm-1:base']!.volts).toBeGreaterThan(5.5); // the 4 × AA pack on V+
     expect(s.problems.filter((p) => /PCA9685|servo/.test(p))).toEqual([]);
   });
 
-  it('without a battery pack on V+ the servos do not move, and the learner is told why', () => {
-    const s = run(false);
+  it('without the battery pack wired to V+ the servos do not move, and the learner is told why', () => {
+    const s = run(JUMPERS);
     expect(s.parts['arm-1:base']!.angle).toBe(90);
     expect(s.parts['pca-1']!.problem).toMatch(/battery pack/);
-    expect(s.parts['arm-1:base']!.problem).toBeUndefined(); // said once, by the PCA9685
+  });
+
+  it('with SDA not wired the program gets no answer, and the bench says which wire is missing', () => {
+    const s = run([...JUMPERS.filter((w) => w.id !== 'pca-sda'), ...PACK]);
+    expect(s.parts['arm-1:base']!.angle).toBe(90);
+    expect(s.parts['pca-1']!.problem).toMatch(/SDA to pin A4/);
   });
 });
 
@@ -113,7 +129,7 @@ describe('building the Servo Mini Arm part by part, as its assembly sheet does',
       board: true,
       parts: [],
       wires: [],
-      fixtures: [{ id: 'pca-1', kind: 'pca9685', x: 150, z: 130, turn: 0, battery: true }, arm(['base-attach', 'base-servo', 'base'])],
+      fixtures: [{ id: 'pca-1', kind: 'pca9685', x: 150, z: 130, turn: 0 }, arm(['base-attach', 'base-servo', 'base'])],
     };
     const ids = analyseLayout(layout, uno).circuit.parts.map((p) => p.id);
     expect(ids).toContain('arm-1:base');
