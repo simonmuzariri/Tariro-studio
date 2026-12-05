@@ -61,6 +61,10 @@ import {
   FIXTURE_PIN_NAMES,
   fixtureConn,
   parseFixtureConn,
+  leadPin,
+  withLeadPin,
+  kitLeads,
+  type LeadName,
   type ArmPart,
   OBSTACLE_SIZE,
   CHASSIS,
@@ -181,10 +185,11 @@ const KIT_TIPS: Record<Fixture['kind'], string> = {
   'servo-arm': 'Add the Servo Mini Arm already built (its servos not plugged in yet)',
   pca9685: 'Add a PCA9685 16-channel servo driver board, to wire to the board with the Wire tool',
   'battery-pack': 'Add a 4 × AA battery pack (6 V), to wire to the PCA9685’s V+ screw terminal',
+  servo: 'Add a servo (MG90S): drag its plug onto a PCA9685, or wire its plug to the board',
 };
 /** A servo arm with nothing plugged in yet, every joint at 90°. */
 const UNPLUGGED: NonNullable<Fixture['joints']> = { base: { pin: '', angle: 90 }, shoulder: { pin: '', angle: 90 }, elbow: { pin: '', angle: 90 }, gripper: { pin: '', angle: 90 } };
-const KIT_NAMES = Object.fromEntries(KITS.map(([k, , n]) => [k, n])) as Record<Fixture['kind'], string>;
+const KIT_NAMES = { ...Object.fromEntries(KITS.map(([k, , n]) => [k, n])), servo: 'Servo' } as Record<Fixture['kind'], string>;
 /** The arm's parts in the parts list: servos, and the printed pieces. */
 const ARM_PART_ICONS: Record<ArmPart, IconType> = {
   'base-attach': Box,
@@ -203,7 +208,9 @@ const JOINT_NAMES: Array<[ArmJointName, string]> = [
   ['elbow', 'Elbow'],
   ['gripper', 'Gripper'],
 ];
-const JOINT_LABEL = Object.fromEntries(JOINT_NAMES) as Record<ArmJointName, string>;
+const JOINT_LABEL = { ...(Object.fromEntries(JOINT_NAMES) as Record<ArmJointName, string>), servo: 'The' } as Record<LeadName, string>;
+/** "Base servo", or "Servo" for a servo on its own. */
+const leadLabel = (lead: LeadName) => (lead === 'servo' ? 'Servo' : `${JOINT_LABEL[lead]} servo`);
 /** The views the view buttons give. */
 const VIEWS: Array<[ViewPreset, string, string]> = [
   ['front', 'Front', 'Look at it from the front'],
@@ -290,7 +297,9 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
   /** An arm part clicked in 3D (set once the panel state below exists). */
   const armPartPicked = useRef<((part: ArmPart | undefined, armId: string) => void) | null>(null);
   /** A servo's plug pushed onto a channel in 3D (set once the layout helpers below exist). */
-  const plugRef = useRef<(armId: string, joint: ArmJointName, pin: string) => void>(() => undefined);
+  const plugRef = useRef<(armId: string, joint: LeadName, pin: string) => void>(() => undefined);
+  /** A servo's lead clicked in 3D (set once the panel state below exists). */
+  const leadPicked = useRef<((kitId: string, lead: LeadName) => void) | null>(null);
   const showProbes = useCallback((probes: Probe[]) => scene.current?.setProbes(probes), []);
   const registerProbe = useCallback((fn: ((conn: string | undefined, partId: string | undefined) => void) | null) => {
     probeHandler.current = fn;
@@ -406,6 +415,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
           },
           pickArmPart: (id, part) => armPartPicked.current?.(part, id),
           plugServo: (armId, joint, pin) => plugRef.current(armId, joint, pin),
+          pickLead: (kitId, lead) => leadPicked.current?.(kitId, lead),
           endPlug: () => {
             setMode({ kind: 'select' });
             setNotice('Plug put down. Drag a servo onto the blue PCA9685 board to plug it in.');
@@ -625,16 +635,23 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
   const fixture = fixtures.find((f) => f.id === selected);
   const addFixture = (kind: Fixture['kind'], parts?: ArmPart[]) => {
     if (fixtures.length >= 8) return setNotice('There are 8 kits on the bench already. Remove one first.');
-    const prefix = kind === 'servo-arm' ? 'arm' : kind === 'pca9685' ? 'pca' : 'bat';
+    const prefix = kind === 'servo-arm' ? 'arm' : kind === 'pca9685' ? 'pca' : kind === 'servo' ? 'servo' : 'bat';
     let n = 1;
     while (fixtures.some((f) => f.id === `${prefix}-${n}`)) n++;
     const same = fixtures.filter((f) => f.kind === kind).length;
     // To the right of the breadboard: the arm beside it, the driver board in front of the arm.
     const pca = fixtures.find((f) => f.kind === 'pca9685');
-    const at = kind === 'servo-arm' ? { x: 260 + same * 230, z: -40 } : kind === 'pca9685' ? { x: 150 + same * 80, z: 130 } : { x: (pca?.x ?? 150) + same * 70, z: (pca?.z ?? 130) + 100 };
+    const at =
+      kind === 'servo-arm'
+        ? { x: 260 + same * 230, z: -40 }
+        : kind === 'pca9685'
+          ? { x: 150 + same * 80, z: 130 }
+          : kind === 'servo'
+            ? { x: (pca?.x ?? 150) - 110 + same * 45, z: (pca?.z ?? 130) - 10 }
+            : { x: (pca?.x ?? 150) + same * 70, z: (pca?.z ?? 130) + 100 };
     const id = `${prefix}-${n}`;
     // Everything comes as it does from the box: the servos not plugged in, nothing wired.
-    const extra = kind === 'servo-arm' ? { joints: UNPLUGGED, ...(parts ? { parts } : {}) } : {};
+    const extra = kind === 'servo-arm' ? { joints: UNPLUGGED, ...(parts ? { parts } : {}) } : kind === 'servo' ? { lead: '', angle: 90 } : {};
     update({ ...layout, fixtures: [...fixtures, { id, kind, ...at, turn: 0, ...extra }] });
     setSelected(id);
     requestAnimationFrame(() => scene.current?.resetView());
@@ -643,6 +660,8 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
     setNotice(
       kind === 'servo-arm'
         ? 'Servo arm on the bench. Drag each servo onto the blue PCA9685 board to plug its cable in.'
+        : kind === 'servo'
+          ? 'Servo on the bench. Drag its plug onto the blue PCA9685 board, or wire its plug to the board with the Wire tool (brown to GND, red to 5V, orange to a pin).'
         : kind === 'pca9685'
           ? `PCA9685 on the bench. With the Wire tool, wire its GND to GND, VCC to 5V${bus ? `, SDA to pin ${bus.sda} and SCL to pin ${bus.scl}` : ''}.`
           : 'Battery pack on the bench. With the Wire tool, run its red + to the PCA9685’s V+ screw terminal and its black − to the GND one.',
@@ -672,15 +691,17 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
   /** The arm part clicked in 3D: its servo's lead choice is shown in Details. */
   const [focusPart, setFocusPart] = useState<ArmPart | undefined>();
   useEffect(() => {
-    armPartPicked.current = (part, armId) => {
+    armPartPicked.current = (part) => {
       setFocusPart(part);
       if (part) setPropsOpen(true);
-      // A servo clicked: its plug is picked up, to push onto a channel of the PCA9685.
-      const joint = (Object.keys(JOINT_SERVO) as ArmJointName[]).find((j) => JOINT_SERVO[j] === part);
-      const l = live.current.layout;
-      if (joint && !live.current.sim.running && l.fixtures?.some((f) => f.kind === 'pca9685')) {
-        setMode({ kind: 'plug', armId, joint });
-        setNotice(`${JOINT_LABEL[joint]} servo's plug is in your hand: click a number on the blue PCA9685 board to plug it in.`);
+    };
+    // A servo's cable clicked: that servo in Details, and its plug in the hand for the PCA9685.
+    leadPicked.current = (kitId, lead) => {
+      setFocusPart(lead === 'servo' ? undefined : JOINT_SERVO[lead]);
+      setPropsOpen(true);
+      if (!live.current.sim.running && live.current.layout.fixtures?.some((f) => f.kind === 'pca9685')) {
+        setMode({ kind: 'plug', armId: kitId, joint: lead });
+        setNotice(`${leadLabel(lead)}'s plug is in your hand: click the blue PCA9685 board to plug it in.`);
       }
     };
   }, [setPropsOpen]);
@@ -689,27 +710,26 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
   }, [focusPart, selected]);
   /** Plug a servo's lead onto a PCA9685 channel (or a board pin): another plug on that channel comes off it. */
   const plugServo = useCallback(
-    (armId: string, joint: ArmJointName, pin: string) => {
+    (kitId: string, lead: LeadName, pin: string) => {
       const l = live.current.layout;
-      const taken: ArmJointName[] = [];
+      // One plug per channel: another servo's plug there comes off it.
+      const taken: LeadName[] = [];
       const fixturesNow = (l.fixtures ?? []).map((f) => {
-        if (f.kind !== 'servo-arm') return f;
-        const joints = { ...(f.joints ?? UNPLUGGED) };
-        for (const j of ['base', 'shoulder', 'elbow', 'gripper'] as const)
-          if (pin && joints[j].pin === pin && !(f.id === armId && j === joint)) {
-            joints[j] = { ...joints[j], pin: '' };
-            taken.push(j);
+        let next = f;
+        for (const other of kitLeads(f))
+          if (pin && leadPin(f, other) === pin && !(f.id === kitId && other === lead)) {
+            next = withLeadPin(next, other, '');
+            taken.push(other);
           }
-        if (f.id === armId) joints[joint] = { ...joints[joint], pin };
-        return { ...f, joints };
+        return f.id === kitId ? withLeadPin(next, lead, pin) : next;
       });
       update({ ...l, fixtures: fixturesNow });
       setMode({ kind: 'select' });
       const where = pin.startsWith('ch') ? `channel ${pin.slice(2)} of the PCA9685` : pin ? `pin ${pin}` : '';
       setNotice(
         pin
-          ? `${JOINT_LABEL[joint]} servo plugged into ${where}.${taken.length ? ` The ${taken.map((j) => JOINT_LABEL[j].toLowerCase()).join(' and ')} servo's plug came off it.` : ''}`
-          : `${JOINT_LABEL[joint]} servo unplugged.`,
+          ? `${leadLabel(lead)} plugged into ${where}.${taken.length ? ` ${taken.map(leadLabel).join(' and ')}: its plug came off it.` : ''}`
+          : `${leadLabel(lead)} unplugged.`,
       );
     },
     [update],
@@ -968,9 +988,10 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
                 key={kind}
                 type="button"
                 className="bench-tool"
-                onClick={() => addPart(kind)}
-                disabled={sim.running || (!breadboardShown && needsBreadboard(kind))}
-                data-tip={!breadboardShown && needsBreadboard(kind) ? 'Put a breadboard on the bench first' : `Add a ${name.toLowerCase()} to the breadboard`}
+                // A servo stands on the table with its own cable and plug, as a real one does (not in the breadboard).
+                onClick={() => (kind === 'servo' ? addFixture('servo') : addPart(kind))}
+                disabled={sim.running || (kind !== 'servo' && !breadboardShown && needsBreadboard(kind))}
+                data-tip={kind === 'servo' ? KIT_TIPS.servo : !breadboardShown && needsBreadboard(kind) ? 'Put a breadboard on the bench first' : `Add a ${name.toLowerCase()} to the breadboard`}
                 data-testid={`bench-add-${kind}`}
               >
                 <Icon className="icon" aria-hidden="true" />
@@ -1420,9 +1441,52 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
                 ? 'Four servos: base, shoulder, elbow and gripper. Drag a servo onto the blue PCA9685 board to plug its cable into the nearest channel; drag the cable off the board to unplug it. While your program runs each servo follows its channel.'
                 : fixture.kind === 'pca9685'
                   ? `16-channel servo driver at I²C address 0x40. Wire GND to GND, VCC to 5V, SDA and SCL to ${boardName}'s SDA and SCL${board.pins.i2c ? ` (pins ${board.pins.i2c.sda} and ${board.pins.i2c.scl})` : ''}. The servos take their power from the V+ screw terminal: wire a battery pack there.`
-                  : 'Four AA cells, 6 V. Wire its red + to the PCA9685’s V+ screw terminal and its black − to the GND one: the servos take their power from it, never from the board.'}
+                  : fixture.kind === 'servo'
+                    ? 'An MG90S micro servo. Drag its plug onto the blue PCA9685 board, or with the Wire tool run jumper wires from its plug to the board: brown to GND, red to 5V, orange to a pin. While your program runs it turns where it is told, if it has power.'
+                    : 'Four AA cells, 6 V. Wire its red + to the PCA9685’s V+ screw terminal and its black − to the GND one: the servos take their power from it, never from the board.'}
             </p>
-            {fixture.kind !== 'servo-arm' && (
+            {fixture.kind === 'servo' && (
+              <fieldset className="bench-joint" data-testid="bench-joint-servo">
+                <legend>Its plug</legend>
+                <p className={`bench-plug-status${fixture.lead ? ' on' : ''}`} data-testid="bench-joint-servo-status">
+                  {fixture.lead ? `Plugged into channel ${fixture.lead.slice(2)}` : layout.wires.some((w) => w.from.startsWith(`fx:${fixture.id}:`) || w.to.startsWith(`fx:${fixture.id}:`)) ? 'Wired with jumper wires' : 'Not plugged in: drag it onto the blue board'}
+                </p>
+                {fixtures.some((f) => f.kind === 'pca9685') && (
+                  <label className="bench-field inline">
+                    Plugged into
+                    <select value={fixture.lead ?? ''} onChange={(e) => plugServo(fixture.id, 'servo', e.target.value)} disabled={sim.running} aria-label="Servo plugged into" data-testid="bench-joint-servo-lead">
+                      <option value="">Not plugged in</option>
+                      {Array.from({ length: 16 }, (_, ch) => (
+                        <option key={ch} value={`ch${ch}`}>
+                          Channel {ch}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <div className="bench-actions">
+                  {fixtures.some((f) => f.kind === 'pca9685') && (
+                    <button type="button" className="btn small" onClick={() => {
+                      setMode({ kind: 'plug', armId: fixture.id, joint: 'servo' });
+                      setNotice('Servo\'s plug is in your hand: click the blue PCA9685 board to plug it in.');
+                    }} disabled={sim.running} data-testid="bench-joint-servo-plug">
+                      <Cable className="icon sm" />
+                      {fixture.lead ? 'Move plug' : 'Pick up plug'}
+                    </button>
+                  )}
+                  {fixture.lead && (
+                    <button type="button" className="btn small ghost" onClick={() => plugServo(fixture.id, 'servo', '')} disabled={sim.running} data-testid="bench-joint-servo-unplug">
+                      Unplug
+                    </button>
+                  )}
+                </div>
+                <label className="bench-field inline">
+                  <input type="range" min={0} max={180} value={fixture.angle ?? 90} onChange={(e) => patchFixture(fixture.id, { angle: Number(e.target.value) })} aria-label="Servo angle" />
+                  <span className="bench-num">{fixture.angle ?? 90}°</span>
+                </label>
+              </fieldset>
+            )}
+            {fixture.kind !== 'servo-arm' && !(fixture.kind === 'servo' && fixture.lead) && (
               <fieldset className="bench-joint" data-testid="bench-kit-pins">
                 <legend>Wiring</legend>
                 <ul className="bench-arm-parts">
@@ -1752,7 +1816,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
               ? 'Running. Drag obstacles into the car’s way, or add more from the Obstacles bar.'
               : 'Running. Click a button to press it, or a switch to flip it.'
             : mode.kind === 'plug'
-              ? `Click a channel on the PCA9685 to push the ${JOINT_LABEL[mode.joint].toLowerCase()} servo's plug on. Esc puts it down.`
+              ? `Click the blue PCA9685 board to push the ${leadLabel(mode.joint).toLowerCase()}'s plug on. Esc puts it down.`
             : probeSlot
               ? 'Click the point to probe. Drag to look around; Esc cancels.'
               : mode.kind === 'wire'

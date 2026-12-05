@@ -136,3 +136,55 @@ describe('building the Servo Mini Arm part by part, as its assembly sheet does',
     expect(ids).not.toContain('arm-1:shoulder');
   });
 });
+
+describe('a servo on its own, connected the way a learner would', () => {
+  const uno = getBoard('arduino-uno');
+  it('turns with jumper wires from its plug to 5V, GND and pin 9', async () => {
+    const layout: CircuitLayout = {
+      version: 1,
+      board: true,
+      parts: [],
+      wires: [
+        { id: 'g', from: 'fx:servo-1:G', to: 'pin:GND', colour: '#212121' },
+        { id: 'v', from: 'fx:servo-1:V', to: 'pin:5V', colour: '#e53935' },
+        { id: 's', from: 'fx:servo-1:S', to: 'pin:9', colour: '#fb8c00' },
+      ],
+      fixtures: [{ id: 'servo-1', kind: 'servo', x: 120, z: 120, turn: 0 }],
+    };
+    const sim = new CircuitSimulator(analyseLayout(layout, uno).circuit, uno);
+    await sim.servoWrite(9, 30);
+    expect(sim.getState().parts['servo-1']!.angle).toBeCloseTo(30, 0);
+  });
+
+  it('turns on a PCA9685 channel only with the battery pack wired to V+', () => {
+    const wires = [
+      { id: 'pca-gnd', from: 'fx:pca-1:GND', to: 'pin:GND', colour: '#212121' },
+      { id: 'pca-vcc', from: 'fx:pca-1:VCC', to: 'pin:5V', colour: '#e53935' },
+      { id: 'pca-sda', from: 'fx:pca-1:SDA', to: 'pin:A4', colour: '#1e88e5' },
+      { id: 'pca-scl', from: 'fx:pca-1:SCL', to: 'pin:A5', colour: '#fdd835' },
+    ];
+    const pack = [
+      { id: 'bat-p', from: 'fx:bat-1:P', to: 'fx:pca-1:TV', colour: '#e53935' },
+      { id: 'bat-n', from: 'fx:bat-1:N', to: 'fx:pca-1:TG', colour: '#212121' },
+    ];
+    const run = (w: CircuitLayout['wires']) => {
+      const layout: CircuitLayout = {
+        version: 1,
+        board: true,
+        parts: [],
+        wires: w,
+        fixtures: [
+          { id: 'pca-1', kind: 'pca9685', x: 150, z: 130, turn: 0 },
+          { id: 'bat-1', kind: 'battery-pack', x: 150, z: 230, turn: 0 },
+          { id: 'servo-1', kind: 'servo', x: 60, z: 130, turn: 0, lead: 'ch5' },
+        ],
+      };
+      const sim = new CircuitSimulator(analyseLayout(layout, uno).circuit, uno);
+      for (const t of pca9685InitBytes()) sim.i2cWrite(0x40, t);
+      sim.i2cWrite(0x40, pca9685ServoBytes(5, 150));
+      return sim.getState().parts['servo-1']!.angle!;
+    };
+    expect(run([...wires, ...pack])).toBeCloseTo(150, -0.5);
+    expect(run(wires)).toBe(90);
+  });
+});

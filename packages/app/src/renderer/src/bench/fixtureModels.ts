@@ -10,11 +10,12 @@
  *   with a straight and a right-angle input header: only the straight one is shown.
  */
 import * as THREE from 'three';
-import { ARM_PARTS, type ArmJointName, type ArmPart, type Fixture } from '@tariro-studio/core';
+import { ARM_PARTS, type ArmJointName, type ArmPart, type Fixture, type LeadName } from '@tariro-studio/core';
 import armUrl from '../assets/parts/servo-mini-arm.glb?url';
 import pcaUrl from '../assets/parts/pca9685.glb?url';
 import armBaseUrl from '../assets/parts/servo-mini-arm-base.glb?url';
 import { loadGlb } from './glb';
+import { buildServoModel } from './servoModel';
 
 export interface FixtureView {
   /** In millimetres, standing on the table at the kit's centre. */
@@ -27,7 +28,9 @@ export interface FixtureView {
    * The arm: where each servo's lead leaves its case now (world mm), and the way it points, so its
    * cable can be drawn from there. Undefined until the model has loaded.
    */
-  leadExits?(): Record<ArmJointName, { at: THREE.Vector3; dir: THREE.Vector3; plug: THREE.Vector3 }> | undefined;
+  leadExits?(): Partial<Record<LeadName, { at: THREE.Vector3; dir: THREE.Vector3; plug: THREE.Vector3 }>> | undefined;
+  /** A servo on its own: point its horn (0…180°). */
+  setAngle?(angle: number): void;
   /** The arm: show only the parts fitted so far. */
   setParts?(parts: readonly ArmPart[]): void;
 }
@@ -111,7 +114,19 @@ export const KIT_PINS: Record<string, Record<string, [number, number, number]>> 
     P: [14, 9, -30],
     N: [22, 9, -30],
   },
+  // A servo on its own: the sockets in the end of its plug, resting on the table in front of it.
+  servo: {
+    G: [-47.2, 2.6, -2.54],
+    V: [-47.2, 2.6, 0],
+    S: [-47.2, 2.6, 2.54],
+  },
 };
+
+/**
+ * A servo on its own (MG90S, standing on the table, its lead leaving the case's −x end): where the
+ * lead leaves, the way it points, and where its plug rests while not on a PCA9685 (centre, along x).
+ */
+export const SERVO_KIT = { exit: [-12, 4, 0] as const, dir: [-1, 0, 0] as const, plug: [-40, 2.6, 0] as const };
 
 /** A 4 × AA battery holder (6 V), centred on its place; its leads leave from one end. */
 function batteryPack(): THREE.Group {
@@ -213,6 +228,20 @@ export function buildFixture(kind: Fixture['kind'], onReady: () => void, onError
     queueMicrotask(onReady);
     return { group };
   }
+  if (kind === 'servo') {
+    const servo = buildServoModel(() => onReady(), onError);
+    group.add(servo.group);
+    return {
+      group,
+      setAngle: (a: number) => servo.setAngle(a),
+      leadExits() {
+        group.updateWorldMatrix(true, true);
+        const at = group.localToWorld(new THREE.Vector3(...SERVO_KIT.exit));
+        const dir = group.localToWorld(new THREE.Vector3(...SERVO_KIT.exit).add(new THREE.Vector3(...SERVO_KIT.dir))).sub(at).normalize();
+        return { servo: { at, dir, plug: group.localToWorld(new THREE.Vector3(...SERVO_KIT.plug)) } };
+      },
+    };
+  }
   loadGlb(kind === 'servo-arm' ? armUrl : pcaUrl).then(
     (scene) => {
       const copy = scene.clone(true);
@@ -277,7 +306,7 @@ export function buildFixture(kind: Fixture['kind'], onReady: () => void, onError
           leadExits() {
             if (servos.size < 4) return undefined;
             group.updateWorldMatrix(true, true);
-            const out = {} as Record<ArmJointName, { at: THREE.Vector3; dir: THREE.Vector3; plug: THREE.Vector3 }>;
+            const out: Partial<Record<LeadName, { at: THREE.Vector3; dir: THREE.Vector3; plug: THREE.Vector3 }>> = {};
             for (const [name, e] of Object.entries(LEAD_EXITS) as Array<[ArmJointName, (typeof LEAD_EXITS)[ArmJointName]]>) {
               const node = servos.get(e.servo)!;
               // The model is in metres inside the millimetre group.
