@@ -57,6 +57,8 @@ export const Activity = icon('activity', <path d="M3 12h4l3-8 4 16 3-8h4" />, tr
 export const Waves = icon('waves', <path d="M3 8c3-3 6 3 9 0s6 3 9 0M3 16c3-3 6 3 9 0s6 3 9 0" />, true);
 export const SendHorizontal = icon('send', <path d="M4 12h12M11 6l6 6-6 6M20 5v14" />, true);
 export const Crosshair = icon('crosshair', <><circle cx="12" cy="12" r="7.5" /><path d="M12 2v5M12 17v5M2 12h5M17 12h5" /></>, true);
+export const Maximize = icon('maximize', <path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" />, true);
+export const Minimize = icon('minimize', <path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5" />, true);
 export const LocateFixed = icon('locate', <><circle cx="12" cy="12" r="6.5" /><circle cx="12" cy="12" r="1.6" fill="currentColor" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3" /></>, true);
 
 // ───────── status ─────────

@@ -40,6 +40,8 @@ import {
   ZoomIn,
   ZoomOut,
   LocateFixed,
+  Maximize,
+  Minimize,
 } from '../ui/icons';
 import {
   type Obstacle,
@@ -249,6 +251,27 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
   const [hover, setHover] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [instrumentsOpen, setInstrumentsOpen] = useState(false);
+  // Full screen: the bench fills the screen (the browser's full screen), or the whole window where
+  // full screen is not allowed (a phone's web view). Esc, F or the button gives the room back.
+  const benchRoot = useRef<HTMLDivElement>(null);
+  const [fullScreen, setFullScreen] = useState(false);
+  const toggleFullScreen = useCallback(() => {
+    if (fullScreen || document.fullscreenElement) {
+      setFullScreen(false);
+      if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+      return;
+    }
+    setFullScreen(true);
+    benchRoot.current?.requestFullscreen?.().catch(() => undefined);
+  }, [fullScreen]);
+  useEffect(() => {
+    // Leaving the browser's full screen (its own Esc) leaves ours too.
+    const left = () => {
+      if (!document.fullscreenElement) setFullScreen(false);
+    };
+    document.addEventListener('fullscreenchange', left);
+    return () => document.removeEventListener('fullscreenchange', left);
+  }, []);
   const [probeSlot, setProbeSlot] = useState<ProbeSlot | null>(null);
   const probeHandler = useRef<((conn: string | undefined, partId: string | undefined) => void) | null>(null);
   /** An arm part clicked in 3D (set once the panel state below exists). */
@@ -763,6 +786,8 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
       else if (e.key === '+' || e.key === '=') scene.current?.zoom(0.8);
       else if (e.key === '-' || e.key === '_') scene.current?.zoom(1.25);
       else if (e.key === '0') scene.current?.resetView();
+      else if (e.key === 'f' || e.key === 'F') toggleFullScreen();
+      else if (e.key === 'Escape' && fullScreen) toggleFullScreen();
       else if (e.key === 'w' || e.key === 'W') setMode((m) => (m.kind === 'wire' ? { kind: 'select' } : { kind: 'wire', colour: wireColourRef.current }));
       else if (e.key === 'Escape') {
         setProbeSlot(null);
@@ -773,7 +798,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [remove, rotate, undo, redo]);
+  }, [remove, rotate, undo, redo, toggleFullScreen, fullScreen]);
 
   useEffect(() => {
     if (!notice) return;
@@ -794,7 +819,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
   ];
 
   return (
-    <div className={`bench ${instrumentsOpen ? 'inst-open' : ''}`} data-testid="workbench">
+    <div ref={benchRoot} className={`bench${instrumentsOpen ? ' inst-open' : ''}${fullScreen ? ' full' : ''}`} data-testid="workbench" data-full={fullScreen}>
       <div ref={host} className="bench-view" />
       {failed && (
         <p className="bench-failed">
@@ -1041,6 +1066,19 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
 
       {!instrumentsOpen && (
         <div className={`bench-view-tools${propsOpen ? ' props-open' : ''}`} role="toolbar" aria-label="View" data-testid="bench-view-tools">
+          <button
+            type="button"
+            className="btn small ghost icon-only"
+            onClick={toggleFullScreen}
+            aria-pressed={fullScreen}
+            aria-label={fullScreen ? 'Leave full screen' : 'Full screen'}
+            data-tip={fullScreen ? 'Leave full screen' : 'Full screen: the bench fills the screen'}
+            data-keys="F"
+            data-testid="bench-full-screen"
+          >
+            {fullScreen ? <Minimize className="icon sm" /> : <Maximize className="icon sm" />}
+          </button>
+          <span className="bench-view-sep" />
           <button type="button" className="btn small ghost icon-only" onClick={() => scene.current?.zoom(0.8)} aria-label="Zoom in" data-tip="Zoom in" data-keys="+" data-testid="bench-zoom-in">
             <ZoomIn className="icon sm" />
           </button>
