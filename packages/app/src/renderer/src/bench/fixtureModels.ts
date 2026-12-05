@@ -13,6 +13,7 @@ import * as THREE from 'three';
 import type { ArmJointName, Fixture } from '@tariro-studio/core';
 import armUrl from '../assets/parts/servo-mini-arm.glb?url';
 import pcaUrl from '../assets/parts/pca9685.glb?url';
+import armBaseUrl from '../assets/parts/servo-mini-arm-base.glb?url';
 import { loadGlb } from './glb';
 
 export interface FixtureView {
@@ -22,7 +23,34 @@ export interface FixtureView {
   setPose?(pose: Record<ArmJointName, number>): void;
   /** The PCA9685: show or hide the battery pack wired to its V+ terminal. */
   setBattery?(on: boolean): void;
+  /**
+   * The arm: where each servo's lead leaves its case now (world mm), and the way it points, so its
+   * cable can be drawn from there. Undefined until the model has loaded.
+   */
+  leadExits?(): Record<ArmJointName, { at: THREE.Vector3; dir: THREE.Vector3 }> | undefined;
 }
+
+/**
+ * Where each servo's lead leaves its case: the strain-relief tab at the end of the case, in the
+ * frame of the joint the servo rides on (mm), and the way the lead points out of it.
+ */
+const LEAD_EXITS: Record<ArmJointName, { servo: string; at: [number, number, number]; dir: [number, number, number] }> = {
+  base: { servo: 'servo_base', at: [17.3, 31.5, 0], dir: [1, 0, 0] },
+  shoulder: { servo: 'servo_shoulder', at: [17.3, 40, -7.7], dir: [1, 0, 0] },
+  elbow: { servo: 'servo_elbow', at: [-17.3, 0, -7.7], dir: [-1, 0, 0] },
+  gripper: { servo: 'servo_gripper', at: [-59.7, -19.5, 9.2], dir: [1, 0, 0] },
+};
+
+/**
+ * The gripper's jaws (each turns about its gear, the right one mirroring the left): at 0° their
+ * fingers meet, so the servo's closed angle (40° or less) is where they just touch and its open angle (140° or more)
+ * turns each jaw 30° outwards. They never cross.
+ */
+const JAW_CLOSED = 40;
+const JAW_OPEN = 140;
+const JAW_MAX_DEG = 30;
+/** At 0° the model's fingertips overlap by about 1.5 mm: closed stops where they just touch. */
+const JAW_TOUCH_DEG = 2;
 
 /**
  * Where things are on the PCA9685 model (mm, in its frame; the pin tips at y = 0): each channel's
@@ -100,13 +128,14 @@ const JOINT_NODES: Record<ArmJointName, string[]> = {
 export function buildFixture(kind: Fixture['kind'], onReady: () => void, onError: (e: unknown) => void): FixtureView {
   const group = new THREE.Group();
   const joints = new Map<string, { node: THREE.Object3D; rest: THREE.Quaternion; axis: THREE.Vector3; min: number; max: number; mimic: number }>();
+  const servos = new Map<string, THREE.Object3D>();
   let pending: Record<ArmJointName, number> | undefined;
 
   const apply = (pose: Record<ArmJointName, number>) => {
     for (const [name, nodes] of Object.entries(JOINT_NODES) as Array<[ArmJointName, string[]]>) {
       const servo = Math.min(Math.max(pose[name], 0), 180);
-      // The gripper's jaws swing ±30° over the servo's whole travel; the other joints turn with the servo.
-      const deg = name === 'gripper' ? (servo - 90) / 3 : servo - 90;
+      // The jaws open outwards from closed (see JAW_*); the other joints turn with the servo, 90° straight.
+      const deg = name === 'gripper' ? -(JAW_TOUCH_DEG + Math.min(Math.max((servo - JAW_CLOSED) / (JAW_OPEN - JAW_CLOSED), 0), 1) * (JAW_MAX_DEG - JAW_TOUCH_DEG)) : servo - 90;
       for (const n of nodes) {
         const j = joints.get(n);
         if (!j) continue;
@@ -121,7 +150,11 @@ export function buildFixture(kind: Fixture['kind'], onReady: () => void, onError
       const copy = scene.clone(true);
       copy.scale.setScalar(1000); // metres to millimetres
       copy.traverse((o) => {
-        if (/MG90S$/.test(o.name) || /right_angle/.test(o.name)) o.visible = false;
+        // One version of each servo (SG90) and of the input header (straight). The arm's own loose
+        // leads are hidden: the bench draws each cable to where it is plugged in. The base with the
+        // Arduino enclosure and its lid gives way to the plain base plate (below).
+        if (/MG90S$/.test(o.name) || /right_angle/.test(o.name) || /^servo_.*_lead$/.test(o.name) || o.name === 'base_updated' || o.name === 'arduino_cover') o.visible = false;
+        if (/^servo_(base|shoulder|elbow|gripper)$/.test(o.name)) servos.set(o.name, o);
         const joint = o.userData['joint'] as { axis?: number[]; min_deg?: number; max_deg?: number; mimic?: { multiplier?: number } } | undefined;
         if (joint?.axis) {
           const [x = 0, y = 0, z = 0] = joint.axis;
@@ -131,6 +164,20 @@ export function buildFixture(kind: Fixture['kind'], onReady: () => void, onError
       });
       group.add(copy);
       if (pending) apply(pending);
+      if (kind === 'servo-arm')
+        // The plain base plate (5 mm, the same ring and servo mount, no enclosure), where the other base was.
+        loadGlb(armBaseUrl).then(
+          (plate) => {
+            const base = plate.clone(true);
+            base.position.y = -0.001; // the arm's root is lifted 1 mm; the plate's underside on the table
+            base.traverse((o) => {
+              if ((o as THREE.Mesh).isMesh) o.castShadow = o.receiveShadow = true;
+            });
+            copy.add(base);
+            onReady();
+          },
+          (e: unknown) => onError(e),
+        );
       onReady();
     },
     (e: unknown) => onError(e),
@@ -156,6 +203,19 @@ export function buildFixture(kind: Fixture['kind'], onReady: () => void, onError
           setPose(pose: Record<ArmJointName, number>) {
             pending = pose;
             apply(pose);
+          },
+          leadExits() {
+            if (servos.size < 4) return undefined;
+            group.updateWorldMatrix(true, true);
+            const out = {} as Record<ArmJointName, { at: THREE.Vector3; dir: THREE.Vector3 }>;
+            for (const [name, e] of Object.entries(LEAD_EXITS) as Array<[ArmJointName, (typeof LEAD_EXITS)[ArmJointName]]>) {
+              const node = servos.get(e.servo)!;
+              // The model is in metres inside the millimetre group.
+              const at = node.localToWorld(new THREE.Vector3(...e.at).multiplyScalar(0.001));
+              const tip = node.localToWorld(new THREE.Vector3(...e.at).add(new THREE.Vector3(...e.dir)).multiplyScalar(0.001));
+              out[name] = { at, dir: tip.sub(at).normalize() };
+            }
+            return out;
           },
         }
       : {}),

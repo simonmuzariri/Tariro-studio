@@ -242,6 +242,8 @@ export class BenchScene {
   private readonly fixturesRoot = new THREE.Group();
   /** The PCA9685's jumper wires to the board and the arm's servo cables. */
   private readonly fixtureWires = new THREE.Group();
+  /** The arm servos' cables to the PCA9685 (drawn again as the arm moves). */
+  private readonly armCables = new THREE.Group();
   private readonly armPoses = new Map<string, Record<ArmJointName, number>>();
   /** The first layout has been drawn in full (until then every change draws everything). */
   private built = false;
@@ -346,7 +348,7 @@ export class BenchScene {
     this.carInner.add(this.boardPivot, this.carParts);
     this.carPivot.add(this.carInner);
     this.rebuildBreadboard();
-    this.scene.add(this.breadboardGroup, this.carPivot, this.partsRoot, this.wiresRoot, this.handlesRoot, this.fixturesRoot, this.fixtureWires);
+    this.scene.add(this.breadboardGroup, this.carPivot, this.partsRoot, this.wiresRoot, this.handlesRoot, this.fixturesRoot, this.fixtureWires, this.armCables);
     this.rebuildBoard();
 
     const ring = (colour: number) => {
@@ -524,6 +526,7 @@ export class BenchScene {
         const view = buildFixture(
           f.kind,
           () => {
+            this.rebuildFixtureWires();
             this.applySelection();
             this.requestRender();
           },
@@ -586,27 +589,69 @@ export class BenchScene {
         mid.y = Math.max(from.y, end.y) + 18 + from.distanceTo(end) * 0.08;
         tube([from.clone().setY(from.y - 2), from.clone().setY(from.y + 5), mid, end.clone().setY(end.y + 5), end.clone().setY(end.y - 2)], colour);
       }
-    // The arms' servo cables, into the channels their joints are set to.
+    this.rebuildArmCables();
+  }
+
+  /**
+   * Each arm servo's cable (brown GND, red V+, orange PWM side by side), from where its lead leaves
+   * the servo's case, down the arm to the edge of the base facing the PCA9685, across the table, and
+   * into a 3-pin plug pushed onto its channel's pins. Drawn again whenever the arm moves.
+   */
+  private rebuildArmCables(): void {
+    this.disposeGroup(this.armCables);
+    this.armCables.clear();
+    const pca = [...this.fixtures.values()].find((x) => x.f.kind === 'pca9685');
+    if (!pca) return;
+    this.scene.updateMatrixWorld(true);
+    const G = PCA_GEOMETRY;
+    const onPca = (x: number, y: number, z: number) => pca.view.group.localToWorld(new THREE.Vector3(x, y, z));
+    const pcaTurn = pca.view.group.getWorldQuaternion(new THREE.Quaternion());
+    const plugBottom = 6;
+    const plugTop = 20;
+    const plugMat = new THREE.MeshStandardMaterial({ color: 0x1b1b1d, roughness: 0.6 });
+    const WIRES = [
+      ['gnd', 0x6d4c41, -1.15],
+      ['vplus', 0xd32f2f, 0],
+      ['pwm', 0xfb8c00, 1.15],
+    ] as const;
     for (const { f, view } of this.fixtures.values()) {
       if (f.kind !== 'servo-arm') continue;
+      const exits = view.leadExits?.();
+      if (!exits) continue;
       const joints = f.joints ?? DEFAULT_ARM_JOINTS;
+      const centre = view.group.getWorldPosition(new THREE.Vector3());
+      const toPca = onPca(0, 0, 0).sub(centre).setY(0).normalize();
+      const across = new THREE.Vector3(-toPca.z, 0, toPca.x);
       (['base', 'shoulder', 'elbow', 'gripper'] as const).forEach((name, k) => {
         const ch = /^ch(\d+)$/.exec(joints[name].pin);
         if (!ch) return;
         const x = G.channelX[Number(ch[1])] ?? 0;
-        // Out of the arm's base, side by side, and down into the header from above.
-        const start = view.group.localToWorld(new THREE.Vector3(-30 + k * 8, 6, 55));
-        ([
-          ['gnd', 0x6d4c41, -1.2],
-          ['vplus', 0xd32f2f, 0],
-          ['pwm', 0xfb8c00, 1.2],
-        ] as const).forEach(([row, colour, off]) => {
-          const end = onPca(x, G.pinTop, G.rows[row]);
-          const s = start.clone().add(new THREE.Vector3(off, 0, 0));
-          const mid = s.clone().lerp(end, 0.5);
-          mid.y = 26 + k * 3;
-          tube([s, s.clone().setY(14), mid, end.clone().setY(end.y + 8), end.clone().setY(end.y - 1)], colour, 0.45);
-        });
+        // The plug on the channel's three pins (GND, V+, PWM rows).
+        const plug = new THREE.Mesh(new THREE.BoxGeometry(2.5, plugTop - plugBottom, 7.8), plugMat);
+        plug.position.copy(onPca(x, (plugTop + plugBottom) / 2, G.rows.vplus));
+        plug.quaternion.copy(pcaTurn);
+        plug.castShadow = true;
+        this.armCables.add(plug);
+        const exit = exits[name];
+        const lane = (k - 1.5) * 4.5; // the four cables lie side by side
+        for (const [row, colour, off] of WIRES) {
+          const side = across.clone().multiplyScalar(lane + off);
+          const p0 = exit.at.clone().add(across.clone().multiplyScalar(off));
+          const p1 = p0.clone().add(exit.dir.clone().multiplyScalar(7));
+          const edge = centre.clone().add(toPca.clone().multiplyScalar(66)).add(side).setY(6.5);
+          const hang = p1.clone().lerp(edge, 0.55);
+          hang.y = edge.y + (p1.y - edge.y) * 0.3;
+          const floor = centre.clone().add(toPca.clone().multiplyScalar(88)).add(side).setY(2.2);
+          const end = onPca(x, plugTop, G.rows[row]);
+          // Flat on the table to just short of the PCA9685 (close points, so the curve does not sag into the wood), then up and down into the plug.
+          const reach = end.clone().sub(toPca.clone().multiplyScalar(14)).setY(2.2);
+          const lying = [0.25, 0.5, 0.75, 1].map((t) => floor.clone().lerp(reach, t).setY(2.2));
+          const above = end.clone().sub(toPca.clone().multiplyScalar(5)).setY(plugTop + 9);
+          const pts = [p0, p1, hang, edge, floor, ...lying, above, end.clone().setY(plugTop + 3), end.clone().setY(plugTop - 1)];
+          const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'centripetal'), 64, 0.5, 6), new THREE.MeshStandardMaterial({ color: colour, roughness: 0.5 }));
+          m.castShadow = true;
+          this.armCables.add(m);
+        }
       });
     }
   }
@@ -617,6 +662,7 @@ export class BenchScene {
    * learner set them. A pin the program does not drive keeps its joint where it was.
    */
   private poseArms(): void {
+    let moved = false;
     for (const { f, view } of this.fixtures.values()) {
       if (!view.setPose) continue;
       const joints = f.joints ?? DEFAULT_ARM_JOINTS;
@@ -627,9 +673,11 @@ export class BenchScene {
         const sim = this.running ? (this.state?.parts[`${f.id}:${name}`]?.angle ?? this.state?.parts[`arm:${ARM_JOINT_INDEX[name]}`]?.angle) : undefined;
         pose[name] = Math.round(sim ?? joints[name].angle);
       }
+      if (JSON.stringify(this.armPoses.get(f.id)) !== JSON.stringify(pose)) moved = true;
       this.armPoses.set(f.id, pose);
       view.setPose(pose);
     }
+    if (moved) this.rebuildArmCables();
   }
 
   /** Where each arm's servos point now (for tests). */

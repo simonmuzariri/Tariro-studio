@@ -249,9 +249,10 @@ export function buildWorkbench(theme: 'dark' | 'light'): WorkbenchModel {
   group.add(top);
 
   // The cutting mat under the breadboard (thin, so the parts on it stay at table height).
-  const mat = new THREE.Mesh(new THREE.PlaneGeometry(MAT.w, MAT.d), new THREE.MeshStandardMaterial({ map: cuttingMat(), roughness: 0.95, envMapIntensity: 0.1, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+  // Its surface just above the wood (no depth offset: that would hide cables lying on it).
+  const mat = new THREE.Mesh(new THREE.PlaneGeometry(MAT.w, MAT.d), new THREE.MeshStandardMaterial({ map: cuttingMat(), roughness: 0.95, envMapIntensity: 0.1 }));
   mat.rotation.x = -Math.PI / 2;
-  mat.position.set(MAT.x, BENCH_TOP + 0.05, MAT.z);
+  mat.position.set(MAT.x, BENCH_TOP + 0.6, MAT.z);
   mat.receiveShadow = true;
   group.add(mat);
 
