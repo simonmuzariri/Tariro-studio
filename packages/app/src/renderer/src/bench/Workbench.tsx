@@ -3,7 +3,6 @@ import {
   Box,
   Cable,
   CircleDot,
-  Eye,
   Gauge,
   Lightbulb,
   TrafficLight,
@@ -37,9 +36,16 @@ import {
   Redo2,
   X,
   Minus,
+  ZoomIn,
+  ZoomOut,
+  LocateFixed,
 } from '../ui/icons';
 import {
   type Obstacle,
+  type Fixture,
+  type ArmJointName,
+  DEFAULT_ARM_JOINTS,
+  OBSTACLE_SIZE,
   CHASSIS,
   ON_TABLE,
   boardSpan,
@@ -85,7 +91,7 @@ import {
 import { deriveCircuit } from '@tariro-studio/extensions';
 import type { Simulation } from '../sim/useSimulation';
 import type { ThemeName } from '../ui/theme';
-import { BenchScene, BOARD_ID, BREADBOARD_ID, type BenchMode, type BenchQuality, type Probe } from './scene';
+import { BenchScene, BOARD_ID, BREADBOARD_ID, type BenchMode, type BenchQuality, type Probe, type ViewPreset, obstaclesOf } from './scene';
 import { Instruments, type ProbeSlot } from './Instruments';
 
 interface Props {
@@ -139,6 +145,36 @@ const PALETTE_GROUPS: Array<[string, Array<[PlaceableKind, IconType, string]>]> 
     ],
   ],
 ];
+/** What a robot car can meet on the table. */
+const OBSTACLE_KINDS: Array<[Obstacle['kind'], IconType, string]> = [
+  ['wall', Minus, 'Wall'],
+  ['box', Box, 'Box'],
+  ['cone', CircleDot, 'Cone'],
+  ['can', Square, 'Can'],
+  ['barrier', SquareDot, 'Barrier'],
+];
+const OBSTACLE_NAMES = Object.fromEntries(OBSTACLE_KINDS.map(([k, , n]) => [k, n])) as Record<Obstacle['kind'], string>;
+/** Kits that stand on the table beside the breadboard. */
+const KITS: Array<[Fixture['kind'], IconType, string]> = [
+  ['servo-arm', Bot, 'Servo arm'],
+  ['pca9685', CircuitBoard, 'PCA9685 driver'],
+];
+const KIT_NAMES = Object.fromEntries(KITS.map(([k, , n]) => [k, n])) as Record<Fixture['kind'], string>;
+const JOINT_NAMES: Array<[ArmJointName, string]> = [
+  ['base', 'Base'],
+  ['shoulder', 'Shoulder'],
+  ['elbow', 'Elbow'],
+  ['gripper', 'Gripper'],
+];
+/** The views the view buttons give. */
+const VIEWS: Array<[ViewPreset, string, string]> = [
+  ['front', 'Front', 'Look at it from the front'],
+  ['top', 'Top', 'Look down from above'],
+  ['side', 'Side', 'Look from the right-hand side'],
+  ['angle', '3D', 'Look from above at an angle'],
+];
+const PALETTE_W = 168;
+const PROPS_W = 240;
 const OHMS = [100, 220, 330, 470, 1000, 2200, 4700, 10_000, 47_000, 100_000];
 const POT_OHMS = [1000, 10_000, 100_000];
 const COLOURS = ['red', 'yellow', 'green', 'blue', 'white'] as const;
@@ -301,6 +337,10 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
             const l = live.current.layout;
             update({ ...l, obstacles: list });
           },
+          fixtures: (list) => {
+            const l = live.current.layout;
+            update({ ...l, fixtures: list });
+          },
           moveBreadboard: (at) => {
             const l = live.current.layout;
             update({ ...l, breadboardAt: at });
@@ -321,7 +361,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
         theme,
       );
       // The palette (left) and the properties panel (right) float over the view.
-      scene.current.setInsets(148, 240);
+      scene.current.setInsets(PALETTE_W + 16, PROPS_W + 16);
       setQuality(scene.current.getQuality());
       // Test hook: where a hole or pin is on screen, so automated tests can click it in 3D.
       (window as unknown as { __tariroBench?: unknown }).__tariroBench = {
@@ -337,6 +377,10 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
         carSonarCm: () => scene.current?.carSonarCm(),
         obstacles: () => scene.current?.obstacleList(),
         screenOfObstacle: (id: string) => scene.current?.screenOfObstacle(id),
+        fixtures: () => scene.current?.fixtureList(),
+        screenOfFixture: (id: string) => scene.current?.screenOfFixture(id),
+        armPose: (id: string) => scene.current?.armPose(id),
+        camera: () => scene.current?.cameraState(),
       };
     } catch (e) {
       // No WebGL (an old graphics driver): say so after this render instead of showing a blank area.
@@ -352,10 +396,28 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
   }, []);
 
   // The Parts list and the properties panel can be closed to see the whole bench (a robot car driving).
-  const [partsOpen, setPartsOpen] = useStoredOpen('tariro.bench.parts');
-  const [propsOpen, setPropsOpen] = useStoredOpen('tariro.bench.props');
-  // The bench centres in the room the open panels leave (the instruments take the properties panel's place).
-  useEffect(() => scene.current?.setInsets(partsOpen ? 148 : 8, instrumentsOpen ? 8 : propsOpen ? 240 : 8), [instrumentsOpen, partsOpen, propsOpen]);
+  const [partsOpen, storePartsOpen] = useStoredOpen('tariro.bench.parts');
+  const [propsOpen, storePropsOpen] = useStoredOpen('tariro.bench.props');
+  // On a phone one panel at a time: the parts list over the left, the details as a sheet at the bottom.
+  const setPartsOpen = useCallback(
+    (o: boolean) => {
+      storePartsOpen(o);
+      if (o && narrowScreen()) storePropsOpen(false);
+    },
+    [storePartsOpen, storePropsOpen],
+  );
+  const setPropsOpen = useCallback(
+    (o: boolean) => {
+      storePropsOpen(o);
+      if (o && narrowScreen()) storePartsOpen(false);
+    },
+    [storePartsOpen, storePropsOpen],
+  );
+  // The bench centres in the room the open panels leave (the instruments take the properties panel's place; a phone's sheet sits below).
+  useEffect(() => {
+    const narrow = narrowScreen();
+    scene.current?.setInsets(partsOpen && !narrow ? PALETTE_W + 16 : 8, instrumentsOpen || narrow ? 8 : propsOpen ? PROPS_W + 16 : 8);
+  }, [instrumentsOpen, partsOpen, propsOpen]);
   useEffect(() => scene.current?.setTheme(theme), [theme]);
   useEffect(() => scene.current?.setBoard(board), [board]);
   useEffect(() => scene.current?.setLayout(layout), [layout]);
@@ -465,7 +527,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
   const hasCar = !!carPart;
   const obstacleCount = layout.obstacles?.length ?? (carPart?.sonar ? 1 : 0);
   const addObstacle = (kind: Obstacle['kind']) => {
-    const list = scene.current?.obstacleList() ?? [...(layout.obstacles ?? [])];
+    const list = obstaclesOf(layout);
     let n = list.length + 1;
     while (list.some((o) => o.id === `${kind}-${n}`)) n++;
     // In front of the car where it starts, spread left, right and ahead so they do not land on each other.
@@ -476,7 +538,42 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
     const rz = CHASSIS.z - 70 - ahead - CHASSIS.z; // ahead of the bumper, in the car's frame
     const at = { x: side * Math.cos(h) + rz * Math.sin(h), z: -side * Math.sin(h) + rz * Math.cos(h) + CHASSIS.z };
     update({ ...layout, obstacles: [...list, { id: `${kind}-${n}`, kind, x: Math.round(at.x), z: Math.round(at.z), turn: Math.round((h * 180) / Math.PI) }] });
-    setNotice(`A ${kind} is on the table: drag it anywhere, even while the program runs; click it to turn it.`);
+    setNotice(`${OBSTACLE_NAMES[kind]} on the table. Drag it anywhere, even while the car drives.`);
+  };
+  /** The obstacles as they are now (a car with an ultrasonic sensor starts with a wall in front of it). */
+  const obstacleNow = (): Obstacle[] => obstaclesOf(layout);
+  const obstacle = obstacleNow().find((o) => o.id === selected);
+  const turnObstacle = (id: string) => update({ ...live.current.layout, obstacles: obstacleNow().map((o) => (o.id === id ? { ...o, turn: ((o.turn + 45 + 180) % 360) - 180 } : o)) });
+  const removeObstacle = (id: string) => {
+    update({ ...live.current.layout, obstacles: obstacleNow().filter((o) => o.id !== id) });
+    setSelected(null);
+  };
+
+  // Kits on the table: the Servo Mini Arm and PCA9685 servo driver boards.
+  const fixtures = layout.fixtures ?? [];
+  const fixture = fixtures.find((f) => f.id === selected);
+  const addFixture = (kind: Fixture['kind']) => {
+    if (fixtures.length >= 8) return setNotice('There are 8 kits on the bench already. Remove one first.');
+    const prefix = kind === 'servo-arm' ? 'arm' : 'pca';
+    let n = 1;
+    while (fixtures.some((f) => f.id === `${prefix}-${n}`)) n++;
+    const same = fixtures.filter((f) => f.kind === kind).length;
+    // To the right of the breadboard: the arm beside it, the driver board in front of the arm.
+    const at = kind === 'servo-arm' ? { x: 260 + same * 230, z: -40 } : { x: 150 + same * 80, z: 130 };
+    const id = `${prefix}-${n}`;
+    update({ ...layout, fixtures: [...fixtures, { id, kind, ...at, turn: 0, ...(kind === 'servo-arm' ? { joints: DEFAULT_ARM_JOINTS } : {}) }] });
+    setSelected(id);
+    requestAnimationFrame(() => scene.current?.resetView());
+    setNotice(
+      kind === 'servo-arm'
+        ? 'Servo arm on the bench. Its servos follow the pins the arm blocks drive (set them in Details). Drag it to move it.'
+        : 'PCA9685 driver on the bench: 16 servo channels over I²C (SDA, SCL). Drag it to move it.',
+    );
+  };
+  const patchFixture = (id: string, patch: Partial<Fixture>) => update({ ...live.current.layout, fixtures: (live.current.layout.fixtures ?? []).map((f) => (f.id === id ? { ...f, ...patch } : f)) });
+  const removeFixture = (id: string) => {
+    update({ ...live.current.layout, fixtures: (live.current.layout.fixtures ?? []).filter((f) => f.id !== id) });
+    setSelected(null);
   };
   const addPart = (kind: PlaceableKind, sensors = false) => {
     if (kind === 'chassis') {
@@ -542,7 +639,10 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
   const remove = useCallback(() => {
     const l = live.current.layout;
     if (!selected) return;
-    update({ ...l, parts: l.parts.filter((p) => p.id !== selected), wires: l.wires.filter((w) => w.id !== selected) });
+    const obstacles = obstaclesOf(l);
+    if (obstacles.some((o) => o.id === selected)) update({ ...l, obstacles: obstacles.filter((o) => o.id !== selected) });
+    else if (l.fixtures?.some((f) => f.id === selected)) update({ ...l, fixtures: l.fixtures.filter((f) => f.id !== selected) });
+    else update({ ...l, parts: l.parts.filter((p) => p.id !== selected), wires: l.wires.filter((w) => w.id !== selected) });
     setSelected(null);
   }, [selected, update]);
   /** Turn a part (or the robot car) to face another way; a part needs room for its legs there. */
@@ -561,9 +661,13 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
   const rotate = useCallback(() => {
     const l = live.current.layout;
     const p = l.parts.find((x) => x.id === selected);
+    const turn45 = (t: number) => ((t + 45 + 180) % 360) - 180;
+    const obstacles = obstaclesOf(l);
+    if (obstacles.some((o) => o.id === selected)) return update({ ...l, obstacles: obstacles.map((o) => (o.id === selected ? { ...o, turn: turn45(o.turn) } : o)) });
+    if (l.fixtures?.some((f) => f.id === selected)) return update({ ...l, fixtures: l.fixtures.map((f) => (f.id === selected ? { ...f, turn: turn45(f.turn) } : f)) });
     if (!p) return;
     setPartTurn(p.id, nextTurn(p.rotation));
-  }, [selected, setPartTurn]);
+  }, [selected, setPartTurn, update]);
   const wireLegTo = (hole: string, pin: string) => {
     const from = freeHoleInStrip(layout, hole);
     if (!from) return setNotice('Every hole in that column is taken. Move the part to a column with a free hole.');
@@ -592,6 +696,9 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === 'Delete' || e.key === 'Backspace') remove();
       else if (e.key === 'r' || e.key === 'R') rotate();
+      else if (e.key === '+' || e.key === '=') scene.current?.zoom(0.8);
+      else if (e.key === '-' || e.key === '_') scene.current?.zoom(1.25);
+      else if (e.key === '0') scene.current?.resetView();
       else if (e.key === 'w' || e.key === 'W') setMode((m) => (m.kind === 'wire' ? { kind: 'select' } : { kind: 'wire', colour: wireColourRef.current }));
       else if (e.key === 'Escape') {
         setProbeSlot(null);
@@ -636,25 +743,57 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
             <X className="icon sm" />
           </button>
         </span>
-        <button type="button" className={`bench-tool ${boardShown ? 'active' : ''}`} onClick={toggleBoard} disabled={sim.running} aria-pressed={boardShown} data-tip={boardShown ? `Put the ${boardName} away` : `Put the ${boardName} on the bench`} data-testid="bench-add-board">
-          <CircuitBoard className="icon" aria-hidden="true" />
-          <span>Board</span>
-        </button>
-        <select className="bench-board-choice" value={board.id} onChange={(e) => chooseBoard(e.target.value)} disabled={sim.running} aria-label="Which board" data-tip="Which board is on the bench (your program is for this board)" data-testid="bench-board-choice">
-          {boards.map((b) => (
-            <option key={b.id} value={b.id}>
-              {b.name.replace(/\s*\(.*\)$/, '').replace(/^Arduino\s+/, '').replace(/\s+Robotics$/, '').replace(/\s+2560$/, '')}
-            </option>
-          ))}
-        </select>
-        <button type="button" className={`bench-tool ${breadboardShown ? 'active' : ''}`} onClick={toggleBreadboard} disabled={sim.running} aria-pressed={breadboardShown} data-tip={breadboardShown ? 'Put the breadboard away (when nothing is plugged into it)' : 'Put a breadboard on the bench'} data-testid="bench-breadboard">
-          <SquareDot className="icon" aria-hidden="true" />
-          <span>Breadboard</span>
-        </button>
-        <select className="bench-board-choice" value={layout.breadboardSize ?? 'half'} onChange={(e) => setBreadboardSize(e.target.value as 'half' | 'full')} disabled={sim.running} aria-label="Breadboard size" data-tip="Half size (400 holes) or full size (830 holes)" data-testid="bench-breadboard-size">
-          <option value="half">400 holes (half)</option>
-          <option value="full">830 holes (full)</option>
-        </select>
+        <label className="bench-pick">
+          <span className="bench-pick-label">
+            <CircuitBoard className="icon" aria-hidden="true" />
+            Board
+          </span>
+          <select
+            value={boardShown ? board.id : ''}
+            onChange={(e) => {
+              const id = e.target.value;
+              if (!id) return boardShown && toggleBoard();
+              if (id === board.id) return !boardShown && toggleBoard();
+              chooseBoard(id);
+            }}
+            disabled={sim.running}
+            aria-label="Board on the bench"
+            data-tip="Which board is on the bench (your program is for this board)"
+            data-testid="bench-board-choice"
+            data-board={board.id}
+          >
+            <option value="">None</option>
+            {boards.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name.replace(/\s*\(.*\)$/, '').replace(/^Arduino\s+/, '').replace(/\s+Robotics$/, '').replace(/\s+2560$/, '')}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="bench-pick">
+          <span className="bench-pick-label">
+            <SquareDot className="icon" aria-hidden="true" />
+            Breadboard
+          </span>
+          <select
+            value={breadboardShown ? (layout.breadboardSize ?? 'half') : ''}
+            onChange={(e) => {
+              const size = e.target.value as '' | 'half' | 'full';
+              if (!size) return breadboardShown && toggleBreadboard();
+              if (!breadboardShown && size === (layout.breadboardSize ?? 'half')) return toggleBreadboard();
+              setBreadboardSize(size);
+            }}
+            disabled={sim.running}
+            aria-label="Breadboard on the bench"
+            data-tip="Half size (400 holes) or full size (830 holes)"
+            data-testid="bench-breadboard-size"
+            data-size={layout.breadboardSize ?? 'half'}
+          >
+            <option value="">None</option>
+            <option value="half">400 holes</option>
+            <option value="full">830 holes</option>
+          </select>
+        </label>
         {PALETTE_GROUPS.map(([group, items]) => (
           <Fragment key={group}>
             <span className="bench-heading">{group}</span>
@@ -690,35 +829,13 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
           <Radar className="icon" aria-hidden="true" />
           <span>Robot car with sensors</span>
         </button>
-        {hasCar && (
-          <>
-            <span className="bench-heading">Obstacles</span>
-            {(
-              [
-                ['wall', Minus, 'Wall'],
-                ['box', Box, 'Box'],
-                ['cone', CircleDot, 'Cone'],
-              ] as const
-            ).map(([kind, Icon, name]) => (
-              <button
-                key={kind}
-                type="button"
-                className="bench-tool"
-                onClick={() => addObstacle(kind)}
-                disabled={obstacleCount >= 20}
-                data-tip={`Put a ${name.toLowerCase()} on the table for the robot car to find: drag it anywhere (even while the program runs), click it to turn it`}
-                data-testid={`bench-add-obstacle-${kind}`}
-              >
-                <Icon className="icon" aria-hidden="true" />
-                <span>{name}</span>
-              </button>
-            ))}
-            <button type="button" className="bench-tool" onClick={() => scene.current && update({ ...live.current.layout, obstacles: [] })} disabled={obstacleCount === 0} data-tip="Take every obstacle off the table" data-testid="bench-clear-obstacles">
-              <Trash2 className="icon" aria-hidden="true" />
-              <span>Clear obstacles</span>
-            </button>
-          </>
-        )}
+        <span className="bench-heading">Kits</span>
+        {KITS.map(([kind, Icon, name]) => (
+          <button key={kind} type="button" className="bench-tool" onClick={() => addFixture(kind)} disabled={sim.running} data-tip={kind === 'servo-arm' ? 'Add the Servo Mini Arm: four servos, driven by the arm blocks' : 'Add a PCA9685 16-channel servo driver board'} data-testid={`bench-add-kit-${kind}`}>
+            <Icon className="icon" aria-hidden="true" />
+            <span>{name}</span>
+          </button>
+        ))}
         <span className="bench-heading">Tools</span>
         <button
           type="button"
@@ -768,17 +885,17 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
 
       <div className={`bench-top${partsOpen ? '' : ' shifted'}${propsOpen && !instrumentsOpen ? ' props-open' : ''}`} role="toolbar" aria-label="Bench">
         {sim.running ? (
-          <button type="button" className="btn small primary" onClick={sim.stop} data-testid="bench-stop">
+          <button type="button" className="btn small primary bench-run" onClick={sim.stop} data-testid="bench-stop">
             <Square className="icon sm" fill="currentColor" />
             Stop
           </button>
         ) : (
-          <button type="button" className="btn small primary" onClick={() => void sim.start()} disabled={!sim.canRun} data-tip={blocked ?? sim.problems.find((p) => p.severity === 'error' && !p.check)?.message ?? 'Run the blocks on this circuit'} data-testid="bench-run">
+          <button type="button" className="btn small primary bench-run" onClick={() => void sim.start()} disabled={!sim.canRun} data-tip={blocked ?? sim.problems.find((p) => p.severity === 'error' && !p.check)?.message ?? 'Run the blocks on this circuit'} data-testid="bench-run">
             <Play className="icon sm" fill="currentColor" />
             Run
           </button>
         )}
-        <span className="tb-sep" />
+        <span className="tb-sep bench-run-sep" />
         <button type="button" className="btn small ghost icon-only" onClick={undo} disabled={sim.running || !canUndo} aria-label="Undo" data-tip="Undo" data-keys="Ctrl+Z" data-testid="bench-undo">
           <Undo2 className="icon sm" />
         </button>
@@ -789,12 +906,6 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
         <button type="button" className="btn small ghost" onClick={buildFromBlocks} disabled={sim.running} data-tip="Lay out the parts your blocks use, with their wires" data-testid="bench-build">
           <Wand2 className="icon sm" />
           <span className="bench-top-label">Build from blocks</span>
-        </button>
-        <button type="button" className="btn small ghost icon-only" onClick={() => scene.current?.resetView()} aria-label="Reset the view" data-tip="Reset the view">
-          <Box className="icon sm" />
-        </button>
-        <button type="button" className="btn small ghost icon-only" onClick={() => scene.current?.topView()} aria-label="View from above" data-tip="View from above">
-          <Eye className="icon sm" />
         </button>
         <select
           className="bench-quality"
@@ -819,7 +930,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
             update(emptyLayout());
             setSelected(null);
           }}
-          disabled={sim.running || (layout.parts.length === 0 && layout.wires.length === 0)}
+          disabled={sim.running || (layout.parts.length === 0 && layout.wires.length === 0 && !layout.fixtures?.length)}
           aria-label="Clear the bench"
           data-tip="Clear the bench"
           data-testid="bench-clear"
@@ -827,6 +938,50 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
           <Trash2 className="icon sm" />
         </button>
       </div>
+
+      {!instrumentsOpen && (
+        <div className={`bench-view-tools${propsOpen ? ' props-open' : ''}`} role="toolbar" aria-label="View" data-testid="bench-view-tools">
+          <button type="button" className="btn small ghost icon-only" onClick={() => scene.current?.zoom(0.8)} aria-label="Zoom in" data-tip="Zoom in" data-keys="+" data-testid="bench-zoom-in">
+            <ZoomIn className="icon sm" />
+          </button>
+          <button type="button" className="btn small ghost icon-only" onClick={() => scene.current?.zoom(1.25)} aria-label="Zoom out" data-tip="Zoom out" data-keys="−" data-testid="bench-zoom-out">
+            <ZoomOut className="icon sm" />
+          </button>
+          <button type="button" className="btn small ghost icon-only" onClick={() => scene.current?.resetView()} aria-label="Fit the bench in view" data-tip="Fit everything in view" data-keys="0" data-testid="bench-view-fit">
+            <LocateFixed className="icon sm" />
+          </button>
+          <span className="bench-view-sep" />
+          {VIEWS.map(([v, label, tip]) => (
+            <button key={v} type="button" className="btn small ghost bench-view-btn" onClick={() => scene.current?.setView(v)} data-tip={tip} data-testid={`bench-view-${v}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {hasCar && (
+        <div className={`bench-obstacles${partsOpen ? '' : ' shifted'}`} role="toolbar" aria-label="Obstacles" data-testid="bench-obstacles">
+          <span className="bench-obstacles-label">Obstacles</span>
+          {OBSTACLE_KINDS.map(([kind, Icon, name]) => (
+            <button
+              key={kind}
+              type="button"
+              className="btn small ghost"
+              onClick={() => addObstacle(kind)}
+              disabled={obstacleCount >= 20}
+              aria-label={`Add a ${name.toLowerCase()}`}
+              data-tip={`Put a ${name.toLowerCase()} in front of the car. Drag it anywhere, even while the car drives`}
+              data-testid={`bench-add-obstacle-${kind}`}
+            >
+              <Icon className="icon sm" aria-hidden="true" />
+              <span className="bench-obstacles-name">{name}</span>
+            </button>
+          ))}
+          <button type="button" className="btn small ghost icon-only" onClick={() => update({ ...live.current.layout, obstacles: [] })} disabled={obstacleCount === 0} aria-label="Clear obstacles" data-tip="Take every obstacle off the table" data-testid="bench-clear-obstacles">
+            <Trash2 className="icon sm" />
+          </button>
+        </div>
+      )}
 
       {!propsOpen && !instrumentsOpen && (
         <button type="button" className="btn small bench-reopen right" onClick={() => setPropsOpen(true)} data-tip="Open the details panel" data-testid="bench-props-open">
@@ -1057,6 +1212,67 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
               </button>
             </div>
           </>
+        ) : fixture ? (
+          <>
+            <h3>{KIT_NAMES[fixture.kind]}</h3>
+            <p className="bench-muted" data-testid="bench-kit-help">
+              {fixture.kind === 'servo-arm'
+                ? 'Four servos: base, shoulder, elbow and gripper. While your program runs, each follows the pin the arm blocks drive; the sliders set where it rests.'
+                : '16-channel, 12-bit PWM driver for servos and LEDs. It talks over I²C (SDA, SCL; address 0x40) and takes servo power on V+. Drag it next to what it drives.'}
+            </p>
+            {fixture.kind === 'servo-arm' &&
+              JOINT_NAMES.map(([name, label]) => {
+                const j = (fixture.joints ?? DEFAULT_ARM_JOINTS)[name];
+                const setJoint = (patch: Partial<typeof j>) => patchFixture(fixture.id, { joints: { ...(fixture.joints ?? DEFAULT_ARM_JOINTS), [name]: { ...j, ...patch } } });
+                return (
+                  <fieldset key={name} className="bench-joint" data-testid={`bench-joint-${name}`}>
+                    <legend>{label}</legend>
+                    <label className="bench-field inline">
+                      Pin
+                      <select value={j.pin} onChange={(e) => setJoint({ pin: e.target.value })} disabled={sim.running} aria-label={`${label} servo pin`}>
+                        <option value="">Not wired</option>
+                        {board.pins.digital.map((pin) => (
+                          <option key={pin} value={String(pin)}>
+                            {pin}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="bench-field inline">
+                      <input type="range" min={0} max={180} value={j.angle} onChange={(e) => setJoint({ angle: Number(e.target.value) })} aria-label={`${label} angle`} />
+                      <span className="bench-num">{j.angle}°</span>
+                    </label>
+                  </fieldset>
+                );
+              })}
+            <div className="bench-actions">
+              <button type="button" className="btn small" onClick={() => patchFixture(fixture.id, { turn: ((fixture.turn + 45 + 180) % 360) - 180 })} data-keys="R" data-testid="bench-kit-turn">
+                <RotateCw className="icon sm" />
+                Turn 45°
+              </button>
+              <button type="button" className="btn small" onClick={() => removeFixture(fixture.id)} disabled={sim.running} data-keys="Delete" data-testid="bench-kit-remove">
+                <Trash2 className="icon sm" />
+                Remove
+              </button>
+            </div>
+          </>
+        ) : obstacle ? (
+          <>
+            <h3>{OBSTACLE_NAMES[obstacle.kind]}</h3>
+            <p className="bench-muted" data-testid="bench-obstacle-help">
+              {OBSTACLE_SIZE[obstacle.kind].w / 10} × {OBSTACLE_SIZE[obstacle.kind].d / 10} cm, {OBSTACLE_SIZE[obstacle.kind].h / 10} cm tall. Drag it anywhere on the table, even while the car drives: the ultrasonic sensor sees it at once.
+            </p>
+            <div className="bench-actions">
+              <button type="button" className="btn small" onClick={() => turnObstacle(obstacle.id)} data-keys="R" data-testid="bench-obstacle-turn">
+                <RotateCw className="icon sm" />
+                Turn 45°
+              </button>
+              <button type="button" className="btn small" onClick={() => removeObstacle(obstacle.id)} data-keys="Delete" data-testid="bench-obstacle-remove">
+                <Trash2 className="icon sm" />
+                Remove
+              </button>
+            </div>
+          </>
         ) : wire ? (
           <>
             <h3>Wire</h3>
@@ -1190,7 +1406,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
               <p className="bench-muted" data-testid="bench-empty">
                 {boardShown || breadboardShown
                   ? 'Add parts from the left, or press “Build from blocks”. Drag to move, and draw wires with the Wire tool.'
-                  : 'The bench is empty. Put a board and a breadboard on it from the list on the left, add a robot car, or press “Build from blocks”.'}
+                  : 'The bench is empty. Choose a board and a breadboard in the parts list, add a robot car or a kit, or press Build from blocks.'}
               </p>
             ) : (
               <ul className="bench-list" data-testid="bench-list">
@@ -1200,6 +1416,17 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
                       {labelOf(p.id)}
                     </button>
                     <span className="bench-muted">{reading(partState(p.id), p.kind)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {fixtures.length > 0 && (
+              <ul className="bench-list" data-testid="bench-kits">
+                {fixtures.map((f) => (
+                  <li key={f.id}>
+                    <button type="button" className="link" onClick={() => setSelected(f.id)}>
+                      {KIT_NAMES[f.kind]}
+                    </button>
                   </li>
                 ))}
               </ul>
@@ -1236,7 +1463,9 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
         {notice ??
           hover ??
           (sim.running
-            ? 'Running. Click a button to press it, or a switch to flip it.'
+            ? hasCar
+              ? 'Running. Drag obstacles into the car’s way, or add more from the Obstacles bar.'
+              : 'Running. Click a button to press it, or a switch to flip it.'
             : probeSlot
               ? 'Click the point to probe. Drag to look around; Esc cancels.'
               : mode.kind === 'wire'

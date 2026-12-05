@@ -89,7 +89,7 @@ export const WireSchema = z.object({
 /** Something on the table a robot car can meet: a wall, a box or a cone. Its centre (mm) and how far it is turned (degrees). */
 export const ObstacleSchema = z.object({
   id: z.string().regex(/^[a-z0-9-]{1,40}$/),
-  kind: z.enum(['wall', 'box', 'cone']),
+  kind: z.enum(['wall', 'box', 'cone', 'can', 'barrier']),
   x: z.number().min(-1500).max(1500),
   z: z.number().min(-1500).max(1500),
   turn: z.number().min(-360).max(360),
@@ -100,6 +100,38 @@ export const OBSTACLE_SIZE: Record<Obstacle['kind'], { w: number; d: number; h: 
   wall: { w: 360, d: 18, h: 140 },
   box: { w: 120, d: 120, h: 120 },
   cone: { w: 80, d: 80, h: 130 },
+  can: { w: 66, d: 66, h: 122 },
+  barrier: { w: 240, d: 40, h: 70 },
+};
+
+/** A servo arm joint's pin and its angle when the program is not driving it. */
+const ArmJoint = z.object({ pin: z.string().regex(/^(A?\d{1,2})?$/), angle: z.number().min(0).max(180) });
+/**
+ * A kit that stands on the table and is not plugged into the breadboard: the Servo Mini Arm (its four
+ * servos follow the board pins the arm blocks drive) or a PCA9685 16-channel servo driver board.
+ * Its centre (mm) and how far it is turned (degrees).
+ */
+export const FixtureSchema = z.object({
+  id: z.string().regex(/^[a-z0-9-]{1,40}$/),
+  kind: z.enum(['servo-arm', 'pca9685']),
+  x: z.number().min(-1500).max(1500),
+  z: z.number().min(-1500).max(1500),
+  turn: z.number().min(-360).max(360),
+  joints: z.object({ base: ArmJoint, shoulder: ArmJoint, elbow: ArmJoint, gripper: ArmJoint }).optional(),
+});
+export type Fixture = z.infer<typeof FixtureSchema>;
+export type ArmJointName = 'base' | 'shoulder' | 'elbow' | 'gripper';
+/** The arm's joints as the "robotic arm" example wires them (base 3, shoulder 5, elbow 6, gripper 10), all at 90°. */
+export const DEFAULT_ARM_JOINTS: NonNullable<Fixture['joints']> = {
+  base: { pin: '3', angle: 90 },
+  shoulder: { pin: '5', angle: 90 },
+  elbow: { pin: '6', angle: 90 },
+  gripper: { pin: '10', angle: 90 },
+};
+/** Each kit's footprint on the table (mm, before it is turned). */
+export const FIXTURE_SIZE: Record<Fixture['kind'], { w: number; d: number }> = {
+  'servo-arm': { w: 210, d: 210 },
+  pca9685: { w: 63, d: 26 },
 };
 
 export const CircuitLayoutSchema = z.object({
@@ -122,6 +154,8 @@ export const CircuitLayoutSchema = z.object({
   wires: z.array(WireSchema).max(400),
   /** Obstacles on the table for robot cars. Missing: a car with an ultrasonic sensor gets a wall 50 cm in front of it. */
   obstacles: z.array(ObstacleSchema).max(20).optional(),
+  /** Kits standing on the table: the Servo Mini Arm and PCA9685 servo driver boards. */
+  fixtures: z.array(FixtureSchema).max(8).optional(),
 });
 export type PlacedPart = z.infer<typeof PlacedPartSchema>;
 export type Wire = z.infer<typeof WireSchema>;

@@ -260,8 +260,8 @@ export function useProject(appVersion: string, thumbnailArea: () => ThumbnailAre
       setDoc((d) => {
         const { circuit: _old, ...rest } = d.project;
         void _old;
-        // An empty bench is not saved, unless the learner chose to put the board or breadboard on it (or away).
-        return { ...d, project: circuit && (circuit.parts.length || circuit.wires.length || circuit.breadboard !== undefined || circuit.board !== undefined || circuit.breadboardSize || circuit.breadboardAt || circuit.boardAt) ? { ...rest, circuit } : rest };
+        // An empty bench is not saved, unless the learner chose to put the board or breadboard on it (or away), or a kit.
+        return { ...d, project: circuit && (circuit.parts.length || circuit.wires.length || circuit.fixtures?.length || circuit.breadboard !== undefined || circuit.board !== undefined || circuit.breadboardSize || circuit.breadboardAt || circuit.boardAt) ? { ...rest, circuit } : rest };
       }),
     [],
   );

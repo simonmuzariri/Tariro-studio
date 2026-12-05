@@ -13,6 +13,12 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import {
   OBSTACLE_SIZE,
   type Obstacle,
+  type ArmJointName,
+  type Fixture,
+  DEFAULT_ARM_JOINTS,
+  FIXTURE_SIZE,
+  boardLogic,
+  nodeOfPinField,
   allHoles,
   benchConnectors,
   benchModel,
@@ -70,6 +76,8 @@ import { buildColourSensor, buildLcd, buildPump, buildSoilPot } from './tableMod
 import { buildBoardModel } from './boardModels';
 import { buildArduinoBoard } from './arduinoModel';
 import { buildSmrsBoard } from './smrsModel';
+import { buildFixture, type FixtureView } from './fixtureModels';
+import { buildWorkbench } from './workbenchModel';
 
 export type BenchMode = { kind: 'select' } | { kind: 'place'; part: PlaceableKind } | { kind: 'wire'; colour: string } | { kind: 'probe' };
 
@@ -131,7 +139,15 @@ export interface BenchEvents {
   updateWire(id: string, patch: { from?: string; to?: string; via?: Array<{ x: number; z: number }> }): void;
   /** The obstacles were moved, turned, added or removed (all of them, as they are now). */
   obstacles(list: Obstacle[]): void;
+  /** A kit on the table (the servo arm, a PCA9685) was moved (all of them, as they are now). */
+  fixtures(list: Fixture[]): void;
 }
+
+/** Which of the arm blocks' joints drives each of the Servo Mini Arm's servos (it has no wrist, joint 3). */
+const ARM_JOINT_INDEX: Record<ArmJointName, number> = { base: 0, shoulder: 1, elbow: 2, gripper: 4 };
+
+/** A named camera angle for the view buttons. */
+export type ViewPreset = 'fit' | 'front' | 'top' | 'side' | 'angle';
 
 /** What the board and breadboard are called when selected (the props panel shows them). */
 export const BOARD_ID = 'board';
@@ -195,7 +211,7 @@ export class BenchScene {
   private readonly camera = new THREE.PerspectiveCamera(32, 1, 1, 3000);
   private readonly controls: OrbitControls;
   private readonly raycaster = new THREE.Raycaster();
-  private readonly table: THREE.Mesh;
+  private readonly bench: ReturnType<typeof buildWorkbench>;
   private readonly partsRoot = new THREE.Group();
   private readonly wiresRoot = new THREE.Group();
   private readonly marker: THREE.Mesh;
@@ -223,8 +239,14 @@ export class BenchScene {
   private odo = { A: 0, B: 0, run: -1 };
   /** Obstacles on the table (walls, boxes, cones) and their models: the car's ultrasonic sensor sees them and the car stops against them. */
   private obstacles: Array<{ o: Obstacle; mesh: THREE.Object3D }> = [];
-  /** An obstacle being dragged (it can move while the program runs). */
-  private obDrag: { id: string; startX: number; startY: number; moved: boolean; grab: { dx: number; dz: number } } | null = null;
+  /** Kits standing on the table (the servo arm, PCA9685 boards), kept across layout changes so their models do not reload. */
+  private fixtures = new Map<string, { f: Fixture; view: FixtureView }>();
+  private readonly fixturesRoot = new THREE.Group();
+  private readonly armPoses = new Map<string, Record<ArmJointName, number>>();
+  /** The first layout has been drawn in full (until then every change draws everything). */
+  private built = false;
+  /** An obstacle or a kit being dragged (it can move while the program runs). */
+  private obDrag: { what: 'obstacle' | 'fixture'; id: string; startX: number; startY: number; moved: boolean; grab: { dx: number; dz: number } } | null = null;
   /** What the car's ultrasonic sensor last reported (cm), so it is only reported when it changes. */
   private sonarCm = -1;
   private place: BoardPlacement = ON_TABLE;
@@ -310,11 +332,9 @@ export class BenchScene {
     this.scene.add(key);
     this.keyLight = key;
 
-    // The table is matte: it takes only a little of the room's reflection (metal parts take all of it).
-    this.table = new THREE.Mesh(new THREE.PlaneGeometry(2400, 2400), new THREE.MeshStandardMaterial({ roughness: 0.92, envMapIntensity: 0.15 }));
-    this.table.rotation.x = -Math.PI / 2;
-    this.table.receiveShadow = true;
-    this.scene.add(this.table);
+    // A real workbench: a wooden top (its surface at y = 0) with a cutting mat, legs, a pegboard wall and the floor.
+    this.bench = buildWorkbench(theme);
+    this.scene.add(this.bench.group);
     this.setTheme(theme);
 
     // The robot car (board, chassis and its motors) can drive: they hang from a pivot at the car's centre.
@@ -326,7 +346,7 @@ export class BenchScene {
     this.carInner.add(this.boardPivot, this.carParts);
     this.carPivot.add(this.carInner);
     this.rebuildBreadboard();
-    this.scene.add(this.breadboardGroup, this.carPivot, this.partsRoot, this.wiresRoot, this.handlesRoot);
+    this.scene.add(this.breadboardGroup, this.carPivot, this.partsRoot, this.wiresRoot, this.handlesRoot, this.fixturesRoot);
     this.rebuildBoard();
 
     const ring = (colour: number) => {
@@ -378,8 +398,8 @@ export class BenchScene {
   // ───────────────────────── public controls ─────────────────────────
 
   setTheme(theme: 'dark' | 'light'): void {
-    this.scene.background = new THREE.Color(theme === 'dark' ? 0x14161b : 0xdfe3ea);
-    (this.table.material as THREE.MeshStandardMaterial).color.set(theme === 'dark' ? 0x24272f : 0xc9ced8);
+    this.scene.background = new THREE.Color(theme === 'dark' ? 0x17181b : 0xd8d4cc);
+    this.bench.setTheme(theme);
     this.requestRender();
   }
 
@@ -428,18 +448,19 @@ export class BenchScene {
   }
 
   setLayout(layout: CircuitLayout, force = false): void {
-    // Only the obstacles changed (one was dragged, added or removed): move them, nothing else is rebuilt.
-    const { obstacles: _now, ...restNow } = layout;
-    const { obstacles: _before, ...restBefore } = this.layout;
-    void _now;
-    void _before;
-    if (!force && this.obstacles.length + (layout.obstacles?.length ?? 0) > 0 && JSON.stringify(restNow) === JSON.stringify(restBefore)) {
+    // Only the obstacles or the kits changed (one was dragged, added or removed): move them, nothing else is rebuilt.
+    const { obstacles: _now, fixtures: _fNow, ...restNow } = layout;
+    const { obstacles: _before, fixtures: _fBefore, ...restBefore } = this.layout;
+    const onlyThose = JSON.stringify(restNow) === JSON.stringify(restBefore) && JSON.stringify([_now, _fNow]) !== JSON.stringify([_before, _fBefore]);
+    if (!force && this.built && onlyThose) {
       this.layout = layout;
       for (const { mesh } of this.obstacles) this.partsRoot.remove(mesh);
       this.buildObstacles();
-      this.requestRender();
+      this.syncFixtures();
+      this.applySelection();
       return;
     }
+    this.built = true;
     if (force) this.place = { ...this.place, x: Number.NaN };
     // A motor stands outside the usual view (in front of the breadboard, or beside the board on
     // its screw terminals): when the first one appears there, widen the view to show it.
@@ -482,9 +503,100 @@ export class BenchScene {
       (rides ? this.carParts : this.partsRoot).add(view.group);
     }
     this.buildObstacles();
+    this.syncFixtures();
     this.rebuildWires();
     this.applySelection();
     this.updateParts();
+  }
+
+  /** The kits on the table: new ones built, gone ones removed, every one moved to where it is now. */
+  private syncFixtures(): void {
+    const list = this.layout.fixtures ?? [];
+    for (const [id, x] of this.fixtures)
+      if (!list.some((f) => f.id === id && f.kind === x.f.kind)) {
+        this.disposeGroup(x.view.group);
+        x.view.group.removeFromParent();
+        this.fixtures.delete(id);
+      }
+    for (const f of list) {
+      let x = this.fixtures.get(f.id);
+      if (!x) {
+        const view = buildFixture(
+          f.kind,
+          () => {
+            this.applySelection();
+            this.requestRender();
+          },
+          (err: unknown) => console.warn(`The ${f.kind} model could not load`, err),
+        );
+        view.group.userData['fixtureId'] = f.id;
+        this.fixturesRoot.add(view.group);
+        x = { f, view };
+        this.fixtures.set(f.id, x);
+      }
+      x.f = { ...f };
+    }
+    this.placeFixtures();
+    this.poseArms();
+  }
+
+  private placeFixtures(): void {
+    for (const { f, view } of this.fixtures.values()) {
+      view.group.position.set(f.x, 0, f.z);
+      view.group.rotation.y = (f.turn * Math.PI) / 180;
+    }
+    this.requestRender();
+  }
+
+  /**
+   * Point each arm's servos: while the program runs, at the angle the program drives each joint's pin
+   * to (a servo pulse: 0.544 ms for 0° to 2.4 ms for 180° in a 20 ms frame); otherwise where the
+   * learner set them. A pin the program does not drive keeps its joint where it was.
+   */
+  private poseArms(): void {
+    const logic = boardLogic(this.board).volts;
+    for (const { f, view } of this.fixtures.values()) {
+      if (!view.setPose) continue;
+      const joints = f.joints ?? DEFAULT_ARM_JOINTS;
+      const pose = {} as Record<ArmJointName, number>;
+      for (const name of ['base', 'shoulder', 'elbow', 'gripper'] as const) {
+        const j = joints[name];
+        let angle = j.angle;
+        if (this.running) {
+          // The arm blocks' own joint (0 base, 1 shoulder, 2 elbow, 4 gripper), or the servo pulses on its pin.
+          const own = this.state?.parts[`arm:${ARM_JOINT_INDEX[name]}`]?.angle;
+          const node = j.pin ? nodeOfPinField(this.board, j.pin) : undefined;
+          const pin = node ? this.state?.pins[node] : undefined;
+          if (own !== undefined) angle = own;
+          else if (pin && (pin.mode === 'servo' || pin.mode === 'pwm')) {
+            const ms = (pin.volts / logic) * 20;
+            if (ms >= 0.4 && ms <= 2.6) angle = Math.min(Math.max(((ms - 0.544) / (2.4 - 0.544)) * 180, 0), 180);
+          }
+        }
+        pose[name] = Math.round(angle);
+      }
+      this.armPoses.set(f.id, pose);
+      view.setPose(pose);
+    }
+  }
+
+  /** Where each arm's servos point now (for tests). */
+  armPose(id: string): Record<ArmJointName, number> | undefined {
+    return this.armPoses.get(id);
+  }
+
+  /** The kits on the table (for tests). */
+  fixtureList(): Fixture[] {
+    return [...this.fixtures.values()].map((x) => ({ ...x.f }));
+  }
+
+  /** Where a kit is on screen (for tests). */
+  screenOfFixture(id: string): { x: number; y: number } | undefined {
+    const x = this.fixtures.get(id);
+    if (!x) return undefined;
+    const p = this.screenOfPoint(new THREE.Vector3(x.f.x, 20, x.f.z));
+    const r = this.renderer.domElement.getBoundingClientRect();
+    return { x: r.left + p.x, y: r.top + p.y };
   }
 
   /** Draw instrument probes: a coloured tip on each point, with its lead rising out of the bench. */
@@ -533,16 +645,22 @@ export class BenchScene {
   resetView(): void {
     // Frames the breadboard and the whole board behind it; with a motor, also the motor in front.
     // A robot car drives far across the table: the view may pull back to follow it and its obstacles.
-    this.controls.maxDistance = this.layout.parts.some((p) => p.kind === 'chassis') ? 2400 : 520;
-    const obstacles = this.layout.parts.some((p) => p.kind === 'chassis') ? this.obstacleList() : [];
+    this.controls.maxDistance = this.layout.parts.some((p) => p.kind === 'chassis') ? 2400 : 1200;
+    const car = this.layout.parts.some((p) => p.kind === 'chassis');
+    // Each thing's corners: its centre and half its size (a kit is as wide as its footprint).
+    const half = (w: number, d: number) => Math.max(w, d) / 2;
+    const obstacles = [
+      ...(car ? this.obstacleList().map((o) => ({ x: o.x, z: o.z, r: half(OBSTACLE_SIZE[o.kind].w, OBSTACLE_SIZE[o.kind].d) })) : []),
+      ...(this.layout.fixtures ?? []).map((f) => ({ x: f.x, z: f.z, r: half(FIXTURE_SIZE[f.kind].w, FIXTURE_SIZE[f.kind].d) })),
+    ];
     if (obstacles.length) {
-      // The robot car and the obstacles around it, all in view: the middle of them all, from far enough back.
-      const xs = [0, ...obstacles.map((o) => o.x)];
-      const zs = [CHASSIS.z + 120, ...obstacles.map((o) => o.z)];
+      // The robot car (or the breadboard), the obstacles and the kits around it, all in view: the middle of them all, from far enough back.
+      const xs = [car ? 0 : -90, 90, ...obstacles.flatMap((o) => [o.x - o.r, o.x + o.r])];
+      const zs = [car ? CHASSIS.z + 120 : -60, ...obstacles.flatMap((o) => [o.z - o.r, o.z + o.r])];
       const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
       const cz = (Math.min(...zs) + Math.max(...zs)) / 2;
-      const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)) + 300;
-      const dist = Math.max(480, span * 1.45);
+      const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)) + (car ? 300 : 120);
+      const dist = Math.max(car ? 480 : 300, span * 1.45);
       this.camera.position.set(cx, dist * 0.78, cz + dist * 0.62);
       this.controls.target.set(cx, 20, cz);
     } else if (this.layout.parts.some((p) => p.kind === 'chassis')) {
@@ -570,9 +688,36 @@ export class BenchScene {
     this.requestRender();
   }
 
+  /** Where the camera is and how far from what it looks at (for tests). */
+  cameraState(): { distance: number; y: number; x: number; z: number } {
+    const p = this.camera.position;
+    return { distance: Math.round(p.distanceTo(this.controls.target)), x: Math.round(p.x - this.controls.target.x), y: Math.round(p.y - this.controls.target.y), z: Math.round(p.z - this.controls.target.z) };
+  }
+
   topView(): void {
-    this.camera.position.set(0, 320, -29);
-    this.controls.target.set(0, 0, -30);
+    this.setView('top');
+  }
+
+  /** Move closer (factor < 1) or further away (factor > 1), towards what the view is centred on. */
+  zoom(factor: number): void {
+    const off = this.camera.position.clone().sub(this.controls.target);
+    const len = Math.min(Math.max(off.length() * factor, this.controls.minDistance), this.controls.maxDistance);
+    this.camera.position.copy(this.controls.target).add(off.setLength(len));
+    this.controls.update();
+    this.requestRender();
+  }
+
+  /** Look at what the view is centred on from the front, from above, from the side or at an angle; 'fit' frames the bench again. */
+  setView(preset: ViewPreset): void {
+    if (preset === 'fit') return this.resetView();
+    const dirs: Record<Exclude<ViewPreset, 'fit'>, THREE.Vector3> = {
+      front: new THREE.Vector3(0, 0.32, 1),
+      top: new THREE.Vector3(0, 1, 0.02),
+      side: new THREE.Vector3(1, 0.36, 0),
+      angle: new THREE.Vector3(0.75, 0.95, 0.85),
+    };
+    const dist = this.camera.position.distanceTo(this.controls.target);
+    this.camera.position.copy(this.controls.target).add(dirs[preset].normalize().multiplyScalar(dist));
     this.controls.update();
     this.requestRender();
   }
@@ -706,12 +851,7 @@ export class BenchScene {
 
   /** The obstacles on the table: the layout's, or (a car with an ultrasonic sensor, none chosen yet) a wall 50 cm in front of it. */
   obstacleList(): Obstacle[] {
-    if (this.layout.obstacles) return this.layout.obstacles.map((o) => ({ ...o }));
-    const car = this.layout.parts.find((q) => q.kind === 'chassis');
-    if (!car?.sonar) return [];
-    const h = this.homeHeading();
-    const ahead = CAR_FRONT - WALL_GAP - OBSTACLE_SIZE.wall.d / 2; // the wall's middle, in the car's frame at its start (−z is ahead)
-    return [{ id: 'wall', kind: 'wall', x: Math.round(ahead * Math.sin(h)), z: Math.round(ahead * Math.cos(h) + CHASSIS.z), turn: Math.round((h * 180) / Math.PI) }];
+    return obstaclesOf(this.layout);
   }
 
   private buildObstacles(): void {
@@ -1615,7 +1755,14 @@ export class BenchScene {
       this.selectionBox = undefined;
     }
     const view = this.selected ? this.views.get(this.selected) : undefined;
-    const whole = this.selected === BOARD_ID && this.boardRoot.visible ? this.boardPivot : this.selected === BREADBOARD_ID && this.breadboardGroup.visible ? this.breadboardGroup : undefined;
+    const whole =
+      this.selected === BOARD_ID && this.boardRoot.visible
+        ? this.boardPivot
+        : this.selected === BREADBOARD_ID && this.breadboardGroup.visible
+          ? this.breadboardGroup
+          : this.selected
+            ? (this.fixtures.get(this.selected)?.view.group ?? this.obstacles.find((x) => x.o.id === this.selected)?.mesh)
+            : undefined;
     if (whole) {
       this.scene.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(whole);
@@ -1726,6 +1873,7 @@ export class BenchScene {
   }
 
   private updateParts(): void {
+    this.poseArms();
     let anim = false;
     for (const [id, v] of this.views) {
       const s = this.state?.parts[id];
@@ -1791,14 +1939,15 @@ export class BenchScene {
     return nearestHole(local.x, local.z, undefined, this.bb.cols);
   }
 
-  /** The obstacle under the pointer, if any. */
-  private obstacleAt(e: PointerEvent): string | undefined {
-    if (!this.obstacles.length) return undefined;
+  /** The obstacle or kit under the pointer, if any. */
+  private tableObjectAt(e: PointerEvent): { what: 'obstacle' | 'fixture'; id: string } | undefined {
+    if (!this.obstacles.length && !this.fixtures.size) return undefined;
     this.raycaster.setFromCamera(this.ndc(e), this.camera);
-    const hit = this.raycaster.intersectObjects(this.obstacles.map((x) => x.mesh), true)[0];
+    const hit = this.raycaster.intersectObjects([...this.obstacles.map((x) => x.mesh), this.fixturesRoot], true)[0];
     let o: THREE.Object3D | null = hit?.object ?? null;
     while (o) {
-      if (o.userData['obstacleId']) return o.userData['obstacleId'] as string;
+      if (o.userData['obstacleId']) return { what: 'obstacle', id: o.userData['obstacleId'] as string };
+      if (o.userData['fixtureId']) return { what: 'fixture', id: o.userData['fixtureId'] as string };
       o = o.parent;
     }
     return undefined;
@@ -1919,16 +2068,16 @@ export class BenchScene {
 
   private onDown = (e: PointerEvent): void => {
     if (e.button !== 0) return;
-    // An obstacle: drag it anywhere on the table (even while the program runs), or click to turn it.
-    const obstacleId = this.mode.kind === 'select' ? this.obstacleAt(e) : undefined;
-    if (obstacleId) {
-      const ob = this.obstacles.find((x) => x.o.id === obstacleId)!;
+    // An obstacle or a kit: drag it anywhere on the table (even while the program runs), or click to pick it.
+    const at = this.mode.kind === 'select' ? this.tableObjectAt(e) : undefined;
+    if (at) {
+      const now = at.what === 'obstacle' ? this.obstacles.find((x) => x.o.id === at.id)?.o : this.fixtures.get(at.id)?.f;
       const p = this.tablePoint(e);
-      if (p) {
-        this.obDrag = { id: obstacleId, startX: e.clientX, startY: e.clientY, moved: false, grab: { dx: p.x - ob.o.x, dz: p.z - ob.o.z } };
+      if (now && p) {
+        this.obDrag = { what: at.what, id: at.id, startX: e.clientX, startY: e.clientY, moved: false, grab: { dx: p.x - now.x, dz: p.z - now.z } };
         this.controls.enabled = false;
         this.renderer.domElement.setPointerCapture(e.pointerId);
-        this.events.hover('Obstacle: drag it anywhere on the table; click it to turn it.');
+        this.events.hover(at.what === 'obstacle' ? 'Obstacle: drag it anywhere on the table, even while the car drives.' : 'Drag it anywhere on the table.');
         return;
       }
     }
@@ -2012,13 +2161,16 @@ export class BenchScene {
       if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) > 4) d.moved = true;
       if (!d.moved) return;
       const p = this.tablePoint(e);
-      const ob = this.obstacles.find((x) => x.o.id === d.id);
-      if (!p || !ob) return;
-      ob.o.x = Math.round(Math.min(Math.max(p.x - d.grab.dx, -1400), 1400));
-      ob.o.z = Math.round(Math.min(Math.max(p.z - d.grab.dz, -1400), 1400));
-      this.placeObstacles();
-      // The sensor hears it move at once.
-      this.reportSonar();
+      const now = d.what === 'obstacle' ? this.obstacles.find((x) => x.o.id === d.id)?.o : this.fixtures.get(d.id)?.f;
+      if (!p || !now) return;
+      now.x = Math.round(Math.min(Math.max(p.x - d.grab.dx, -1350), 1350));
+      now.z = Math.round(Math.min(Math.max(p.z - d.grab.dz, -1200), 1100));
+      if (d.what === 'obstacle') {
+        this.placeObstacles();
+        // The sensor hears it move at once.
+        this.reportSonar();
+      } else this.placeFixtures();
+      if (this.selected === d.id) this.applySelection();
       this.requestRender();
       return;
     }
@@ -2138,12 +2290,18 @@ export class BenchScene {
       const d = this.obDrag;
       this.obDrag = null;
       if (this.renderer.domElement.hasPointerCapture(e.pointerId)) this.renderer.domElement.releasePointerCapture(e.pointerId);
-      const ob = this.obstacles.find((x) => x.o.id === d.id);
-      if (ob && !d.moved) ob.o.turn = ((ob.o.turn + 45 + 180) % 360) - 180; // a click turns it
-      this.placeObstacles();
-      this.reportSonar();
+      this.events.hover(null);
+      // A click picks it (its details show its turn and remove buttons); a drag puts it down.
+      if (!d.moved) {
+        this.events.select(d.id);
+        return;
+      }
+      if (d.what === 'obstacle') {
+        this.placeObstacles();
+        this.reportSonar();
+        this.events.obstacles(this.obstacles.map((x) => ({ ...x.o })));
+      } else this.events.fixtures(this.fixtureList());
       this.requestRender();
-      this.events.obstacles(this.obstacles.map((x) => ({ ...x.o })));
       return;
     }
     if (this.wireDrag) {
@@ -2318,6 +2476,43 @@ function buildObstacle(kind: Obstacle['kind']): THREE.Group {
     const tape = new THREE.Mesh(new THREE.BoxGeometry(size.w + 0.6, 2, 34), new THREE.MeshStandardMaterial({ color: 0xe9d9b8, roughness: 0.6 }));
     tape.position.y = size.h + 0.2;
     g.add(m, tape);
+  } else if (kind === 'can') {
+    // A drinks can: a painted aluminium body, bare metal rims.
+    const body = shadow(new THREE.Mesh(new THREE.CylinderGeometry(size.w / 2, size.w / 2, size.h - 12, 32), new THREE.MeshStandardMaterial({ color: 0xc62828, metalness: 0.6, roughness: 0.35 })));
+    body.position.y = size.h / 2;
+    const rim = new THREE.MeshStandardMaterial({ color: 0xc9ccd1, metalness: 1, roughness: 0.3 });
+    const top = shadow(new THREE.Mesh(new THREE.CylinderGeometry(size.w / 2 - 6, size.w / 2, 6, 32), rim));
+    top.position.y = size.h - 3;
+    const bottom = shadow(new THREE.Mesh(new THREE.CylinderGeometry(size.w / 2, size.w / 2 - 6, 6, 32), rim));
+    bottom.position.y = 3;
+    g.add(body, top, bottom);
+  } else if (kind === 'barrier') {
+    // A low road barrier: a striped board on two feet.
+    const stripes = document.createElement('canvas');
+    stripes.width = 256;
+    stripes.height = 64;
+    const c = stripes.getContext('2d')!;
+    c.fillStyle = '#f5f5f5';
+    c.fillRect(0, 0, 256, 64);
+    c.fillStyle = '#d32f2f';
+    for (let x = -64; x < 256; x += 64) {
+      c.beginPath();
+      c.moveTo(x, 64);
+      c.lineTo(x + 32, 0);
+      c.lineTo(x + 64, 0);
+      c.lineTo(x + 32, 64);
+      c.fill();
+    }
+    const tex = new THREE.CanvasTexture(stripes);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const board = shadow(new THREE.Mesh(new THREE.BoxGeometry(size.w, size.h - 20, 10), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 })));
+    board.position.y = 20 + (size.h - 20) / 2;
+    g.add(board);
+    for (const x of [-size.w / 2 + 25, size.w / 2 - 25]) {
+      const foot = shadow(new THREE.Mesh(new THREE.BoxGeometry(18, 20, size.d), new THREE.MeshStandardMaterial({ color: 0x37474f, roughness: 0.8 })));
+      foot.position.set(x, 10, 0);
+      g.add(foot);
+    }
   } else {
     const base = shadow(new THREE.Mesh(new THREE.BoxGeometry(size.w, 6, size.d), new THREE.MeshStandardMaterial({ color: 0xff6a10, roughness: 0.7 })));
     base.position.y = 3;
@@ -2328,4 +2523,14 @@ function buildObstacle(kind: Obstacle['kind']): THREE.Group {
     g.add(base, cone, band);
   }
   return g;
+}
+
+/** The obstacles on the table: the layout's, or (a car with an ultrasonic sensor, none chosen yet) a wall 50 cm in front of it. */
+export function obstaclesOf(layout: CircuitLayout): Obstacle[] {
+  if (layout.obstacles) return layout.obstacles.map((o) => ({ ...o }));
+  const car = layout.parts.find((q) => q.kind === 'chassis');
+  if (!car?.sonar) return [];
+  const h = (car.rotation * Math.PI) / 180;
+  const ahead = CAR_FRONT - WALL_GAP - OBSTACLE_SIZE.wall.d / 2; // the wall's middle, in the car's frame at its start (−z is ahead)
+  return [{ id: 'wall', kind: 'wall', x: Math.round(ahead * Math.sin(h)), z: Math.round(ahead * Math.cos(h) + CHASSIS.z), turn: Math.round((h * 180) / Math.PI) }];
 }

@@ -541,29 +541,57 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 .bench-view { position: absolute; inset: 0; }
 .bench-canvas { display: block; outline: none; touch-action: none; }
 .bench-failed { position: absolute; inset: auto 24px 60px 24px; display: flex; gap: var(--s2); padding: var(--s3); border-radius: var(--r-md); background: var(--warn-bg); color: var(--warn-text); }
-.bench-palette { position: absolute; top: var(--s2); left: var(--s2); bottom: 44px; width: 132px; display: flex; flex-direction: column; gap: 4px; padding: var(--s2); overflow: auto; border-radius: var(--r-lg); background: color-mix(in srgb, var(--surface-1) 92%, transparent); border: 1px solid var(--border-strong); box-shadow: var(--shadow-2); backdrop-filter: blur(6px); }
-.bench-heading { margin: 4px 4px 2px; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
-.bench-tool { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 4px 6px; border-radius: var(--r-md); color: var(--text-2); font-size: var(--fs-sm); font-weight: 600; cursor: pointer; transition: background var(--t-fast), color var(--t-fast); }
+/*
+ * Quiet chrome over the bench (unslop): solid panels from the surface ramp and one hairline, icons in
+ * their text colour, Tariro red only for Run and what is selected. The parts list on the left, the
+ * details on the right (a sheet at the bottom on a phone), the bench's toolbar along the top, the view
+ * buttons down the right edge and, with a robot car, the obstacles bar along the bottom.
+ */
+.bench { container-type: inline-size; }
+.bench-palette, .bench-top, .bench-props, .bench-view-tools, .bench-obstacles { background: var(--surface-1); border: 1px solid var(--border-strong); box-shadow: var(--shadow-2); }
+.bench-palette { position: absolute; top: 8px; left: 8px; bottom: 52px; width: 168px; display: flex; flex-direction: column; gap: 2px; padding: 8px; overflow: auto; border-radius: var(--r-lg); }
+.bench-heading { margin: 12px 8px 4px; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
+.bench-heading-row { display: flex; align-items: center; justify-content: space-between; margin-top: 0; }
+.bench-heading-row .btn { margin: -4px -4px -4px 0; }
+.bench-tool { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 8px; border-radius: var(--r-sm); color: var(--text-2); font-size: var(--fs-sm); font-weight: 500; cursor: pointer; transition: background-color var(--t-fast), color var(--t-fast); }
+.bench-tool span { line-height: 1.2; }
+.bench-tool .icon, .bench-pick-label .icon { width: 16px; height: 16px; flex: none; color: var(--muted); transition: color var(--t-fast); }
 .bench-tool:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
-.bench-tool:hover:not(:disabled) .icon { transform: scale(1.1); }
-.bench-tool .icon { transition: transform var(--t-fast); color: var(--brand-text); }
-.bench-tool.active { background: var(--brand); color: #fff; }
-.bench-tool.active .icon { color: #fff; }
+.bench-tool:hover:not(:disabled) .icon { color: var(--text-2); }
+.bench-tool.active { background: var(--surface-3); color: var(--text); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.bench-tool.active .icon { color: var(--brand-text); }
 .bench-tool:disabled { opacity: 0.45; cursor: not-allowed; }
 .bench-tool:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+/* Board and breadboard: what is on the bench, one choice each ("None" puts it away). */
+.bench-pick { display: grid; gap: 4px; padding: 4px 8px 8px; }
+.bench-pick-label { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: var(--fs-sm); font-weight: 500; }
+.bench-pick select { width: 100%; height: 28px; padding: 0 4px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--surface-0); color: var(--text); font: 500 var(--fs-sm) var(--font-ui); }
 .sim-traffic { display: inline-flex; flex-direction: column; gap: 2px; padding: 4px; border-radius: 6px; background: #1d1f24; }
 .sim-traffic .sim-led { width: 10px; height: 10px; }
 .sim-swatch { display: inline-block; width: 22px; height: 22px; border-radius: 5px; border: 1px solid var(--border-strong); }
 .sim-lcd { display: inline-block; white-space: pre; font: 600 12px/1.2 ui-monospace, 'DejaVu Sans Mono', monospace; background: #2a62c9; color: #f2f6ff; padding: 4px 4px; border-radius: 3px; }
-.bench-swatches { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; }
 .swatch { all: unset; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--border-strong); cursor: pointer; }
 .swatch.on { border-color: var(--text); box-shadow: 0 0 0 2px var(--brand); }
-.bench-top { position: absolute; top: var(--s2); left: 148px; display: flex; align-items: center; gap: 4px; padding: 4px; border-radius: var(--r-lg); background: color-mix(in srgb, var(--surface-1) 92%, transparent); border: 1px solid var(--border-strong); box-shadow: var(--shadow-2); backdrop-filter: blur(6px); }
+.bench-top { --bt-left: 184px; --bt-right: 112px; position: absolute; top: 8px; left: var(--bt-left); max-width: calc(100% - var(--bt-left) - var(--bt-right)); display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; padding: 4px; overflow-x: auto; scrollbar-width: none; border-radius: var(--r-lg); }
+.bench-top::-webkit-scrollbar { display: none; }
+.bench-top > * { flex: none; }
+.bench-top.shifted { --bt-left: 104px; }
+.bench-top.props-open { --bt-right: 264px; }
+.bench-top .tb-sep { width: 1px; height: 16px; margin: 0 4px; background: var(--border-strong); }
 .bench-top .btn[aria-pressed="true"] { background: var(--brand-soft); color: var(--brand-text); }
-.bench-top.shifted { left: 104px; }
-/* Never under the Properties panel (260 px wide, on the right): wrap onto a second row instead. */
-.bench-heading-row { display: flex; align-items: center; justify-content: space-between; }
-.bench-heading-row .btn { margin: -4px -4px -4px 0; }
+/* Zoom and the four views, down the right edge (beside the details panel when it is open). */
+.bench-view-tools { position: absolute; top: 52px; right: 8px; display: flex; flex-direction: column; align-items: stretch; gap: 2px; padding: 4px; border-radius: var(--r-lg); }
+.bench-view-tools.props-open { top: 8px; right: 264px; }
+.bench-view-tools .btn.icon-only { align-self: center; }
+.bench-view-btn { justify-content: center; min-width: 40px; padding: 0 6px; }
+.bench-view-sep { height: 1px; margin: 4px 2px; background: var(--border-strong); }
+/* With a robot car: put obstacles in its way, also while it drives. */
+.bench-obstacles { position: absolute; left: 184px; bottom: 52px; max-width: calc(100% - 184px - 72px); display: flex; align-items: center; gap: 2px; padding: 4px; overflow-x: auto; scrollbar-width: none; border-radius: var(--r-lg); }
+.bench-obstacles::-webkit-scrollbar { display: none; }
+.bench-obstacles > * { flex: none; }
+.bench-obstacles.shifted { left: 8px; max-width: calc(100% - 80px); }
+.bench-obstacles-label { padding: 0 8px 0 4px; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
+.bench-obstacles .btn { gap: 6px; }
 .bench-reopen { position: absolute; top: var(--s2); z-index: 2; box-shadow: var(--shadow-2); }
 .bench-reopen.left { left: var(--s2); }
 .bench-reopen.right { right: var(--s2); }
@@ -571,8 +599,14 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 .bench-props > h3 { padding-right: 28px; }
 .icon.flip { transform: scaleX(-1); }
 .bench-props[hidden] { display: none; }
-.bench-props { position: absolute; top: var(--s2); right: var(--s2); bottom: 44px; width: 224px; display: flex; flex-direction: column; gap: var(--s2); padding: var(--s2) var(--s3); overflow: auto; border-radius: var(--r-lg); background: color-mix(in srgb, var(--surface-1) 94%, transparent); border: 1px solid var(--border-strong); box-shadow: var(--shadow-2); backdrop-filter: blur(6px); font-size: var(--fs-sm); }
-.bench-props h3 { margin: 0; font-size: var(--fs-lg); }
+.bench-props { position: absolute; top: 8px; right: 8px; bottom: 52px; width: 240px; display: flex; flex-direction: column; gap: 8px; padding: 12px; overflow: auto; border-radius: var(--r-lg); font-size: var(--fs-sm); }
+.bench-props h3 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
+/* The servo arm's joints: the pin each servo is on and where it rests. */
+.bench-joint { display: grid; gap: 4px; margin: 0; padding: 4px 8px 8px; border: 1px solid var(--border); border-radius: var(--r-md); }
+.bench-joint legend { padding: 0 4px; font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
+.bench-joint .bench-field.inline { display: flex; font-weight: 500; }
+.bench-joint input[type='range'] { flex: 1; min-width: 0; accent-color: var(--brand); }
+.bench-num { min-width: 36px; text-align: right; font-variant-numeric: tabular-nums; color: var(--text); }
 .bench-muted { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
 .bench-field { display: grid; gap: 4px; color: var(--text-2); font-weight: 600; }
 .bench-swatches { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -588,7 +622,7 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 .bench-list .link { color: var(--text); font-weight: 600; }
 .bench-actions { display: flex; gap: 6px; }
 .bench-props .sim-meters { grid-template-columns: 1fr 1fr; }
-.bench-hint { position: absolute; left: var(--s3); right: var(--s3); bottom: var(--s3); margin: 0; padding: 8px 12px; border-radius: var(--r-md); background: color-mix(in srgb, var(--surface-1) 92%, transparent); border: 1px solid var(--border); color: var(--text-2); font-size: var(--fs-sm); pointer-events: none; }
+.bench-hint { position: absolute; left: 8px; right: 8px; bottom: 8px; margin: 0; padding: 8px 12px; border-radius: var(--r-md); background: var(--surface-1); border: 1px solid var(--border); color: var(--text-2); font-size: var(--fs-sm); line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 .sim-source { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); margin: 0; font-size: var(--fs-sm); color: var(--text-2); }
 .sim-problem.error { background: var(--danger-bg); color: var(--danger-text); }
 .sim-problem.error .icon { color: var(--danger); }
@@ -596,7 +630,7 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 .sim-resistor { width: 26px; height: 8px; border-radius: 4px; background: linear-gradient(90deg, #e2c79a 0 18%, #d81b1b 18% 28%, #e2c79a 28% 38%, #d81b1b 38% 48%, #e2c79a 48% 58%, #7a3b12 58% 68%, #e2c79a 68% 80%, #c9a227 80% 88%, #e2c79a 88%); box-shadow: inset 0 -2px 2px #0003; }
 
 /* ───────── instruments ───────── */
-.instruments { position: absolute; left: 172px; right: 284px; bottom: 56px; max-height: calc(100% - 130px); display: flex; flex-direction: column; gap: var(--s2); padding: var(--s2) var(--s3) var(--s3); overflow: auto; border-radius: var(--r-lg); background: color-mix(in srgb, var(--surface-1) 96%, transparent); border: 1px solid var(--border-strong); box-shadow: var(--shadow-3); backdrop-filter: blur(8px); font-size: var(--fs-sm); }
+.instruments { position: absolute; left: 184px; right: 264px; bottom: 56px; max-height: calc(100% - 130px); display: flex; flex-direction: column; gap: var(--s2); padding: var(--s2) var(--s3) var(--s3); overflow: auto; border-radius: var(--r-lg); background: color-mix(in srgb, var(--surface-1) 96%, transparent); border: 1px solid var(--border-strong); box-shadow: var(--shadow-3); backdrop-filter: blur(8px); font-size: var(--fs-sm); }
 .inst-head { display: flex; align-items: center; gap: var(--s2); }
 .inst-head .btn { margin-left: auto; }
 .inst-placing { color: var(--warn-text); font-weight: 600; animation: fade-in var(--t-med); }
@@ -1057,8 +1091,6 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 .diagnose-causes li p { margin: 4px 0 0; font-size: var(--fs-sm); }
 .diagnose-causes li .btn { margin-top: 6px; }
 .problems-bar { display: flex; justify-content: flex-end; padding: 4px 8px 0; }
-/* The board picker under the Board tool in the workbench's list. */
-.bench-board-choice { margin: 0 4px 6px 8px; width: calc(100% - 12px); padding: 4px 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-0); color: var(--text); font-size: var(--fs-sm); font-weight: 600; }
 
 /* Horizontal / Vertical / Turn for every component on the workbench. */
 .bench-orient { display: flex; flex-direction: column; gap: 4px; width: 100%; }
@@ -1352,12 +1384,6 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 .ai-helper-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
 /* ───────── Compact pass (unslop): a denser IDE, nothing cut off on a 1366 px laptop ───────── */
-.bench-tool .icon { width: 15px; height: 15px; flex: none; }
-.bench-tool { font-size: 12px; }
-/* Names wrap onto a second line in the slim panel rather than lose letters. */
-.bench-tool span { white-space: normal; line-height: 1.15; overflow-wrap: break-word; hyphens: auto; }
-.bench-heading { margin: 6px 4px 0; }
-.bench-props h3 { margin: 0; font-size: var(--fs-md); }
 .toolbar .btn, .toolbar .picker, .toolbar .file-menu > .btn { height: 30px; }
 .toolbar .btn.icon-only { width: 30px; }
 .toolbar .segmented { height: 32px; padding: 3px; }
@@ -1412,29 +1438,26 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 .pane-header .pane-hint { flex: 0 1 auto; min-width: 0; overflow: hidden; }
 
 /*
- * The bench's toolbar (unslop): always one row. Its room is what the open panels leave (the parts
- * list or its "Parts" button on the left, the details panel or its "Details" button on the right);
- * if that is not enough it scrolls sideways rather than wrapping into a column.
+ * A narrow bench (a phone, or a small window): one panel at a time. The parts list slides over the
+ * left, the details become a sheet along the bottom, the toolbar takes its own row under the Parts and
+ * Details buttons and keeps only its icons (their tooltips stay).
  */
-.bench { container-type: inline-size; }
-.bench-top { --bt-left: 148px; --bt-right: 112px; flex-wrap: nowrap; max-width: calc(100% - var(--bt-left) - var(--bt-right)); overflow-x: auto; scrollbar-width: none; }
-.bench-top::-webkit-scrollbar { display: none; }
-.bench-top.shifted { --bt-left: 104px; }
-.bench-top.props-open { --bt-right: 240px; }
-.bench-top > * { flex: none; }
-.bench-top .tb-sep { width: 1px; height: 18px; margin: 0 2px; background: var(--border-strong); }
-.bench-top .bench-quality { height: 28px; }
-/* A narrow bench (a phone, or a small window): words go (tooltips stay), and the bar takes its own
-   row under the "Parts" and "Details" buttons, beside the side panels when they are open. */
 @container (max-width: 760px) {
-  .bench-top-label { display: none; }
+  .bench-palette { width: min(240px, calc(100% - 16px)); z-index: 3; }
+  .bench-props { top: auto; left: 8px; right: 8px; bottom: 8px; width: auto; max-height: 55%; z-index: 3; }
+  .bench-top-label, .bench-obstacles-label { display: none; }
   .bench-top .btn.small:not(.primary) { width: 28px; padding: 0; }
-  .bench-top .bench-quality { width: 68px; padding: 0 2px; }
   .bench-top .btn.small.primary { padding: 0 10px; }
-  .bench-top, .bench-top.shifted { --bt-right: 8px; top: 48px; left: var(--bt-left); }
-  .bench-top.shifted { --bt-left: var(--s2); }
-  .bench-top.props-open { --bt-right: 240px; }
+  .bench-top .bench-quality { width: 68px; padding: 0 2px; }
+  .bench-top, .bench-top.shifted, .bench-top.props-open { --bt-left: 8px; --bt-right: 8px; top: 52px; }
   .bench-top .tb-sep { display: none; }
+  .bench-view-tools, .bench-view-tools.props-open { top: 108px; right: 8px; }
+  .bench-obstacles, .bench-obstacles.shifted { left: 8px; max-width: calc(100% - 16px); }
+  .bench:has(.bench-props:not([hidden])) :is(.bench-view-tools, .bench-obstacles, .bench-hint) { display: none; }
+}
+/* A phone has Run under the thumb (the bar at the bottom): the bench does not show a second one. */
+@media (max-width: 760px) {
+  .shell:has(.phone-tabs:not([hidden])) :is(.bench-run, .bench-run-sep) { display: none; }
 }
 
 /* ───────── Start-up animation (Splash.tsx) ─────────
