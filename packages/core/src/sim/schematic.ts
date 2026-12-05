@@ -129,6 +129,7 @@ function legsOf(p: Part): Array<[string, string]> {
         ['GND', p.gnd],
       ];
     case 'lcd':
+    case 'pca9685':
       return [
         ['GND', p.gnd],
         ['VCC', p.vcc],

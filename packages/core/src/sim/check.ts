@@ -59,6 +59,8 @@ function legsOf(p: Part): Record<string, string> {
       return { red: p.r, yellow: p.y, green: p.g, gnd: p.gnd };
     case 'lcd':
       return { gnd: p.gnd, vcc: p.vcc, sda: p.sda, scl: p.scl };
+    case 'pca9685':
+      return { gnd: p.gnd, vcc: p.vcc, sda: p.sda, scl: p.scl };
     case 'soil-moisture':
       return { vcc: p.vcc, gnd: p.gnd, do: p.dout, ao: p.aout };
     case 'colour-sensor':

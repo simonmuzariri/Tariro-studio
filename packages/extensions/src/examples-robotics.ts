@@ -4,7 +4,7 @@
  * they list. Pin choices follow the rule the encoder blocks enforce: channel A on an interrupt
  * pin (2 and 3 on Uno-type boards).
  */
-import type { BlockJson } from '@tariro-studio/core';
+import { PCA_ARM_JOINTS, type BlockJson } from '@tariro-studio/core';
 import type { ExampleProject } from './examples.js';
 import { block, forever, n, program, set, t, v, wait, workspace } from './build.js';
 
@@ -206,4 +206,46 @@ const armPickPlace: ExampleProject = {
   ]),
 };
 
-export const ROBOTICS_EXAMPLES: ExampleProject[] = [encoderSpeed, encoderDistance, encoderStraight, encoderPid, twoWheelDrive, stepperTurn, armPickPlace];
+const pcaJoint = (j: string, channel: string, min: number, max: number, home: number) => block('arm_joint_setup_pca', { fields: { JOINT: j, CHANNEL: channel }, inputs: { MIN: n(min), MAX: n(max), HOME: n(home) } });
+
+/** The Servo Mini Arm on a PCA9685: its four servos in channels 0–3, powered by a battery pack on V+. */
+const armPca: ExampleProject = {
+  name: 'arm-pca9685',
+  title: 'Servo Mini Arm on a PCA9685',
+  description: 'The four-servo Mini Arm plugged into a PCA9685 servo driver (channels 0 to 3), with a 4 × AA battery pack on its V+ terminal. It picks up on the left and puts down on the right.',
+  kit: 'Robotics',
+  boards: ['arduino-uno', 'arduino-mega', 'malkon-esp32s3'],
+  workspace: workspace([
+    program(
+      block('pca_setup'),
+      pcaJoint('0', '0', 0, 180, 90), // base
+      pcaJoint('1', '1', 30, 150, 90), // shoulder
+      pcaJoint('2', '2', 20, 160, 90), // elbow
+      pcaJoint('4', '3', 40, 140, 110), // gripper
+      block('arm_speed', { inputs: { SPEED: n(60) } }),
+      forever(
+        block('arm_home'),
+        grip('OPEN'),
+        pose(40, 120, 60, 90), // reach down on the left
+        grip('CLOSE'),
+        pose(40, 80, 100, 90), // lift
+        pose(140, 80, 100, 90), // swing to the right
+        pose(140, 120, 60, 90), // lower
+        grip('OPEN'),
+        wait(1),
+      ),
+    ),
+  ]),
+  layout: {
+    version: 1,
+    board: true,
+    parts: [],
+    wires: [],
+    fixtures: [
+      { id: 'pca-1', kind: 'pca9685', x: 150, z: 130, turn: 0, battery: true },
+      { id: 'arm-1', kind: 'servo-arm', x: 260, z: -40, turn: 0, joints: PCA_ARM_JOINTS },
+    ],
+  },
+};
+
+export const ROBOTICS_EXAMPLES: ExampleProject[] = [encoderSpeed, encoderDistance, encoderStraight, encoderPid, twoWheelDrive, stepperTurn, armPickPlace, armPca];

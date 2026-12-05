@@ -75,7 +75,8 @@ const builtinLed = (board: BoardDefinition): Circuit => {
  * and the block program drives it through the same interpreter as live mode.
  */
 export function useSimulation({ workspace, board, layout, log, onBlock, blocked, typed, compiled }: Options): Simulation {
-  const fromBench = (layout?.parts.length ?? 0) > 0;
+  // The bench is the circuit once something is on it: parts on the breadboard, or kits (a servo arm, a PCA9685) on the table.
+  const fromBench = (layout?.parts.length ?? 0) > 0 || (layout?.fixtures?.length ?? 0) > 0;
   const derived = useMemo(() => deriveCircuit(workspace, board), [workspace, board]);
   const analysis = useMemo(() => (layout && fromBench ? analyseLayout(layout, board) : undefined), [layout, fromBench, board]);
   const circuit = analysis ? analysis.circuit : typed ? builtinLed(board) : derived.circuit;

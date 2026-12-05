@@ -2,7 +2,7 @@
  * Live-mode handlers: what each block does when the program runs on the PC and drives the board
  * over Firmata. Blocks without a handler here (tone, serial input, the kit packs) need Upload.
  */
-import { lcdBytes, lcdCursorBytes, lcdInitBytes, lcdTextBytes, toNumber, type LiveContext, type LiveHandler, type LiveValue } from '@tariro-studio/core';
+import { lcdBytes, lcdCursorBytes, lcdInitBytes, lcdTextBytes, PCA9685_ADDRESS, pca9685InitBytes, pca9685ServoBytes, toNumber, type LiveContext, type LiveHandler, type LiveValue } from '@tariro-studio/core';
 
 const statement = (run: (ctx: LiveContext) => Promise<void>): LiveHandler => ({ kind: 'statement', run });
 const value = (run: (ctx: LiveContext) => Promise<LiveValue>): LiveHandler => ({ kind: 'value', run });
@@ -421,6 +421,8 @@ const DRIVE: Record<string, [boolean, number, boolean, number]> = {
 
 interface ArmJoint {
   pin: number;
+  /** Plugged into this PCA9685 channel instead of a pin. */
+  pca?: number;
   min: number;
   max: number;
   home: number;
@@ -432,6 +434,24 @@ interface Arm {
   speed: number;
 }
 const arm = (ctx: LiveContext) => ctx.memory<Arm>('arm', () => ({ joints: [], target: [90, 90, 90, 90, 90], speed: 60 }));
+
+/** The PCA9685 at 0x40: set up for servos (50 Hz, awake) the first time it is used, as tariroPcaBegin does. */
+function pcaBegin(ctx: LiveContext): void {
+  if (!ctx.io.i2cWrite) ctx.fail('Live mode cannot drive the PCA9685 (Firmata here does not speak I²C). Use Upload, or the simulator.');
+  const pca = ctx.memory('pca', () => ({ ready: false }));
+  if (pca.ready) return;
+  for (const t of pca9685InitBytes()) ctx.io.i2cWrite!(PCA9685_ADDRESS, t);
+  pca.ready = true;
+}
+function pcaServo(ctx: LiveContext, channel: number, angle: number): void {
+  pcaBegin(ctx);
+  ctx.io.i2cWrite!(PCA9685_ADDRESS, pca9685ServoBytes(channel, angle));
+}
+/** Point a joint's servo, on its pin or its PCA9685 channel (tariroArmWrite). */
+async function armWrite(ctx: LiveContext, j: ArmJoint, angle: number): Promise<void> {
+  if (j.pca !== undefined) pcaServo(ctx, j.pca, Math.trunc(angle));
+  else await ctx.io.servoWrite(j.pin, Math.trunc(angle));
+}
 
 /** Move the joints in `mask` together so they arrive at the same moment (tariroArmGo). */
 async function armGo(ctx: LiveContext, mask: number): Promise<void> {
@@ -446,11 +466,11 @@ async function armGo(ctx: LiveContext, mask: number): Promise<void> {
   }
   const steps = Math.trunc((furthest / a.speed) * 50);
   for (let n = 1; n <= steps; n++) {
-    for (const i of moving) await ctx.io.servoWrite(a.joints[i]!.pin, Math.trunc(start[i]! + ((a.target[i]! - start[i]!) * n) / steps));
+    for (const i of moving) await armWrite(ctx, a.joints[i]!, start[i]! + ((a.target[i]! - start[i]!) * n) / steps);
     await ctx.wait(20);
   }
   for (const i of moving) {
-    await ctx.io.servoWrite(a.joints[i]!.pin, Math.trunc(a.target[i]!));
+    await armWrite(ctx, a.joints[i]!, a.target[i]!);
     a.joints[i]!.angle = a.target[i]!;
   }
 }
@@ -504,8 +524,21 @@ export const actuatorsLive: Record<string, LiveHandler> = {
     const a = arm(ctx);
     a.joints[i] = { pin: await ctx.pin(), min, max, home, angle: home };
     a.target[i] = home;
-    await ctx.io.servoWrite(a.joints[i].pin, Math.trunc(home));
+    await armWrite(ctx, a.joints[i], home);
   }),
+  arm_joint_setup_pca: statement(async (ctx) => {
+    const i = indexField(ctx, 'JOINT', 4);
+    const [lo, hi] = [await ctx.number('MIN', 0), await ctx.number('MAX', 180)];
+    const min = clamp(Math.min(lo, hi), 0, 180);
+    const max = clamp(Math.max(lo, hi), 0, 180);
+    const home = clamp(await ctx.number('HOME', 90), min, max);
+    const a = arm(ctx);
+    a.joints[i] = { pin: -1, pca: indexField(ctx, 'CHANNEL', 15), min, max, home, angle: home };
+    a.target[i] = home;
+    await armWrite(ctx, a.joints[i], home);
+  }),
+  pca_setup: statement(async (ctx) => pcaBegin(ctx)),
+  pca_servo: statement(async (ctx) => pcaServo(ctx, indexField(ctx, 'CHANNEL', 15), Math.trunc(clamp(await ctx.number('ANGLE', 90), 0, 180)))),
   arm_speed: statement(async (ctx) => {
     arm(ctx).speed = clamp(await ctx.number('SPEED', 60), 5, 360);
   }),

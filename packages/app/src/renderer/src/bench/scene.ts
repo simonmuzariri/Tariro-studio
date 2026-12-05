@@ -17,8 +17,6 @@ import {
   type Fixture,
   DEFAULT_ARM_JOINTS,
   FIXTURE_SIZE,
-  boardLogic,
-  nodeOfPinField,
   allHoles,
   benchConnectors,
   benchModel,
@@ -76,7 +74,7 @@ import { buildColourSensor, buildLcd, buildPump, buildSoilPot } from './tableMod
 import { buildBoardModel } from './boardModels';
 import { buildArduinoBoard } from './arduinoModel';
 import { buildSmrsBoard } from './smrsModel';
-import { buildFixture, type FixtureView } from './fixtureModels';
+import { buildFixture, PCA_GEOMETRY, type FixtureView } from './fixtureModels';
 import { buildWorkbench } from './workbenchModel';
 
 export type BenchMode = { kind: 'select' } | { kind: 'place'; part: PlaceableKind } | { kind: 'wire'; colour: string } | { kind: 'probe' };
@@ -242,6 +240,8 @@ export class BenchScene {
   /** Kits standing on the table (the servo arm, PCA9685 boards), kept across layout changes so their models do not reload. */
   private fixtures = new Map<string, { f: Fixture; view: FixtureView }>();
   private readonly fixturesRoot = new THREE.Group();
+  /** The PCA9685's jumper wires to the board and the arm's servo cables. */
+  private readonly fixtureWires = new THREE.Group();
   private readonly armPoses = new Map<string, Record<ArmJointName, number>>();
   /** The first layout has been drawn in full (until then every change draws everything). */
   private built = false;
@@ -346,7 +346,7 @@ export class BenchScene {
     this.carInner.add(this.boardPivot, this.carParts);
     this.carPivot.add(this.carInner);
     this.rebuildBreadboard();
-    this.scene.add(this.breadboardGroup, this.carPivot, this.partsRoot, this.wiresRoot, this.handlesRoot, this.fixturesRoot);
+    this.scene.add(this.breadboardGroup, this.carPivot, this.partsRoot, this.wiresRoot, this.handlesRoot, this.fixturesRoot, this.fixtureWires);
     this.rebuildBoard();
 
     const ring = (colour: number) => {
@@ -535,6 +535,7 @@ export class BenchScene {
         this.fixtures.set(f.id, x);
       }
       x.f = { ...f };
+      x.view.setBattery?.(!!f.battery);
     }
     this.placeFixtures();
     this.poseArms();
@@ -545,7 +546,69 @@ export class BenchScene {
       view.group.position.set(f.x, 0, f.z);
       view.group.rotation.y = (f.turn * Math.PI) / 180;
     }
+    this.rebuildFixtureWires();
     this.requestRender();
+  }
+
+  /**
+   * The PCA9685's wiring, drawn: four jumper wires from its input header to the board's GND, 5V, SDA
+   * and SCL, and each arm servo's cable (brown GND, red V+, orange PWM) into its channel's column.
+   */
+  private rebuildFixtureWires(): void {
+    this.disposeGroup(this.fixtureWires);
+    this.fixtureWires.clear();
+    const pcas = [...this.fixtures.values()].filter((x) => x.f.kind === 'pca9685');
+    const pca = pcas[0];
+    if (!pca) return;
+    this.scene.updateMatrixWorld(true);
+    const onPca = (x: number, y: number, z: number) => pca.view.group.localToWorld(new THREE.Vector3(x, y, z));
+    const tube = (pts: THREE.Vector3[], colour: number, r = 0.55) => {
+      const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'centripetal'), 40, r, 8), new THREE.MeshStandardMaterial({ color: colour, roughness: 0.45 }));
+      m.castShadow = true;
+      this.fixtureWires.add(m);
+    };
+    const G = PCA_GEOMETRY;
+    // Jumpers to the board (only with the board on the bench, and a board with I²C pins).
+    const bus = this.board.pins.i2c;
+    if (bus && showsBoard(this.layout))
+      for (const [name, pin, colour] of [
+        ['GND', 'GND', 0x212121],
+        ['VCC', '5V', 0xe53935],
+        ['SDA', String(bus.sda), 0x1e88e5],
+        ['SCL', String(bus.scl), 0xfdd835],
+      ] as const) {
+        const id = `pin:${pin}`;
+        const to = this.pos(id);
+        if (!to) continue;
+        const from = onPca(G.input.x, G.pinTop, G.input[name]);
+        const end = new THREE.Vector3(to.x, this.connY(id), to.z);
+        const mid = from.clone().lerp(end, 0.5);
+        mid.y = Math.max(from.y, end.y) + 18 + from.distanceTo(end) * 0.08;
+        tube([from.clone().setY(from.y - 2), from.clone().setY(from.y + 5), mid, end.clone().setY(end.y + 5), end.clone().setY(end.y - 2)], colour);
+      }
+    // The arms' servo cables, into the channels their joints are set to.
+    for (const { f, view } of this.fixtures.values()) {
+      if (f.kind !== 'servo-arm') continue;
+      const joints = f.joints ?? DEFAULT_ARM_JOINTS;
+      (['base', 'shoulder', 'elbow', 'gripper'] as const).forEach((name, k) => {
+        const ch = /^ch(\d+)$/.exec(joints[name].pin);
+        if (!ch) return;
+        const x = G.channelX[Number(ch[1])] ?? 0;
+        // Out of the arm's base, side by side, and down into the header from above.
+        const start = view.group.localToWorld(new THREE.Vector3(-30 + k * 8, 6, 55));
+        ([
+          ['gnd', 0x6d4c41, -1.2],
+          ['vplus', 0xd32f2f, 0],
+          ['pwm', 0xfb8c00, 1.2],
+        ] as const).forEach(([row, colour, off]) => {
+          const end = onPca(x, G.pinTop, G.rows[row]);
+          const s = start.clone().add(new THREE.Vector3(off, 0, 0));
+          const mid = s.clone().lerp(end, 0.5);
+          mid.y = 26 + k * 3;
+          tube([s, s.clone().setY(14), mid, end.clone().setY(end.y + 8), end.clone().setY(end.y - 1)], colour, 0.45);
+        });
+      });
+    }
   }
 
   /**
@@ -554,26 +617,15 @@ export class BenchScene {
    * learner set them. A pin the program does not drive keeps its joint where it was.
    */
   private poseArms(): void {
-    const logic = boardLogic(this.board).volts;
     for (const { f, view } of this.fixtures.values()) {
       if (!view.setPose) continue;
       const joints = f.joints ?? DEFAULT_ARM_JOINTS;
       const pose = {} as Record<ArmJointName, number>;
       for (const name of ['base', 'shoulder', 'elbow', 'gripper'] as const) {
-        const j = joints[name];
-        let angle = j.angle;
-        if (this.running) {
-          // The arm blocks' own joint (0 base, 1 shoulder, 2 elbow, 4 gripper), or the servo pulses on its pin.
-          const own = this.state?.parts[`arm:${ARM_JOINT_INDEX[name]}`]?.angle;
-          const node = j.pin ? nodeOfPinField(this.board, j.pin) : undefined;
-          const pin = node ? this.state?.pins[node] : undefined;
-          if (own !== undefined) angle = own;
-          else if (pin && (pin.mode === 'servo' || pin.mode === 'pwm')) {
-            const ms = (pin.volts / logic) * 20;
-            if (ms >= 0.4 && ms <= 2.6) angle = Math.min(Math.max(((ms - 0.544) / (2.4 - 0.544)) * 180, 0), 180);
-          }
-        }
-        pose[name] = Math.round(angle);
+        // While the program runs: the simulator's servo on that joint's pin or PCA9685 channel (it turns
+        // only with power), or the arm blocks' own joint (0 base, 1 shoulder, 2 elbow, 4 gripper).
+        const sim = this.running ? (this.state?.parts[`${f.id}:${name}`]?.angle ?? this.state?.parts[`arm:${ARM_JOINT_INDEX[name]}`]?.angle) : undefined;
+        pose[name] = Math.round(sim ?? joints[name].angle);
       }
       this.armPoses.set(f.id, pose);
       view.setPose(pose);

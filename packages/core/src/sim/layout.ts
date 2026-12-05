@@ -17,7 +17,7 @@
  */
 import { z } from 'zod';
 import type { BoardDefinition } from '../types.js';
-import { logicRail, nodeOfPinField, type Circuit, type LedColour, type Part } from './circuit.js';
+import { logicRail, nodeOfPinField, pcaChannel, pcaPower, type Circuit, type LedColour, type Part } from './circuit.js';
 import { MALKON_ONE_PINS } from './malkon-one.js';
 import { MALKON_ESP32_OUTLINE, MALKON_ESP32_PINS } from './malkon-esp32.js';
 import { DEVBOARD_OUTLINES, DEVKITC_PINS, PICO_PINS } from './devboards.js';
@@ -104,8 +104,8 @@ export const OBSTACLE_SIZE: Record<Obstacle['kind'], { w: number; d: number; h: 
   barrier: { w: 240, d: 40, h: 70 },
 };
 
-/** A servo arm joint's pin and its angle when the program is not driving it. */
-const ArmJoint = z.object({ pin: z.string().regex(/^(A?\d{1,2})?$/), angle: z.number().min(0).max(180) });
+/** A servo arm joint's lead: a board pin ("9"), a PCA9685 channel ("ch0"–"ch15") or nothing (""); and its angle when the program is not driving it. */
+const ArmJoint = z.object({ pin: z.string().regex(/^(A?\d{1,2}|ch(\d|1[0-5]))?$/), angle: z.number().min(0).max(180) });
 /**
  * A kit that stands on the table and is not plugged into the breadboard: the Servo Mini Arm (its four
  * servos follow the board pins the arm blocks drive) or a PCA9685 16-channel servo driver board.
@@ -118,6 +118,8 @@ export const FixtureSchema = z.object({
   z: z.number().min(-1500).max(1500),
   turn: z.number().min(-360).max(360),
   joints: z.object({ base: ArmJoint, shoulder: ArmJoint, elbow: ArmJoint, gripper: ArmJoint }).optional(),
+  /** PCA9685: a 4 × AA battery pack (6 V) on its V+ screw terminal, powering the servos on it. */
+  battery: z.boolean().optional(),
 });
 export type Fixture = z.infer<typeof FixtureSchema>;
 export type ArmJointName = 'base' | 'shoulder' | 'elbow' | 'gripper';
@@ -128,6 +130,15 @@ export const DEFAULT_ARM_JOINTS: NonNullable<Fixture['joints']> = {
   elbow: { pin: '6', angle: 90 },
   gripper: { pin: '10', angle: 90 },
 };
+/** The arm's joints plugged into a PCA9685's channels 0–3 (base, shoulder, elbow, gripper). */
+export const PCA_ARM_JOINTS: NonNullable<Fixture['joints']> = {
+  base: { pin: 'ch0', angle: 90 },
+  shoulder: { pin: 'ch1', angle: 90 },
+  elbow: { pin: 'ch2', angle: 90 },
+  gripper: { pin: 'ch3', angle: 90 },
+};
+/** A 4 × AA pack of alkaline cells: 6 V. */
+export const BATTERY_PACK_VOLTS = 6;
 /** Each kit's footprint on the table (mm, before it is turned). */
 export const FIXTURE_SIZE: Record<Fixture['kind'], { w: number; d: number }> = {
   'servo-arm': { w: 210, d: 210 },
@@ -787,6 +798,37 @@ export function analyseLayout(layout: CircuitLayout, board: BoardDefinition): La
         echo,
         gnd: 'GND',
       });
+  }
+  // PCA9685 servo drivers on the table: their jumper wires go to the board's 5V, GND and I²C pins.
+  const bus = board.pins.i2c;
+  const pcas = bus && showsBoard(layout) ? (layout.fixtures ?? []).filter((f) => f.kind === 'pca9685') : [];
+  for (const f of pcas)
+    parts.push({
+      kind: 'pca9685',
+      id: f.id,
+      label: 'PCA9685 servo driver',
+      vcc: '5V',
+      gnd: 'GND',
+      sda: nodeOfBoardPin(board, String(bus!.sda)) ?? 'SDA',
+      scl: nodeOfBoardPin(board, String(bus!.scl)) ?? 'SCL',
+      servoVolts: f.battery ? BATTERY_PACK_VOLTS : 0,
+    });
+  // The servo arms: each servo's lead in a board pin or a channel of the first PCA9685 (its power then from V+).
+  for (const f of layout.fixtures ?? []) {
+    if (f.kind !== 'servo-arm') continue;
+    for (const [joint, j] of Object.entries(f.joints ?? DEFAULT_ARM_JOINTS)) {
+      const ch = /^ch(\d+)$/.exec(j.pin);
+      const signal = ch ? (pcas[0] ? pcaChannel(pcas[0].id, Number(ch[1])) : undefined) : j.pin && showsBoard(layout) ? nodeOfPinField(board, j.pin) : undefined;
+      if (!signal) continue;
+      parts.push({
+        kind: 'servo',
+        id: `${f.id}:${joint}`,
+        label: `Arm ${joint} servo (${ch ? `PCA9685 channel ${ch[1]}` : `pin ${j.pin}`})`,
+        signal,
+        pos: ch ? pcaPower(pcas[0]!.id) : '5V',
+        neg: 'GND',
+      });
+    }
   }
   // The board's motor driver, for each motor terminal in use: direction and speed come from its pins.
   const driver = board.onboard?.find((o) => o.kind === 'dual-motor-driver')?.pins;

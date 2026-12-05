@@ -45,6 +45,7 @@ import {
   type Fixture,
   type ArmJointName,
   DEFAULT_ARM_JOINTS,
+  PCA_ARM_JOINTS,
   OBSTACLE_SIZE,
   CHASSIS,
   ON_TABLE,
@@ -561,13 +562,18 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
     // To the right of the breadboard: the arm beside it, the driver board in front of the arm.
     const at = kind === 'servo-arm' ? { x: 260 + same * 230, z: -40 } : { x: 150 + same * 80, z: 130 };
     const id = `${prefix}-${n}`;
-    update({ ...layout, fixtures: [...fixtures, { id, kind, ...at, turn: 0, ...(kind === 'servo-arm' ? { joints: DEFAULT_ARM_JOINTS } : {}) }] });
+    const pcaOnBench = fixtures.some((f) => f.kind === 'pca9685');
+    // An arm next to a PCA9685 plugs into its channels 0–3; a PCA9685 comes with its battery pack on V+.
+    const extra = kind === 'servo-arm' ? { joints: pcaOnBench ? PCA_ARM_JOINTS : DEFAULT_ARM_JOINTS } : { battery: true };
+    update({ ...layout, fixtures: [...fixtures, { id, kind, ...at, turn: 0, ...extra }] });
     setSelected(id);
     requestAnimationFrame(() => scene.current?.resetView());
     setNotice(
       kind === 'servo-arm'
-        ? 'Servo arm on the bench. Its servos follow the pins the arm blocks drive (set them in Details). Drag it to move it.'
-        : 'PCA9685 driver on the bench: 16 servo channels over I²C (SDA, SCL). Drag it to move it.',
+        ? pcaOnBench
+          ? 'Servo arm on the bench, plugged into the PCA9685’s channels 0–3 (base, shoulder, elbow, gripper).'
+          : 'Servo arm on the bench. Its servos follow the pins the arm blocks drive (set them in Details). Drag it to move it.'
+        : 'PCA9685 on the bench, wired to the board’s I²C pins, with a 4 × AA battery pack on V+ for the servos.',
     );
   };
   const patchFixture = (id: string, patch: Partial<Fixture>) => update({ ...live.current.layout, fixtures: (live.current.layout.fixtures ?? []).map((f) => (f.id === id ? { ...f, ...patch } : f)) });
@@ -723,7 +729,11 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
     return sim.sim.circuit.parts.find((p) => p.id === id)?.label ?? (kind ? PART_KINDS[kind].name : id);
   };
   const pinOptions = boardPinOrder(board);
-  const benchProblems = sim.source === 'bench' ? sim.problems : sim.problems.filter((p) => p.severity === 'error' && !p.partId);
+  // The layout's own checks, then what the simulator finds while it runs (a servo with no power, too much current).
+  const benchProblems = [
+    ...(sim.source === 'bench' ? sim.problems : sim.problems.filter((p) => p.severity === 'error' && !p.partId)),
+    ...(sim.running && sim.source === 'bench' ? sim.state.problems.map((message) => ({ message, severity: 'warning' as const })) : []),
+  ];
 
   return (
     <div className={`bench ${instrumentsOpen ? 'inst-open' : ''}`} data-testid="workbench">
@@ -1217,9 +1227,30 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
             <h3>{KIT_NAMES[fixture.kind]}</h3>
             <p className="bench-muted" data-testid="bench-kit-help">
               {fixture.kind === 'servo-arm'
-                ? 'Four servos: base, shoulder, elbow and gripper. While your program runs, each follows the pin the arm blocks drive; the sliders set where it rests.'
-                : '16-channel, 12-bit PWM driver for servos and LEDs. It talks over I²C (SDA, SCL; address 0x40) and takes servo power on V+. Drag it next to what it drives.'}
+                ? 'Four servos: base, shoulder, elbow and gripper. Each lead goes to a board pin or a PCA9685 channel; while your program runs it follows that pin or channel. The sliders set where it rests.'
+                : `16-channel servo driver at I²C address 0x40: GND, VCC (5V), SDA and SCL go to ${boardName}'s pins. The servos on it take their power from V+, never from the board.`}
             </p>
+            {fixture.kind === 'pca9685' && (
+              <>
+                <label className="check" data-testid="bench-kit-battery-row">
+                  <input type="checkbox" checked={!!fixture.battery} onChange={(e) => patchFixture(fixture.id, { battery: e.target.checked })} disabled={sim.running} data-testid="bench-kit-battery" />
+                  Battery pack on V+ (4 × AA, 6 V)
+                </label>
+                {!fixture.battery && <p className="bench-muted">Without it the servos have no power and stay where they are.</p>}
+                {fixtures.some((f) => f.kind === 'servo-arm') && (
+                  <button
+                    type="button"
+                    className="btn small"
+                    onClick={() => update({ ...layout, fixtures: fixtures.map((f) => (f.kind === 'servo-arm' ? { ...f, joints: PCA_ARM_JOINTS } : f)) })}
+                    disabled={sim.running || fixtures.every((f) => f.kind !== 'servo-arm' || JSON.stringify(f.joints) === JSON.stringify(PCA_ARM_JOINTS))}
+                    data-testid="bench-kit-plug-arm"
+                  >
+                    <Cable className="icon sm" />
+                    Plug the arm into channels 0–3
+                  </button>
+                )}
+              </>
+            )}
             {fixture.kind === 'servo-arm' &&
               JOINT_NAMES.map(([name, label]) => {
                 const j = (fixture.joints ?? DEFAULT_ARM_JOINTS)[name];
@@ -1228,14 +1259,25 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
                   <fieldset key={name} className="bench-joint" data-testid={`bench-joint-${name}`}>
                     <legend>{label}</legend>
                     <label className="bench-field inline">
-                      Pin
-                      <select value={j.pin} onChange={(e) => setJoint({ pin: e.target.value })} disabled={sim.running} aria-label={`${label} servo pin`}>
-                        <option value="">Not wired</option>
-                        {board.pins.digital.map((pin) => (
-                          <option key={pin} value={String(pin)}>
-                            {pin}
-                          </option>
-                        ))}
+                      Lead
+                      <select value={j.pin} onChange={(e) => setJoint({ pin: e.target.value })} disabled={sim.running} aria-label={`${label} servo lead`} data-testid={`bench-joint-${name}-lead`}>
+                        <option value="">Not plugged in</option>
+                        {fixtures.some((f) => f.kind === 'pca9685') && (
+                          <optgroup label="PCA9685">
+                            {Array.from({ length: 16 }, (_, ch) => (
+                              <option key={ch} value={`ch${ch}`}>
+                                Channel {ch}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        <optgroup label={boardName}>
+                          {board.pins.digital.map((pin) => (
+                            <option key={pin} value={String(pin)}>
+                              Pin {pin}
+                            </option>
+                          ))}
+                        </optgroup>
                       </select>
                     </label>
                     <label className="bench-field inline">

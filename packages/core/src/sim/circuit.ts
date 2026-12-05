@@ -15,6 +15,7 @@ import type { BoardDefinition } from '../types.js';
 import type { LiveBoard } from '../live/firmata.js';
 import { GROUND, ledModel, solve, type Element } from './solver.js';
 import { LCD_ADDRESS, LcdController, type LcdView } from './lcd.js';
+import { PCA9685_ADDRESS, Pca9685, SERVO_MIN_VOLTS, servoAngleOfPulse } from './pca9685.js';
 
 export const SUPPLY = '5V';
 export const SUPPLY_VOLTS = 5;
@@ -143,11 +144,21 @@ export type Part =
    * S2/S3 the filter (L L red, L H blue, H L clear, H H green); OUT is a square wave whose frequency
    * rises with the light of that colour; OE LOW enables OUT. Four white LEDs light the object.
    */
-  | (Base & { kind: 'colour-sensor'; s0: string; s1: string; oe: string; gnd: string; s3: string; s2: string; out: string; vcc: string });
+  | (Base & { kind: 'colour-sensor'; s0: string; s1: string; oe: string; gnd: string; s3: string; s2: string; out: string; vcc: string })
+  /**
+   * PCA9685 16-channel PWM servo driver board at 0x40: its logic (VCC, GND, SDA, SCL, with 10 kΩ
+   * pull-ups on the board) on the board's I²C pins; the servos on its channels take their power from
+   * V+, here a battery pack of `servoVolts` (0: nothing on V+).
+   */
+  | (Base & { kind: 'pca9685'; vcc: string; gnd: string; sda: string; scl: string; servoVolts: number });
 
 export interface Circuit {
   parts: Part[];
 }
+
+/** The node of a PCA9685's V+ terminal (the servos' power), and of one of its channels' PWM pins. */
+export const pcaPower = (pcaId: string): string => `${pcaId}:V+`;
+export const pcaChannel = (pcaId: string, channel: number): string => `${pcaId}:ch${channel}`;
 
 /** What a part is doing right now. */
 export interface PartState {
@@ -169,6 +180,8 @@ export interface PartState {
   lcd?: LcdView;
   /** Traffic light: the red, yellow and green LEDs' brightness, 0…1. */
   lights?: [number, number, number];
+  /** PCA9685: each channel's pulse width, µs (0 when off). */
+  channels?: number[];
   problem?: string;
 }
 
@@ -242,6 +255,7 @@ function faultLegs(p: Part): [string, string] | undefined {
     case 'lcd':
     case 'soil-moisture':
     case 'colour-sensor':
+    case 'pca9685':
       return [p.vcc, p.gnd];
     case 'water-pump':
       return [p.pos, p.neg];
@@ -259,6 +273,8 @@ const MODULE = {
   'speed-sensor': { ohms: 330, minVolts: 3.0 }, // about 15 mA
   // The LCD: about 20 mA of backlight and a little logic. Its contrast is set for 5 V: below about 4 V the characters fade out.
   lcd: { ohms: 220, minVolts: 4.0 },
+  // The PCA9685's logic and its power LED: about 10 mA; it works from 2.3 V.
+  pca9685: { ohms: 500, minVolts: 2.3 },
   'soil-moisture': { ohms: 1000, minVolts: 3.0 }, // the power LED and the comparator, about 5 mA
   'colour-sensor': { ohms: 170, minVolts: 2.7 }, // about 30 mA, mostly its four white LEDs; the TCS3200 works from 2.7 V
 } as const;
@@ -326,6 +342,9 @@ export class CircuitSimulator implements LiveBoard {
   private lastVolts: Record<string, number> = {};
   /** Each LCD's controller (what it has been sent). */
   private readonly lcds = new Map<string, LcdController>();
+  private readonly pcas = new Map<string, Pca9685>();
+  /** The address an I²C transfer from the chip (i2cStart) is open to; its bytes then come one by one. */
+  private i2cOpen: number | undefined;
   /** What is in front of each colour sensor. */
   private readonly colours = new Map<string, Rgb>();
   /** Milliseconds, for things that change with time (a slotted disc turning). The simulation sets it to its own clock. */
@@ -439,13 +458,86 @@ export class CircuitSimulator implements LiveBoard {
     return this.circuit.parts.filter((p): p is Extract<Part, { kind: 'lcd' }> => p.kind === 'lcd' && !p.fault && p.sda === sda && p.scl === scl && v(p.vcc) - v(p.gnd) >= PCF8574_MIN_VOLTS);
   }
 
-  /** An I²C transfer starts: does a device answer (ACK) at `address`? */
-  i2cStart(address: number): boolean {
-    return this.i2cDevices(address).length > 0;
+  /** The PCA9685 boards that answer at `address` (logic powered, SDA and SCL on the board's I²C pins). */
+  private i2cPcas(address: number): Array<Extract<Part, { kind: 'pca9685' }>> {
+    const bus = this.board.pins.i2c;
+    if (!bus || address !== PCA9685_ADDRESS) return [];
+    const sda = nodeOfPinField(this.board, String(bus.sda));
+    const scl = nodeOfPinField(this.board, String(bus.scl));
+    const v = (node: string) => this.state.nodes[node] ?? 0;
+    return this.circuit.parts.filter((p): p is Extract<Part, { kind: 'pca9685' }> => p.kind === 'pca9685' && !p.fault && p.sda === sda && p.scl === scl && v(p.vcc) - v(p.gnd) >= MODULE.pca9685.minVolts);
   }
 
-  /** Bytes written to `address` over I²C; false when nothing answered. */
+  private pcaOf(id: string): Pca9685 {
+    let chip = this.pcas.get(id);
+    if (!chip) this.pcas.set(id, (chip = new Pca9685()));
+    return chip;
+  }
+
+  /** A PCA9685's state: its channels' pulses, and whether its servos have power to follow them. */
+  private pcaState(p: Extract<Part, { kind: 'pca9685' }>, across: number, milliamps: number): PartState {
+    const chip = this.pcas.get(p.id);
+    const powered = across >= MODULE.pca9685.minVolts;
+    const s: PartState = { volts: across, milliamps, level: powered ? 1 : 0, amount: p.servoVolts, channels: powered && chip ? chip.pulses() : Array<number>(16).fill(0) };
+    if (powered && chip && !chip.sleeping && p.servoVolts < SERVO_MIN_VOLTS)
+      s.problem = `${p.label}: the servos on it have no power. Connect a battery pack (4 × AA, 6 V) to its V+ screw terminal.`;
+    return s;
+  }
+
+  /** A servo's signal from a PCA9685 channel (its node is "<pca id>:ch<n>"). */
+  private pcaChannelOf(signal: string): { pca: Extract<Part, { kind: 'pca9685' }>; channel: number } | undefined {
+    const m = /^(.+):ch(\d{1,2})$/.exec(signal);
+    if (!m) return undefined;
+    const pca = this.circuit.parts.find((q): q is Extract<Part, { kind: 'pca9685' }> => q.kind === 'pca9685' && q.id === m[1]);
+    return pca ? { pca, channel: Number(m[2]) } : undefined;
+  }
+
+  /** A servo on a PCA9685 channel: it follows that channel's pulses while V+ has power. */
+  private pcaServoState(p: Extract<Part, { kind: 'servo' }>, pca: Extract<Part, { kind: 'pca9685' }>, channel: number, volts: number, milliamps: number): PartState {
+    const us = this.pcas.get(pca.id)?.pulseUs(channel) ?? 0;
+    const asked = servoAngleOfPulse(us);
+    const powered = volts >= SERVO_MIN_VOLTS;
+    const angle = powered && asked !== undefined ? asked : (this.servoAngles.get(p.id) ?? 90);
+    this.servoAngles.set(p.id, angle);
+    const s: PartState = { volts, milliamps, level: angle / 180, angle };
+    // No battery pack on V+ at all: the PCA9685 says so once, for all its servos.
+    if (!powered && us > 0 && pca.servoVolts >= SERVO_MIN_VOLTS) s.problem = `${p.label}: it has no power. The servos on the PCA9685 take theirs from its V+ terminal: connect a battery pack there.`;
+    return s;
+  }
+
+  /** An I²C transfer starts: does a device answer (ACK) at `address`? */
+  i2cStart(address: number): boolean {
+    const pcas = this.i2cPcas(address);
+    for (const p of pcas) this.pcaOf(p.id).begin();
+    this.i2cOpen = pcas.length ? address : undefined;
+    return pcas.length > 0 || this.i2cDevices(address).length > 0;
+  }
+
+  /** Bytes written to `address` over I²C (a whole transfer, or the next bytes of one i2cStart began); false when nothing answered. */
   i2cWrite(address: number, bytes: number[]): boolean {
+    const pcas = this.i2cPcas(address);
+    if (pcas.length) {
+      for (const p of pcas) {
+        const chip = this.pcaOf(p.id);
+        if (this.i2cOpen !== address) chip.begin();
+        for (const b of bytes) chip.write(b);
+      }
+      const parts = { ...this.state.parts };
+      const v = (node: string) => this.state.nodes[node] ?? 0;
+      for (const p of pcas) if (parts[p.id]) parts[p.id] = this.pcaState(p, v(p.vcc) - v(p.gnd), parts[p.id]!.milliamps);
+      // The servos on their channels turn at once.
+      for (const q of this.circuit.parts) {
+        if (q.kind !== 'servo' || !parts[q.id]) continue;
+        const from = this.pcaChannelOf(q.signal);
+        if (from && pcas.includes(from.pca)) parts[q.id] = this.pcaServoState(q, from.pca, from.channel, parts[q.id]!.volts, parts[q.id]!.milliamps);
+      }
+      // Their problems (no power on V+) change with what the program asks: the list follows.
+      const before = new Set(Object.values(this.state.parts).flatMap((x) => (x.problem ? [x.problem] : [])));
+      const problems = [...this.state.problems.filter((m) => !before.has(m)), ...Object.values(parts).flatMap((x) => (x.problem ? [x.problem] : []))];
+      this.state = { ...this.state, parts, problems: [...new Set(problems)] };
+      this.listener?.(this.state);
+      return true;
+    }
     const devices = this.i2cDevices(address);
     if (!devices.length) return false;
     for (const p of devices) {
@@ -611,6 +703,13 @@ export class CircuitSimulator implements LiveBoard {
             els.push({ type: 'R', id: `${p.id}:${c}:r`, a: node, b: `${p.id}:${c}:mid`, ohms: TRAFFIC_OHMS });
             els.push({ type: 'D', id: `${p.id}:${c}`, anode: `${p.id}:${c}:mid`, cathode: p.gnd, ...ledModel(LED_VF[c === 'r' ? 'red' : c === 'y' ? 'yellow' : 'green']) });
           }
+          break;
+        case 'pca9685':
+          els.push({ type: 'R', id: p.id, a: p.vcc, b: p.gnd, ohms: MODULE.pca9685.ohms });
+          // The battery pack on V+: the servos on its channels draw from it, not from the board.
+          if (p.servoVolts > 0) els.push({ type: 'V', id: `${p.id}:battery`, pos: pcaPower(p.id), neg: p.gnd, volts: p.servoVolts });
+          els.push({ type: 'R', id: `${p.id}:sda`, a: p.vcc, b: p.sda, ohms: 10_000 });
+          els.push({ type: 'R', id: `${p.id}:scl`, a: p.vcc, b: p.scl, ohms: 10_000 });
           break;
         case 'lcd':
           els.push({ type: 'R', id: p.id, a: p.vcc, b: p.gnd, ohms: MODULE.lcd.ohms });
@@ -784,6 +883,11 @@ export class CircuitSimulator implements LiveBoard {
           break;
         }
         case 'servo': {
+          const fromPca = this.pcaChannelOf(p.signal);
+          if (fromPca) {
+            s = this.pcaServoState(p, fromPca.pca, fromPca.channel, v(p.pos) - v(p.neg), mA(p.id));
+            break;
+          }
           const powered = v(p.pos) - v(p.neg) > 4;
           const drive = this.drives.get(p.signal);
           // From the program: the angle it asked for ("servo" blocks), or the width of the pulses (the Servo library in C++).
@@ -820,6 +924,13 @@ export class CircuitSimulator implements LiveBoard {
           const i = (['r', 'y', 'g'] as const).map((c) => mA(`${p.id}:${c}`));
           const lights = i.map((x) => Math.min(Math.sqrt(Math.max(x, 0) / 20), 1)) as [number, number, number];
           s = { volts: Math.max(v(p.r), v(p.y), v(p.g)) - v(p.gnd), milliamps: i.reduce((a, b) => a + Math.max(b, 0), 0), level: Math.max(...lights), lights };
+          break;
+        }
+        case 'pca9685': {
+          const across = v(p.vcc) - v(p.gnd);
+          // Without logic power the chip forgets its set-up; it starts asleep again when power returns.
+          if (across < MODULE.pca9685.minVolts) this.pcas.delete(p.id);
+          s = this.pcaState(p, across, mA(p.id));
           break;
         }
         case 'lcd': {

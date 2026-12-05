@@ -7,6 +7,7 @@
 
 struct TariroArmJoint {
   Servo servo;
+  int8_t pca; // its PCA9685 channel, or -1 on a pin
   bool ready;
   double minAngle;
   double maxAngle;
@@ -24,18 +25,45 @@ String tariroText(double v) {
   return String(v);
 }
 
+// Point a joint's servo, on its pin or on its PCA9685 channel.
+void tariroArmWrite(TariroArmJoint &j, double angle) {
+#ifdef TARIRO_PCA9685
+  if (j.pca >= 0) {
+    tariroPcaServo(j.pca, angle);
+    return;
+  }
+#endif
+  j.servo.write((int)angle);
+}
+
 // Attach a joint and put it at its home angle (a servo cannot report where it is).
 void tariroArmJoint(uint8_t i, uint8_t pin, double minAngle, double maxAngle, double home) {
   TariroArmJoint &j = tariroArm[i];
+  j.pca = -1;
   j.minAngle = constrain(min(minAngle, maxAngle), 0.0, 180.0);
   j.maxAngle = constrain(max(minAngle, maxAngle), 0.0, 180.0);
   j.home = constrain(home, j.minAngle, j.maxAngle);
   j.angle = j.home;
   tariroArmTarget[i] = j.home;
   j.servo.attach(pin);
-  j.servo.write((int)j.home);
+  tariroArmWrite(j, j.home);
   j.ready = true;
 }
+
+#ifdef TARIRO_PCA9685
+// The same, for a joint plugged into a channel of the PCA9685.
+void tariroArmJointPca(uint8_t i, uint8_t channel, double minAngle, double maxAngle, double home) {
+  TariroArmJoint &j = tariroArm[i];
+  j.pca = channel;
+  j.minAngle = constrain(min(minAngle, maxAngle), 0.0, 180.0);
+  j.maxAngle = constrain(max(minAngle, maxAngle), 0.0, 180.0);
+  j.home = constrain(home, j.minAngle, j.maxAngle);
+  j.angle = j.home;
+  tariroArmTarget[i] = j.home;
+  tariroArmWrite(j, j.home);
+  j.ready = true;
+}
+#endif
 
 // Move the joints in `mask` to their targets together, so they arrive at the same moment.
 void tariroArmGo(uint8_t mask) {
@@ -53,14 +81,14 @@ void tariroArmGo(uint8_t mask) {
     for (uint8_t i = 0; i < 5; i++) {
       TariroArmJoint &j = tariroArm[i];
       if (!(mask & (1 << i)) || !j.ready) continue;
-      j.servo.write((int)(start[i] + (tariroArmTarget[i] - start[i]) * n / steps));
+      tariroArmWrite(j, start[i] + (tariroArmTarget[i] - start[i]) * n / steps);
     }
     delay(20);
   }
   for (uint8_t i = 0; i < 5; i++) {
     TariroArmJoint &j = tariroArm[i];
     if (!(mask & (1 << i)) || !j.ready) continue;
-    j.servo.write((int)tariroArmTarget[i]);
+    tariroArmWrite(j, tariroArmTarget[i]);
     j.angle = tariroArmTarget[i];
   }
 }

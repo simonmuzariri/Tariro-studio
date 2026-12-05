@@ -7,7 +7,7 @@
  * Only blocks that have a part model appear here. The rest of the program still runs; blocks
  * the simulator cannot run at all are reported by `checkLive(…, 'simulation')`.
  */
-import { isDisabled, logicRail, nodeOfPinField, pinLabel, walk, type BlockJson, type BoardDefinition, type Circuit, type LedColour, type Part, type WorkspaceJson } from '@tariro-studio/core';
+import { BATTERY_PACK_VOLTS, isDisabled, logicRail, nodeOfPinField, pcaChannel, pcaPower, pinLabel, walk, type BlockJson, type BoardDefinition, type Circuit, type LedColour, type Part, type WorkspaceJson } from '@tariro-studio/core';
 import { DETECTOR_ACTIVE } from './live.js';
 
 export interface WiringStep {
@@ -59,6 +59,19 @@ export function deriveCircuit(workspace: WorkspaceJson, board: BoardDefinition):
     );
   };
 
+  /** The PCA9685 board (one, at 0x40), on the board's I²C pins with a battery pack on V+. False when the board has no I²C. */
+  const pca = (): boolean => {
+    const bus = board.pins.i2c;
+    const sda = bus && nodeOfPinField(board, String(bus.sda));
+    const scl = bus && nodeOfPinField(board, String(bus.scl));
+    if (!sda || !scl) return false;
+    add(
+      { kind: 'pca9685', id: 'pca', label: 'PCA9685 servo driver', vcc: '5V', gnd: 'GND', sda, scl, servoVolts: BATTERY_PACK_VOLTS },
+      'PCA9685 servo driver (I²C)',
+      `GND → GND, VCC → 5V, SDA → pin ${pinLabel(board, sda)}, SCL → pin ${pinLabel(board, scl)}. A 4 × AA battery pack (6 V) → the V+ screw terminal (red +, black −): the servos take their power from it, never from the board.`,
+    );
+    return true;
+  };
   const tops = (workspace.blocks?.blocks ?? []).filter((b) => !isDisabled(b));
   for (const b of walk(tops)) {
     if (isDisabled(b)) continue;
@@ -176,6 +189,30 @@ export function deriveCircuit(workspace: WorkspaceJson, board: BoardDefinition):
           `Ultrasonic sensor (HC-SR04) on pins ${trig[1]} and ${echo[1]}`,
           `VCC → 5V, TRIG → pin ${trig[1]}, ECHO → pin ${echo[1]}${rail === '3V3' ? ' through a voltage divider (1 kΩ from ECHO, 2 kΩ to GND: ECHO gives 5 V)' : ''}, GND → GND.`,
         );
+        break;
+      }
+      case 'pca_setup':
+        pca();
+        break;
+      case 'pca_servo': {
+        const ch = Math.min(15, Math.max(0, Math.trunc(Number(field(b, 'CHANNEL')) || 0)));
+        if (pca())
+          add(
+            { kind: 'servo', id: `pca:servo:${ch}`, label: `Servo on PCA9685 channel ${ch}`, signal: pcaChannel('pca', ch), pos: pcaPower('pca'), neg: 'GND' },
+            `Servo on PCA9685 channel ${ch}`,
+            `Its plug in column ${ch} of the PCA9685's servo headers: brown → GND (black row), red → V+ (red row), orange → PWM (yellow row).`,
+          );
+        break;
+      }
+      case 'arm_joint_setup_pca': {
+        const ch = Math.min(15, Math.max(0, Math.trunc(Number(field(b, 'CHANNEL')) || 0)));
+        const joint = ['base', 'shoulder', 'elbow', 'wrist', 'gripper'][Number(field(b, 'JOINT'))] ?? 'joint';
+        if (pca())
+          add(
+            { kind: 'servo', id: `arm:${field(b, 'JOINT')}`, label: `Arm ${joint} (PCA9685 channel ${ch})`, signal: pcaChannel('pca', ch), pos: pcaPower('pca'), neg: 'GND' },
+            `Arm ${joint} servo on PCA9685 channel ${ch}`,
+            `Its plug in column ${ch} of the PCA9685's servo headers: brown → GND, red → V+, orange → PWM.`,
+          );
         break;
       }
       case 'lcd_setup':

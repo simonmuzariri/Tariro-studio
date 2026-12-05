@@ -250,6 +250,26 @@ test('SENSOR CAR: the robot car with sensors comes with wheel encoders, an ultra
   expect(await page.evaluate(`window.__tariroBench.carSonarCm()`)).toBeUndefined();
 });
 
+test('PCA9685: the arm on channels 0–3 moves only with the battery pack on V+', async () => {
+  await page.getByTestId('file-menu').click();
+  await page.getByTestId('example-arm-pca9685').click();
+  await page.getByTestId('bench-toggle').click();
+  await expect(page.getByTestId('bench-canvas')).toBeVisible({ timeout: 20_000 });
+  const pose = () => page.evaluate<Record<string, number>>(`window.__tariroBench.armPose('arm-1')`);
+  await page.getByTestId('bench-run').click();
+  // The example swings the base to 40° to pick up on the left, through the PCA9685.
+  await expect.poll(async () => (await pose()).base, { timeout: 15_000 }).toBeLessThan(45);
+  await page.getByTestId('bench-stop').click();
+  // Without the battery pack the servos have no power: the arm stays, and the bench says why.
+  const at = (await page.evaluate<{ x: number; y: number }>(`window.__tariroBench.screenOfFixture('pca-1')`))!;
+  await page.mouse.click(at.x, at.y);
+  await page.getByTestId('bench-kit-battery').uncheck();
+  await page.getByTestId('bench-run').click();
+  await expect(page.getByTestId('bench-problem').filter({ hasText: 'battery pack' })).toBeVisible({ timeout: 10_000 });
+  expect((await pose()).base).toBe(90);
+  await page.getByTestId('bench-stop').click();
+});
+
 test('KITS: the Servo Mini Arm follows the arm blocks, drags across the bench, and the view buttons zoom and turn the view', async () => {
   await page.getByTestId('file-menu').click();
   await page.getByTestId('example-arm-pick-and-place').click();
