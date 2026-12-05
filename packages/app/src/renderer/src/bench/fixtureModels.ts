@@ -10,7 +10,7 @@
  *   with a straight and a right-angle input header: only the straight one is shown.
  */
 import * as THREE from 'three';
-import type { ArmJointName, Fixture } from '@tariro-studio/core';
+import { ARM_PARTS, type ArmJointName, type ArmPart, type Fixture } from '@tariro-studio/core';
 import armUrl from '../assets/parts/servo-mini-arm.glb?url';
 import pcaUrl from '../assets/parts/pca9685.glb?url';
 import armBaseUrl from '../assets/parts/servo-mini-arm-base.glb?url';
@@ -28,6 +28,31 @@ export interface FixtureView {
    * cable can be drawn from there. Undefined until the model has loaded.
    */
   leadExits?(): Record<ArmJointName, { at: THREE.Vector3; dir: THREE.Vector3 }> | undefined;
+  /** The arm: show only the parts fitted so far. */
+  setParts?(parts: readonly ArmPart[]): void;
+}
+
+/** The model's nodes for each of the arm's parts (the base plate is loaded on its own). */
+const PART_NODES: Record<ArmPart, string[]> = {
+  base: ['arm_base_plate'],
+  'base-servo': ['servo_base'],
+  'base-attach': ['base_attach'],
+  'shoulder-servo': ['servo_shoulder'],
+  'first-arm': ['first_arm'],
+  'elbow-servo': ['servo_elbow'],
+  'second-arm': ['second_arm'],
+  'gripper-servo': ['servo_gripper'],
+  gripper: ['arm_gear', 'arm_servo_gear'],
+};
+const NODE_PART = new Map(Object.entries(PART_NODES).flatMap(([part, nodes]) => nodes.map((n) => [n, part as ArmPart] as const)));
+
+/** Which of the arm's parts a picked mesh belongs to. */
+export function armPartOf(o: THREE.Object3D | null): ArmPart | undefined {
+  for (let x = o; x; x = x.parent) {
+    const part = NODE_PART.get(x.name);
+    if (part) return part;
+  }
+  return undefined;
 }
 
 /**
@@ -129,6 +154,14 @@ export function buildFixture(kind: Fixture['kind'], onReady: () => void, onError
   const group = new THREE.Group();
   const joints = new Map<string, { node: THREE.Object3D; rest: THREE.Quaternion; axis: THREE.Vector3; min: number; max: number; mimic: number }>();
   const servos = new Map<string, THREE.Object3D>();
+  const partNodes = new Map<string, THREE.Object3D>();
+  let fitted: readonly ArmPart[] = ARM_PARTS;
+  const showParts = () => {
+    for (const [part, nodes] of Object.entries(PART_NODES) as Array<[ArmPart, string[]]>) for (const n of nodes) {
+      const node = partNodes.get(n);
+      if (node) node.visible = fitted.includes(part);
+    }
+  };
   let pending: Record<ArmJointName, number> | undefined;
 
   const apply = (pose: Record<ArmJointName, number>) => {
@@ -155,6 +188,7 @@ export function buildFixture(kind: Fixture['kind'], onReady: () => void, onError
         // Arduino enclosure and its lid gives way to the plain base plate (below).
         if (/MG90S$/.test(o.name) || /right_angle/.test(o.name) || /^servo_.*_lead$/.test(o.name) || o.name === 'base_updated' || o.name === 'arduino_cover') o.visible = false;
         if (/^servo_(base|shoulder|elbow|gripper)$/.test(o.name)) servos.set(o.name, o);
+        if (NODE_PART.has(o.name)) partNodes.set(o.name, o);
         const joint = o.userData['joint'] as { axis?: number[]; min_deg?: number; max_deg?: number; mimic?: { multiplier?: number } } | undefined;
         if (joint?.axis) {
           const [x = 0, y = 0, z = 0] = joint.axis;
@@ -164,16 +198,20 @@ export function buildFixture(kind: Fixture['kind'], onReady: () => void, onError
       });
       group.add(copy);
       if (pending) apply(pending);
+      showParts();
       if (kind === 'servo-arm')
         // The plain base plate (5 mm, the same ring and servo mount, no enclosure), where the other base was.
         loadGlb(armBaseUrl).then(
           (plate) => {
             const base = plate.clone(true);
+            base.name = 'arm_base_plate';
             base.position.y = -0.001; // the arm's root is lifted 1 mm; the plate's underside on the table
+            partNodes.set(base.name, base);
             base.traverse((o) => {
               if ((o as THREE.Mesh).isMesh) o.castShadow = o.receiveShadow = true;
             });
             copy.add(base);
+            showParts();
             onReady();
           },
           (e: unknown) => onError(e),
@@ -203,6 +241,10 @@ export function buildFixture(kind: Fixture['kind'], onReady: () => void, onError
           setPose(pose: Record<ArmJointName, number>) {
             pending = pose;
             apply(pose);
+          },
+          setParts(parts: readonly ArmPart[]) {
+            fitted = parts;
+            showParts();
           },
           leadExits() {
             if (servos.size < 4) return undefined;

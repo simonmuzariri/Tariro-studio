@@ -17,6 +17,9 @@ import {
   type Fixture,
   DEFAULT_ARM_JOINTS,
   FIXTURE_SIZE,
+  JOINT_SERVO,
+  armParts,
+  type ArmPart,
   allHoles,
   benchConnectors,
   benchModel,
@@ -74,7 +77,7 @@ import { buildColourSensor, buildLcd, buildPump, buildSoilPot } from './tableMod
 import { buildBoardModel } from './boardModels';
 import { buildArduinoBoard } from './arduinoModel';
 import { buildSmrsBoard } from './smrsModel';
-import { buildFixture, PCA_GEOMETRY, type FixtureView } from './fixtureModels';
+import { armPartOf, buildFixture, PCA_GEOMETRY, type FixtureView } from './fixtureModels';
 import { buildWorkbench } from './workbenchModel';
 
 export type BenchMode = { kind: 'select' } | { kind: 'place'; part: PlaceableKind } | { kind: 'wire'; colour: string } | { kind: 'probe' };
@@ -139,10 +142,15 @@ export interface BenchEvents {
   obstacles(list: Obstacle[]): void;
   /** A kit on the table (the servo arm, a PCA9685) was moved (all of them, as they are now). */
   fixtures(list: Fixture[]): void;
+  /** One of the arm's parts was clicked (a servo: to choose where its lead goes). */
+  pickArmPart?(fixtureId: string, part: ArmPart | undefined): void;
 }
 
 /** Which of the arm blocks' joints drives each of the Servo Mini Arm's servos (it has no wrist, joint 3). */
 const ARM_JOINT_INDEX: Record<ArmJointName, number> = { base: 0, shoulder: 1, elbow: 2, gripper: 4 };
+
+/** The Servo Mini Arm's base plate: its radius (mm), where its cables leave it for the table. */
+const ARM_BASE_R = 72;
 
 /** A named camera angle for the view buttons. */
 export type ViewPreset = 'fit' | 'front' | 'top' | 'side' | 'angle';
@@ -248,7 +256,7 @@ export class BenchScene {
   /** The first layout has been drawn in full (until then every change draws everything). */
   private built = false;
   /** An obstacle or a kit being dragged (it can move while the program runs). */
-  private obDrag: { what: 'obstacle' | 'fixture'; id: string; startX: number; startY: number; moved: boolean; grab: { dx: number; dz: number } } | null = null;
+  private obDrag: { what: 'obstacle' | 'fixture'; id: string; part?: ArmPart | undefined; startX: number; startY: number; moved: boolean; grab: { dx: number; dz: number } } | null = null;
   /** What the car's ultrasonic sensor last reported (cm), so it is only reported when it changes. */
   private sonarCm = -1;
   private place: BoardPlacement = ON_TABLE;
@@ -539,6 +547,7 @@ export class BenchScene {
       }
       x.f = { ...f };
       x.view.setBattery?.(!!f.battery);
+      x.view.setParts?.(armParts(f));
     }
     this.placeFixtures();
     this.poseArms();
@@ -624,7 +633,7 @@ export class BenchScene {
       const across = new THREE.Vector3(-toPca.z, 0, toPca.x);
       (['base', 'shoulder', 'elbow', 'gripper'] as const).forEach((name, k) => {
         const ch = /^ch(\d+)$/.exec(joints[name].pin);
-        if (!ch) return;
+        if (!ch || !armParts(f).includes(JOINT_SERVO[name])) return;
         const x = G.channelX[Number(ch[1])] ?? 0;
         // The plug on the channel's three pins (GND, V+, PWM rows).
         const plug = new THREE.Mesh(new THREE.BoxGeometry(2.5, plugTop - plugBottom, 7.8), plugMat);
@@ -633,22 +642,36 @@ export class BenchScene {
         plug.castShadow = true;
         this.armCables.add(plug);
         const exit = exits[name];
-        const lane = (k - 1.5) * 4.5; // the four cables lie side by side
+        const lane = (k - 1.5) * 4.5; // the four cables lie side by side on the table
+        // From the arm towards this channel's plug, on the table.
+        const plugAt = onPca(x, 0, G.rows.vplus);
+        const flat = plugAt.clone().sub(centre).setY(0);
+        const dist = flat.length();
+        const u = flat.normalize();
+        const n = new THREE.Vector3(-u.z, 0, u.x);
+        const up = (h: number) => new THREE.Vector3(0, h, 0);
         for (const [row, colour, off] of WIRES) {
-          const side = across.clone().multiplyScalar(lane + off);
-          const p0 = exit.at.clone().add(across.clone().multiplyScalar(off));
-          const p1 = p0.clone().add(exit.dir.clone().multiplyScalar(7));
-          const edge = centre.clone().add(toPca.clone().multiplyScalar(66)).add(side).setY(6.5);
-          const hang = p1.clone().lerp(edge, 0.55);
-          hang.y = edge.y + (p1.y - edge.y) * 0.3;
-          const floor = centre.clone().add(toPca.clone().multiplyScalar(88)).add(side).setY(2.2);
           const end = onPca(x, plugTop, G.rows[row]);
-          // Flat on the table to just short of the PCA9685 (close points, so the curve does not sag into the wood), then up and down into the plug.
-          const reach = end.clone().sub(toPca.clone().multiplyScalar(14)).setY(2.2);
-          const lying = [0.25, 0.5, 0.75, 1].map((t) => floor.clone().lerp(reach, t).setY(2.2));
-          const above = end.clone().sub(toPca.clone().multiplyScalar(5)).setY(plugTop + 9);
-          const pts = [p0, p1, hang, edge, floor, ...lying, above, end.clone().setY(plugTop + 3), end.clone().setY(plugTop - 1)];
-          const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'centripetal'), 64, 0.5, 6), new THREE.MeshStandardMaterial({ color: colour, roughness: 0.5 }));
+          const start = exit.at.clone().add(across.clone().multiplyScalar(off));
+          const out = start.clone().add(exit.dir.clone().multiplyScalar(12));
+          const path = new THREE.CurvePath<THREE.Vector3>();
+          if (dist < ARM_BASE_R + 40) {
+            // The PCA9685 right by the arm: one hanging curve from the servo into the plug.
+            path.add(new THREE.CubicBezierCurve3(start, out, end.clone().add(up(28)), end.clone().add(up(-1))));
+          } else {
+            const side = n.clone().multiplyScalar(lane + off);
+            // Down onto the base plate at its edge facing the plug, over the edge, flat across the
+            // table, and up and down into the plug: separate pieces, so nothing sags or loops.
+            const onPlate = centre.clone().add(u.clone().multiplyScalar(ARM_BASE_R - 10)).add(side).setY(5.6);
+            const onTable = centre.clone().add(u.clone().multiplyScalar(ARM_BASE_R + 14)).add(side).setY(1.4);
+            const nearPlug = plugAt.clone().sub(u.clone().multiplyScalar(22)).add(n.clone().multiplyScalar(off)).setY(1.4);
+            const drop = Math.max(18, (start.y - onPlate.y) * 0.6);
+            path.add(new THREE.CubicBezierCurve3(start, out, onPlate.clone().add(up(drop)), onPlate));
+            path.add(new THREE.CubicBezierCurve3(onPlate, onPlate.clone().add(u.clone().multiplyScalar(8)), onTable.clone().sub(u.clone().multiplyScalar(8)).add(up(3)), onTable));
+            path.add(new THREE.LineCurve3(onTable, nearPlug));
+            path.add(new THREE.CubicBezierCurve3(nearPlug, nearPlug.clone().add(u.clone().multiplyScalar(12)), end.clone().add(up(16)), end.clone().add(up(-1))));
+          }
+          const m = new THREE.Mesh(new THREE.TubeGeometry(path, 120, 0.5, 6), new THREE.MeshStandardMaterial({ color: colour, roughness: 0.5 }));
           m.castShadow = true;
           this.armCables.add(m);
         }
@@ -2040,14 +2063,16 @@ export class BenchScene {
   }
 
   /** The obstacle or kit under the pointer, if any. */
-  private tableObjectAt(e: PointerEvent): { what: 'obstacle' | 'fixture'; id: string } | undefined {
+  private tableObjectAt(e: PointerEvent): { what: 'obstacle' | 'fixture'; id: string; part?: ArmPart | undefined } | undefined {
     if (!this.obstacles.length && !this.fixtures.size) return undefined;
     this.raycaster.setFromCamera(this.ndc(e), this.camera);
-    const hit = this.raycaster.intersectObjects([...this.obstacles.map((x) => x.mesh), this.fixturesRoot], true)[0];
+    // Only what is drawn: the arm carries hidden pieces (the other servo version, its own leads, parts not fitted yet).
+    const shown = (o: THREE.Object3D | null): boolean => !o || (o.visible && shown(o.parent));
+    const hit = this.raycaster.intersectObjects([...this.obstacles.map((x) => x.mesh), this.fixturesRoot], true).find((h) => shown(h.object));
     let o: THREE.Object3D | null = hit?.object ?? null;
     while (o) {
       if (o.userData['obstacleId']) return { what: 'obstacle', id: o.userData['obstacleId'] as string };
-      if (o.userData['fixtureId']) return { what: 'fixture', id: o.userData['fixtureId'] as string };
+      if (o.userData['fixtureId']) return { what: 'fixture', id: o.userData['fixtureId'] as string, part: armPartOf(hit!.object) };
       o = o.parent;
     }
     return undefined;
@@ -2174,7 +2199,7 @@ export class BenchScene {
       const now = at.what === 'obstacle' ? this.obstacles.find((x) => x.o.id === at.id)?.o : this.fixtures.get(at.id)?.f;
       const p = this.tablePoint(e);
       if (now && p) {
-        this.obDrag = { what: at.what, id: at.id, startX: e.clientX, startY: e.clientY, moved: false, grab: { dx: p.x - now.x, dz: p.z - now.z } };
+        this.obDrag = { what: at.what, id: at.id, part: at.part, startX: e.clientX, startY: e.clientY, moved: false, grab: { dx: p.x - now.x, dz: p.z - now.z } };
         this.controls.enabled = false;
         this.renderer.domElement.setPointerCapture(e.pointerId);
         this.events.hover(at.what === 'obstacle' ? 'Obstacle: drag it anywhere on the table, even while the car drives.' : 'Drag it anywhere on the table.');
@@ -2394,6 +2419,7 @@ export class BenchScene {
       // A click picks it (its details show its turn and remove buttons); a drag puts it down.
       if (!d.moved) {
         this.events.select(d.id);
+        if (d.what === 'fixture') this.events.pickArmPart?.(d.id, d.part);
         return;
       }
       if (d.what === 'obstacle') {

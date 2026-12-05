@@ -104,6 +104,53 @@ export const OBSTACLE_SIZE: Record<Obstacle['kind'], { w: number; d: number; h: 
   barrier: { w: 240, d: 40, h: 70 },
 };
 
+/**
+ * The Servo Mini Arm's parts, in the order of its assembly sheet: (1) the base and shoulder servos
+ * screwed into the turntable ("base_attach"), (2) a servo horn on the base plate, (3) the turntable
+ * onto the base, (4–5) the lower arm ("first_arm") on the shoulder servo's horn, (6) the elbow and
+ * gripper servos into the upper arm ("second_arm"), (7) the gripper's two geared jaws, (8) the upper
+ * arm onto the lower arm.
+ */
+export const ARM_PARTS = ['base-attach', 'base-servo', 'shoulder-servo', 'base', 'first-arm', 'second-arm', 'elbow-servo', 'gripper-servo', 'gripper'] as const;
+export type ArmPart = (typeof ARM_PARTS)[number];
+export const ARM_PART_NAMES: Record<ArmPart, string> = {
+  base: 'Base plate',
+  'base-servo': 'Base servo',
+  'base-attach': 'Turntable',
+  'shoulder-servo': 'Shoulder servo',
+  'first-arm': 'Lower arm',
+  'elbow-servo': 'Elbow servo',
+  'second-arm': 'Upper arm',
+  'gripper-servo': 'Gripper servo',
+  gripper: 'Gripper jaws',
+};
+/** What each part is fitted to: it can go on once those are there (and come off once nothing needs it). */
+export const ARM_PART_NEEDS: Record<ArmPart, ArmPart[]> = {
+  'base-attach': [],
+  'base-servo': ['base-attach'],
+  'shoulder-servo': ['base-attach'],
+  base: [],
+  'first-arm': ['shoulder-servo'],
+  'second-arm': ['first-arm'],
+  'elbow-servo': ['second-arm'],
+  'gripper-servo': ['second-arm'],
+  gripper: ['gripper-servo'],
+};
+/** The assembly sheet's step for each part, and what to do. */
+export const ARM_PART_STEPS: Record<ArmPart, { step: number; how: string }> = {
+  'base-attach': { step: 1, how: 'The turntable holds the base and shoulder servos.' },
+  'base-servo': { step: 1, how: 'Screw the base servo into the turntable with servo screws, its shaft pointing down.' },
+  'shoulder-servo': { step: 1, how: 'Screw the shoulder servo into the turntable with servo screws, its shaft to the side.' },
+  base: { step: 2, how: 'Screw a servo horn to the middle of the base plate; the base servo’s shaft goes into it (step 3).' },
+  'first-arm': { step: 5, how: 'Screw the horns to both ends of the lower arm (step 4), then push it onto the shoulder servo.' },
+  'second-arm': { step: 8, how: 'The upper arm goes onto the top of the lower arm.' },
+  'elbow-servo': { step: 6, how: 'Screw the elbow servo into the upper arm with servo screws.' },
+  'gripper-servo': { step: 6, how: 'Screw the gripper servo into the upper arm’s bracket for the gripper.' },
+  gripper: { step: 7, how: 'Fit the arm gear on the left and the servo gear on the right, so their teeth mesh.' },
+};
+/** The servo that turns each joint. */
+export const JOINT_SERVO: Record<'base' | 'shoulder' | 'elbow' | 'gripper', ArmPart> = { base: 'base-servo', shoulder: 'shoulder-servo', elbow: 'elbow-servo', gripper: 'gripper-servo' };
+
 /** A servo arm joint's lead: a board pin ("9"), a PCA9685 channel ("ch0"–"ch15") or nothing (""); and its angle when the program is not driving it. */
 const ArmJoint = z.object({ pin: z.string().regex(/^(A?\d{1,2}|ch(\d|1[0-5]))?$/), angle: z.number().min(0).max(180) });
 /**
@@ -120,9 +167,17 @@ export const FixtureSchema = z.object({
   joints: z.object({ base: ArmJoint, shoulder: ArmJoint, elbow: ArmJoint, gripper: ArmJoint }).optional(),
   /** PCA9685: a 4 × AA battery pack (6 V) on its V+ screw terminal, powering the servos on it. */
   battery: z.boolean().optional(),
+  /** Servo arm: the parts fitted so far, in building order. Missing: the whole arm, built. */
+  parts: z.array(z.enum(ARM_PARTS)).max(ARM_PARTS.length).optional(),
 });
 export type Fixture = z.infer<typeof FixtureSchema>;
 export type ArmJointName = 'base' | 'shoulder' | 'elbow' | 'gripper';
+/** The arm's fitted parts (all of them when it was put on the bench whole). */
+export const armParts = (f: Fixture): ArmPart[] => f.parts ?? [...ARM_PARTS];
+/** Can this part go on the arm now (not there yet, and what it is fitted to is)? */
+export const canFitArmPart = (f: Fixture, part: ArmPart): boolean => !armParts(f).includes(part) && ARM_PART_NEEDS[part].every((p) => armParts(f).includes(p));
+/** Can this part come off (nothing fitted needs it)? */
+export const canRemoveArmPart = (f: Fixture, part: ArmPart): boolean => armParts(f).includes(part) && !armParts(f).some((p) => ARM_PART_NEEDS[p].includes(part));
 /** The arm's joints as the "robotic arm" example wires them (base 3, shoulder 5, elbow 6, gripper 10), all at 90°. */
 export const DEFAULT_ARM_JOINTS: NonNullable<Fixture['joints']> = {
   base: { pin: '3', angle: 90 },
@@ -816,7 +871,10 @@ export function analyseLayout(layout: CircuitLayout, board: BoardDefinition): La
   // The servo arms: each servo's lead in a board pin or a channel of the first PCA9685 (its power then from V+).
   for (const f of layout.fixtures ?? []) {
     if (f.kind !== 'servo-arm') continue;
+    const fitted = armParts(f);
     for (const [joint, j] of Object.entries(f.joints ?? DEFAULT_ARM_JOINTS)) {
+      // A servo not fitted yet has nothing to turn, and no lead plugged in.
+      if (!fitted.includes(JOINT_SERVO[joint as ArmJointName])) continue;
       const ch = /^ch(\d+)$/.exec(j.pin);
       const signal = ch ? (pcas[0] ? pcaChannel(pcas[0].id, Number(ch[1])) : undefined) : j.pin && showsBoard(layout) ? nodeOfPinField(board, j.pin) : undefined;
       if (!signal) continue;

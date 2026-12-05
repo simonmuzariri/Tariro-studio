@@ -212,9 +212,9 @@ const pcaJoint = (j: string, channel: string, min: number, max: number, home: nu
 const armPca: ExampleProject = {
   name: 'arm-pca9685',
   title: 'Servo Mini Arm on a PCA9685',
-  description: 'The four-servo Mini Arm plugged into a PCA9685 servo driver (channels 0 to 3), with a 4 × AA battery pack on its V+ terminal. It picks up on the left and puts down on the right.',
+  description: 'A Malkon One drives the four-servo Mini Arm through a PCA9685 servo driver (channels 0 to 3, over I²C on A4 and A5), with a 4 × AA battery pack on its V+ terminal. It picks up on the left and puts down on the right.',
   kit: 'Robotics',
-  boards: ['arduino-uno', 'arduino-mega', 'malkon-esp32s3'],
+  boards: ['malkon-one', 'arduino-uno', 'arduino-mega', 'malkon-esp32s3'],
   workspace: workspace([
     program(
       block('pca_setup'),

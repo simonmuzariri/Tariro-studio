@@ -88,3 +88,35 @@ describe('PCA9685 on the workbench, driving the Servo Mini Arm', () => {
     expect(s.parts['arm-1:base']!.problem).toBeUndefined(); // said once, by the PCA9685
   });
 });
+
+import { ARM_PARTS, canFitArmPart, canRemoveArmPart, type Fixture } from '../src/index.js';
+
+describe('building the Servo Mini Arm part by part, as its assembly sheet does', () => {
+  const arm = (parts: Fixture['parts']): Fixture => ({ id: 'arm-1', kind: 'servo-arm', x: 260, z: -40, turn: 0, joints: PCA_ARM_JOINTS, ...(parts ? { parts } : {}) });
+
+  it('fits a part only once what it goes on is there, and takes off only what nothing needs', () => {
+    const start = arm(['base-attach']);
+    expect(canFitArmPart(start, 'base-servo')).toBe(true); // step 1: servos into the turntable
+    expect(canFitArmPart(start, 'first-arm')).toBe(false); // needs the shoulder servo
+    expect(canFitArmPart(start, 'base')).toBe(true); // the base plate, any time
+    const more = arm(['base-attach', 'shoulder-servo', 'first-arm']);
+    expect(canRemoveArmPart(more, 'shoulder-servo')).toBe(false); // the lower arm is on it
+    expect(canRemoveArmPart(more, 'first-arm')).toBe(true);
+    expect(canFitArmPart(arm(undefined), 'gripper')).toBe(false); // a built arm has every part
+    expect(ARM_PARTS).toHaveLength(9);
+  });
+
+  it('wires only the servos fitted so far', () => {
+    const uno = getBoard('arduino-uno');
+    const layout: CircuitLayout = {
+      version: 1,
+      board: true,
+      parts: [],
+      wires: [],
+      fixtures: [{ id: 'pca-1', kind: 'pca9685', x: 150, z: 130, turn: 0, battery: true }, arm(['base-attach', 'base-servo', 'base'])],
+    };
+    const ids = analyseLayout(layout, uno).circuit.parts.map((p) => p.id);
+    expect(ids).toContain('arm-1:base');
+    expect(ids).not.toContain('arm-1:shoulder');
+  });
+});
