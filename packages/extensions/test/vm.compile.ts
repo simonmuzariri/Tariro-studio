@@ -71,7 +71,7 @@ describe.skipIf(!cli)('the Tariro runner on the emulated ATmega328P', () => {
   it('starts with no program and says what it is', async () => {
     const b = bench(firmware, { parts: [] });
     expect(await b.until(/@TV READY[^\n]*\n/)).toContain('no program');
-    expect(await b.send(frame(CMD.INFO))).toMatch(/@TV OK tariro-runner 1 format 2 bytes 1024 program none/);
+    expect(await b.send(frame(CMD.INFO))).toMatch(/@TV OK tariro-runner 2 format 3 bytes 1024 program none/);
   });
 
   it('takes Blink over serial in chunks and runs it: pin 13 on and off every second', async () => {
@@ -196,7 +196,7 @@ describe.skipIf(!cli)('the Tariro runner on the emulated ATmega328P', () => {
     const runnerLink: SerialLink = { write: async (bytes) => avr.serialInput(bytes) };
     const tick = (ms: number) => avr.run(ms);
     await tick(50);
-    expect(await runnerInfo(runnerLink, rec, tick)).toMatch(/tariro-runner 1/);
+    expect(await runnerInfo(runnerLink, rec, tick)).toMatch(/tariro-runner 2/);
     const blink = compileVm(EXAMPLES.find((e) => e.name === 'blink')!.workspace, board).bytes!;
     let last = 0;
     await sendToRunner(runnerLink, rec, blink, tick, (d) => (last = d));

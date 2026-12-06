@@ -118,6 +118,7 @@ import type { Simulation } from '../sim/useSimulation';
 import type { ThemeName } from '../ui/theme';
 import { BenchScene, BOARD_ID, BREADBOARD_ID, type BenchMode, type BenchQuality, type Probe, type ViewPreset, obstaclesOf } from './scene';
 import { Instruments, type ProbeSlot } from './Instruments';
+import { GRIPPER_CLOSED_DEG, GRIPPER_OPEN_DEG } from './fixtureModels';
 
 interface Props {
   board: BoardDefinition;
@@ -976,6 +977,15 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
   const benchProblems = [
     ...(sim.source === 'bench' ? sim.problems : sim.problems.filter((p) => p.severity === 'error' && !p.partId)),
     ...(sim.running && sim.source === 'bench' ? sim.state.problems.map((message) => ({ message, severity: 'warning' as const })) : []),
+    // A gripper servo told to close past where the jaws meet presses them together: a real one strains and gets hot.
+    ...(sim.running && sim.source === 'bench'
+      ? (layout.fixtures ?? [])
+          .filter((f) => f.kind === 'servo-arm' && armParts(f).includes('gripper') && (sim.state.parts[`${f.id}:gripper`]?.angle ?? 90) < GRIPPER_CLOSED_DEG - 2)
+          .map(() => ({
+            message: `The gripper servo is told to go below ${GRIPPER_CLOSED_DEG}°, where the jaws are already closed: a real servo would push against them, strain and get hot. Close the gripper at ${GRIPPER_CLOSED_DEG}° (open is ${GRIPPER_OPEN_DEG}°).`,
+            severity: 'warning' as const,
+          }))
+      : []),
   ];
 
   return (

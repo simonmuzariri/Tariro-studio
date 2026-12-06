@@ -126,7 +126,7 @@ void setup() {
   tariroArmJointPca(0, 0x40, 0, 0, 180, 90);
   tariroArmJointPca(1, 0x40, 1, 30, 150, 90);
   tariroArmJointPca(2, 0x40, 2, 20, 160, 90);
-  tariroArmJointPca(4, 0x40, 3, 40, 140, 110);
+  tariroArmJointPca(4, 0x40, 3, 90, 120, 120);
   tariroArmSpeed = constrain(60, 5.0, 360.0);
 }
 

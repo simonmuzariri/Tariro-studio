@@ -221,7 +221,7 @@ const armPca: ExampleProject = {
       pcaJoint('0', '0', 0, 180, 90), // base
       pcaJoint('1', '1', 30, 150, 90), // shoulder
       pcaJoint('2', '2', 20, 160, 90), // elbow
-      pcaJoint('4', '3', 40, 140, 110), // gripper
+      pcaJoint('4', '3', 90, 120, 120), // gripper: closed at 90° (the fingertips meet), open at 120°
       block('arm_speed', { inputs: { SPEED: n(60) } }),
       forever(
         block('arm_home'),

@@ -71,15 +71,15 @@ const LEAD_EXITS: Record<ArmJointName, { servo: string; at: [number, number, num
 };
 
 /**
- * The gripper's jaws (each turns about its gear, the right one mirroring the left): at 0° their
- * fingers meet, so the servo's closed angle (40° or less) is where they just touch and its open angle (140° or more)
- * turns each jaw 30° outwards. They never cross.
+ * The gripper, measured on the model: the gripper servo's spline is the right jaw's pivot, so the servo
+ * turns that jaw degree for degree and the left one follows through the gears, mirrored. At 0° the
+ * fingertips just meet (turned further in they would cross); each jaw opens up to 30° (the model's
+ * joint limit), its fingertips then about 30 mm apart. With the horn fitted with the jaws closed at
+ * the servo's middle, 90° is closed and 120° fully open; below 90° the servo only presses the closed
+ * jaws together (the bench warns: a real one strains).
  */
-const JAW_CLOSED = 40;
-const JAW_OPEN = 140;
-const JAW_MAX_DEG = 30;
-/** At 0° the model's fingertips overlap by about 1.5 mm: closed stops where they just touch. */
-const JAW_TOUCH_DEG = 2;
+export const GRIPPER_CLOSED_DEG = 90;
+export const GRIPPER_OPEN_DEG = 120;
 
 /**
  * Where things are on the PCA9685 model (mm, in its frame; the pin tips at y = 0): each channel's
@@ -204,8 +204,8 @@ export function buildFixture(kind: Fixture['kind'], onReady: () => void, onError
   const apply = (pose: Record<ArmJointName, number>) => {
     for (const [name, nodes] of Object.entries(JOINT_NODES) as Array<[ArmJointName, string[]]>) {
       const servo = Math.min(Math.max(pose[name], 0), 180);
-      // The jaws open outwards from closed (see JAW_*); the other joints turn with the servo, 90° straight.
-      const deg = name === 'gripper' ? -(JAW_TOUCH_DEG + Math.min(Math.max((servo - JAW_CLOSED) / (JAW_OPEN - JAW_CLOSED), 0), 1) * (JAW_MAX_DEG - JAW_TOUCH_DEG)) : servo - 90;
+      // The jaws open outwards from closed (see GRIPPER_*); the other joints turn with the servo, 90° straight.
+      const deg = name === 'gripper' ? -Math.min(Math.max(servo - GRIPPER_CLOSED_DEG, 0), GRIPPER_OPEN_DEG - GRIPPER_CLOSED_DEG) : servo - 90;
       for (const n of nodes) {
         const j = joints.get(n);
         if (!j) continue;

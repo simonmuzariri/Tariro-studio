@@ -75,7 +75,7 @@ tariro_pca_begin(0x40)
 tariro_arm_joint_pca(0, 0x40, 0, 0, 180, 90)
 tariro_arm_joint_pca(1, 0x40, 1, 30, 150, 90)
 tariro_arm_joint_pca(2, 0x40, 2, 20, 160, 90)
-tariro_arm_joint_pca(4, 0x40, 3, 40, 140, 110)
+tariro_arm_joint_pca(4, 0x40, 3, 90, 120, 120)
 tariro_arm["speed"] = min(max(60, 5), 360)
 
 while True:
