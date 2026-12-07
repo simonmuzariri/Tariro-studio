@@ -96,6 +96,16 @@ export const SMRS_MOTOR_TERMINALS: readonly BenchPin[] = (
   ] as const
 ).map(([id, header, py]) => ({ id, pin: id, header, ...smrsMm(1017, py), y: 3.8 }));
 
+/**
+ * The battery input (3.7–12 V): the blue two-way screw terminal at the front-left of the board, +
+ * on the left and GND on the right (as printed). A battery's leads go into the front of the block
+ * (photo y = 697), at the height of its wire entries.
+ */
+export const SMRS_BATTERY_TERMINAL: readonly BenchPin[] = [
+  { id: 'VIN', pin: 'VIN', header: 'Battery terminal + (3.7–12 V)', ...smrsMm(450, 697), y: 3.8 },
+  { id: 'GNDx90', pin: 'GND', header: 'Battery terminal GND', ...smrsMm(508, 697), y: 3.8 },
+];
+
 /** The wireable pins, each with its own connection name. Extra 5V and GND pins are numbered from 2. */
 export const SMRS_PINS: readonly BenchPin[] = (() => {
   const seen: Record<string, number> = {};
@@ -106,5 +116,5 @@ export const SMRS_PINS: readonly BenchPin[] = (() => {
       const n = (seen[p.pin] = (seen[p.pin] ?? 0) + 1);
       out.push({ id: n === 1 ? p.pin : `${p.pin}x${n}`, pin: p.pin, header: h.label, x: p.x, z: p.z });
     }
-  return [...out, ...SMRS_MOTOR_TERMINALS];
+  return [...out, ...SMRS_MOTOR_TERMINALS, ...SMRS_BATTERY_TERMINAL];
 })();

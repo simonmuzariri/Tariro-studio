@@ -666,6 +666,9 @@ export class CircuitSimulator implements LiveBoard {
    */
   private partElements(powered: boolean): Element[] {
     const els: Element[] = [];
+    // The board's motor driver runs from a battery in its battery terminal (VIN), else from USB's 5 V.
+    const jack = this.circuit.parts.find((q): q is Extract<Part, { kind: 'battery' }> => q.kind === 'battery' && q.pos === 'VIN' && q.neg === GROUND && !q.fault);
+    const driverVolts = jack ? (jack.volts ?? BATTERY_VOLTS) : SUPPLY_VOLTS;
     for (const p of this.circuit.parts) {
       const input = this.inputs.get(p.id) ?? 0;
       // Practice faults (7f): a broken part passes no current; a shorted one joins its first two legs.
@@ -709,7 +712,7 @@ export class CircuitSimulator implements LiveBoard {
           // With the power off (an ohmmeter) the outputs are open.
           if (powered)
             out.forEach(([node, level], i) => {
-              els.push({ type: 'V', id: `${p.id}:${i + 1}:drive`, pos: `${p.id}:${i + 1}:src`, neg: GROUND, volts: level * SUPPLY_VOLTS });
+              els.push({ type: 'V', id: `${p.id}:${i + 1}:drive`, pos: `${p.id}:${i + 1}:src`, neg: GROUND, volts: level * driverVolts });
               els.push({ type: 'R', id: `${p.id}:${i + 1}`, a: `${p.id}:${i + 1}:src`, b: node, ohms: BRIDGE_OHMS });
             });
           break;
@@ -1027,7 +1030,9 @@ export class CircuitSimulator implements LiveBoard {
           break;
         }
         case 'battery': {
-          const amps = mA(p.id);
+          // A battery in the board's battery input also feeds its motor driver: count what the motors draw.
+          const driven = p.pos === 'VIN' ? this.circuit.parts.filter((q) => q.kind === 'h-bridge').reduce((sum, q) => sum + Math.max(Math.abs(mA(`${q.id}:1`)), Math.abs(mA(`${q.id}:2`))), 0) : 0;
+          const amps = mA(p.id) + driven;
           s = { volts: v(p.pos) - v(p.neg), milliamps: amps, level: 1 };
           // A pack of AA cells gives far more current than a 9 V battery before it is in trouble.
           const pack = p.volts !== undefined;

@@ -448,6 +448,64 @@ const plantWatering: ExampleProject = {
   ),
 };
 
+/**
+ * Automatic irrigation, laid out on a full-size breadboard so every part can be seen: from the left,
+ * a 9 V battery in the board's battery terminal (it powers the motor driver that runs the pump),
+ * the 16×2 I²C LCD (SDA on A4, SCL on A5), the soil moisture sensor in its plant pot (AO on A0)
+ * and the tank of water with the mini pump, on the board's Motor B terminal (a pin alone cannot
+ * power a pump). Its hose waters the pot.
+ */
+const irrigationLayout: CircuitLayout = {
+  version: 1,
+  board: true,
+  breadboard: true,
+  breadboardSize: 'full',
+  parts: [
+    { id: 'battery', kind: 'battery', row: 0, col: 1, rotation: 0, inTerminal: true },
+    { id: 'lcd', kind: 'lcd', row: 0, col: 5, rotation: 0 },
+    { id: 'soil', kind: 'soil-moisture', row: 0, col: 46, rotation: 0 },
+    { id: 'pump', kind: 'water-pump', row: 0, col: 62, rotation: 0 },
+  ],
+  wires: [
+    { id: 'w-dg', from: 'bb:b5', to: 'pin:GND', colour: '#212121' },
+    { id: 'w-dv', from: 'bb:b6', to: 'pin:5V', colour: '#e53935' },
+    { id: 'w-dd', from: 'bb:b7', to: 'pin:A4', colour: '#1e88e5' },
+    { id: 'w-dc', from: 'bb:b8', to: 'pin:A5', colour: '#fdd835' },
+    { id: 'w-sv', from: 'bb:b46', to: 'pin:5V', colour: '#e53935' },
+    { id: 'w-sg', from: 'bb:b47', to: 'pin:GND', colour: '#212121' },
+    { id: 'w-sa', from: 'bb:b49', to: 'pin:A0', colour: '#1e88e5' },
+    { id: 'w-p1', from: 'bb:b62', to: 'pin:MB1', colour: '#e53935' },
+    { id: 'w-p2', from: 'bb:b63', to: 'pin:MB2', colour: '#212121' },
+  ],
+};
+/** The pump at a gentler speed: 50 % of the 9 V battery is about 4.5 V, inside a 3–5 V pump's rating. */
+const pumpAt = (speed: number) => block('tariro_motor_run', { fields: { MOTOR: 'B', DIRECTION: 'FORWARD' }, inputs: { SPEED: n(speed) } });
+const lcdRow = (text: BJ, row: '0' | '1') => block('lcd_print', { fields: { ROW: row }, inputs: { TEXT: text, COL: n(1) } });
+const autoIrrigation: ExampleProject = {
+  name: 'auto-irrigation',
+  title: 'Automatic irrigation',
+  description:
+    "Shows how wet the soil is on the LCD. When the soil is dry (below 35 %) the pump on Motor B waters the plant; when it is moist again the pump stops. A 9 V battery in the board's battery terminal powers the pump.",
+  kit: 'IoT',
+  boards: ['tariro'],
+  extensions: ['sensors', 'displays'],
+  layout: irrigationLayout,
+  workspace: workspace(
+    [
+      program(
+        block('lcd_setup', { fields: { ADDR: '0x27' } }),
+        forever(
+          set('moisture', arith('MINUS', n(100), soil())),
+          lcdRow(join(t('Moisture '), v('moisture'), t(' %    ')), '0'),
+          ifThen(cmp('LT', v('moisture'), n(35)), [pumpAt(50), lcdRow(t('Watering...     '), '1')], [pump(false), lcdRow(t('Soil is moist   '), '1')]),
+          wait(1),
+        ),
+      ),
+    ],
+    [{ id: 'moisture', name: 'moisture' }],
+  ),
+};
+
 /** Machine learning plant care: the model learns from soil and light readings when the plant wants water. */
 const plantModel: DataModel = {
   id: 'model-1',
@@ -540,6 +598,7 @@ export const SMART_EXAMPLES: ExampleProject[] = [
     opensIn: 'stage',
   },
   plantWatering,
+  autoIrrigation,
   mlPlant,
 ];
 

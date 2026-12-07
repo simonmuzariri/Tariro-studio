@@ -6,7 +6,7 @@
  *   underneath down to y −14.57; its I²C header's pins point −x, tips at x −41.8, y about −9.1,
  *   z −11.30 (GND), −8.76 (VCC), −6.22 (SDA), −3.68 (SCL). Its own loose jumper wires are hidden.
  * - Mini pump: body x −46…4.5, y 0…24, z −10…33; outlet nozzle on top at about (−6.3, 30.7, 3.5).
- *   Its own long cable is hidden.
+ *   Its own long cable is hidden; it is recoloured black, as the pumps sold are.
  * - TCS3200: PCB y 0…1.6, x ±16.5, z ±12; pins point down to y −8.5 at x −14.75 (S0, S1, OE, GND)
  *   and x 14.75 (S3, S2, OUT, VCC), z −3.11, −0.57, 1.97, 4.51; white LEDs up to y 12.9.
  * - Soil probe: prongs towards +z (to z 23.2), its two-pin header at the −z end; the jumper ends
@@ -163,8 +163,39 @@ export function buildLcd(at: THREE.Vector3, onReady: (root: THREE.Object3D) => v
 
 // ───────── water pump ─────────
 
-/** The pump at the bottom of a glass of water; a clear silicone tube from its outlet loops back into the glass. */
-export function buildPump(at: THREE.Vector3, onReady: (root: THREE.Object3D) => void, onError: (e: unknown) => void): TableModule {
+/** A pump module that can lead its hose to where the water should go (a plant pot), in the module's frame. */
+export interface PumpModule extends TableModule {
+  /** Run the hose to above this point and pour onto it (the soil's centre); without it the hose loops back into the tank. */
+  aimAt(target: THREE.Vector3): void;
+}
+
+/** A soft streaky texture for falling water, scrolled along the stream while it flows. */
+function waterTexture(): THREE.Texture {
+  const c = document.createElement('canvas');
+  c.width = 32;
+  c.height = 128;
+  const g = c.getContext('2d')!;
+  g.fillStyle = 'rgba(190, 225, 255, 0.55)';
+  g.fillRect(0, 0, 32, 128);
+  for (let i = 0; i < 26; i++) {
+    const x = (i * 37) % 32;
+    const y = (i * 53) % 128;
+    g.fillStyle = i % 3 ? 'rgba(255, 255, 255, 0.85)' : 'rgba(120, 180, 235, 0.7)';
+    g.fillRect(x, y, 2 + (i % 3), 10 + ((i * 7) % 18));
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/**
+ * The mini submersible pump (black, as sold) at the bottom of a tank of water. Its black silicone
+ * hose comes up out of the water and, once aimed, runs over to the plant pot and pours a stream onto
+ * the soil while the pump runs: the water falls in an arc, splashes and darkens the soil, bubbles
+ * rise round the pump, the pump hums (shakes a little) and the tank's water level drops slowly.
+ */
+export function buildPump(at: THREE.Vector3, onReady: (root: THREE.Object3D) => void, onError: (e: unknown) => void): PumpModule {
   const group = new THREE.Group();
   const glass = new THREE.Group();
   glass.position.copy(at);
@@ -173,55 +204,209 @@ export function buildPump(at: THREE.Vector3, onReady: (root: THREE.Object3D) => 
   const H = 50;
   const cup = new THREE.Mesh(
     new THREE.CylinderGeometry(R, R - 3, H, 48, 1, true),
-    new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.05, metalness: 0, transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false }),
+    new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.05, metalness: 0, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false }),
   );
   cup.position.y = H / 2;
   glass.add(cup);
-  const water = new THREE.Mesh(new THREE.CylinderGeometry(R - 1.2, R - 3.4, 36, 48), new THREE.MeshStandardMaterial({ color: 0x5aa9e6, roughness: 0.15, transparent: true, opacity: 0.32, depthWrite: false }));
-  water.position.y = 18.5;
+  const rimRing = new THREE.Mesh(new THREE.TorusGeometry(R, 0.8, 8, 48), new THREE.MeshStandardMaterial({ color: 0xdfe9f2, roughness: 0.1, transparent: true, opacity: 0.5 }));
+  rimRing.rotation.x = Math.PI / 2;
+  rimRing.position.y = H;
+  glass.add(rimRing);
+  const WATER_H = 36;
+  const water = new THREE.Mesh(new THREE.CylinderGeometry(R - 1.2, R - 3.4, WATER_H, 48), new THREE.MeshStandardMaterial({ color: 0x4f9fe0, roughness: 0.1, transparent: true, opacity: 0.3, depthWrite: false }));
+  water.position.y = WATER_H / 2 + 0.5;
   water.renderOrder = 2;
   glass.add(water);
-  // Rings on the water's surface while the tube pours into it.
-  const ripple = new THREE.Mesh(new THREE.RingGeometry(3, 5, 32), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false }));
-  ripple.rotation.x = -Math.PI / 2;
-  ripple.position.set(18, 36.7, -16);
-  glass.add(ripple);
   const pump = new THREE.Group();
-  pump.position.set(21, 0.5, -8); // its body centred in the glass
+  const PUMP_AT = v(21, 0.5, -8); // its body centred in the tank
+  pump.position.copy(PUMP_AT);
   glass.add(pump);
-  place(pumpUrl, pump, /^Cable/, onReady, onError);
-  // The outlet tube: up out of the water, over the rim and back down into the glass.
-  const outlet = v(-6.3, 30.7, 3.5).add(pump.position);
-  const path = new THREE.CatmullRomCurve3([outlet, v(outlet.x, 58, outlet.z), v(8, 70, -10), v(18, 58, -16), v(18, 42, -16)], false, 'centripetal');
-  const tube = new THREE.Mesh(new THREE.TubeGeometry(path, 48, 3, 12, false), new THREE.MeshStandardMaterial({ color: 0xf2f2ee, roughness: 0.25, transparent: true, opacity: 0.45, depthWrite: false }));
-  glass.add(tube);
-  const flowMat = new THREE.MeshBasicMaterial({ color: 0x6fb8ff, transparent: true, opacity: 0, depthWrite: false });
-  const flow = new THREE.Mesh(new THREE.TubeGeometry(path, 48, 2.1, 10, false), flowMat);
-  glass.add(flow);
-  const stream = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.2, 6, 10), flowMat);
-  stream.position.set(18, 39.5, -16);
+  // The model is drawn white; real mini pumps are black plastic.
+  place(pumpUrl, pump, /^Cable/, onReady, onError, (copy) =>
+    copy.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const m = (mesh.material as THREE.MeshStandardMaterial).clone();
+      m.color = new THREE.Color(0x161616);
+      m.roughness = 0.55;
+      m.metalness = 0.05;
+      if (m.map) m.map = null;
+      mesh.material = m;
+    }),
+  );
+  const outlet = v(-6.3, 30.7, 3.5).add(PUMP_AT);
+  const hoseMat = new THREE.MeshStandardMaterial({ color: 0x121212, roughness: 0.45 });
+  const hose = new THREE.Mesh(new THREE.BufferGeometry(), hoseMat);
+  glass.add(hose);
+  const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(3.1, 3.1, 3, 16), hoseMat);
+  glass.add(nozzle);
+
+  // Falling water: a translucent streaky stream, drops along it and splashes where it lands.
+  const tex = waterTexture();
+  const streamMat = new THREE.MeshStandardMaterial({ color: 0xcfe8ff, map: tex, roughness: 0.05, metalness: 0, transparent: true, opacity: 0.85, depthWrite: false, emissive: 0x2a6fb0, emissiveIntensity: 0.25 });
+  const stream = new THREE.Mesh(new THREE.BufferGeometry(), streamMat);
+  stream.renderOrder = 3;
   glass.add(stream);
+  const dropMat = new THREE.MeshStandardMaterial({ color: 0xd8efff, roughness: 0.05, transparent: true, opacity: 0.9, emissive: 0x3a80c0, emissiveIntensity: 0.3 });
+  const dropGeo = new THREE.SphereGeometry(1, 10, 8);
+  const drops = Array.from({ length: 22 }, () => {
+    const d = new THREE.Mesh(dropGeo, dropMat);
+    d.renderOrder = 3;
+    glass.add(d);
+    return d;
+  });
+  const splashes = Array.from({ length: 12 }, () => {
+    const d = new THREE.Mesh(dropGeo, dropMat);
+    d.renderOrder = 3;
+    glass.add(d);
+    return d;
+  });
+  const ringMat = new THREE.MeshBasicMaterial({ color: 0xe6f4ff, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false });
+  const rings = [0, 1].map(() => {
+    const r = new THREE.Mesh(new THREE.RingGeometry(2.2, 3.4, 32), ringMat.clone());
+    r.rotation.x = -Math.PI / 2;
+    glass.add(r);
+    return r;
+  });
+  const wetMat = new THREE.MeshStandardMaterial({ color: 0x2c1d12, roughness: 0.35, transparent: true, opacity: 0, depthWrite: false });
+  const wet = new THREE.Mesh(new THREE.CircleGeometry(1, 32), wetMat);
+  wet.rotation.x = -Math.PI / 2;
+  glass.add(wet);
+  const bubbleMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0, transparent: true, opacity: 0.55, depthWrite: false });
+  const bubbles = Array.from({ length: 10 }, () => {
+    const b = new THREE.Mesh(dropGeo, bubbleMat);
+    glass.add(b);
+    return b;
+  });
+
+  // The stream's arc: from the nozzle, its direction, and where it lands (all in the tank's frame).
+  let arc = { from: v(0, 0, 0), vel: v(0, 0, 0), g: 900, land: 0, time: 0.3 };
+  const arcAt = (t: number) => arc.from.clone().addScaledVector(arc.vel, t).add(v(0, -0.5 * arc.g * t * t, 0));
+  const layHose = (pts: THREE.Vector3[]) => {
+    hose.geometry.dispose();
+    const path = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
+    hose.geometry = new THREE.TubeGeometry(path, 80, 2.4, 12, false);
+    const end = path.getPoint(1);
+    const dir = path.getTangent(1).normalize();
+    nozzle.position.copy(end);
+    nozzle.quaternion.setFromUnitVectors(v(0, 1, 0), dir);
+    return { end: end.clone().addScaledVector(dir, 1.5), dir };
+  };
+  const setStream = (end: THREE.Vector3, dir: THREE.Vector3, landY: number) => {
+    const speed = 105; // mm/s at the nozzle: a gentle garden-hose pour
+    const vel = dir.clone().multiplyScalar(speed);
+    const g = 900;
+    // Solve from.y + vel.y t − g t²/2 = landY.
+    const a = 0.5 * g;
+    const b = -vel.y;
+    const c = landY - end.y;
+    const time = (-b + Math.sqrt(Math.max(b * b - 4 * a * c, 0))) / (2 * a);
+    arc = { from: end, vel, g, land: landY, time };
+    const pts = Array.from({ length: 24 }, (_, i) => arcAt((i / 23) * time));
+    stream.geometry.dispose();
+    const geo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 48, 2.1, 12, false);
+    // Narrower where it falls fastest, as a real stream thins out.
+    const pos = geo.attributes['position']!;
+    const centre = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      const p = v(pos.getX(i), pos.getY(i), pos.getZ(i));
+      const k = Math.min(Math.max((end.y - p.y) / Math.max(end.y - landY, 1), 0), 1);
+      centre.copy(arcAt(k * time));
+      p.sub(centre).multiplyScalar(1 - 0.45 * k).add(centre);
+      pos.setXYZ(i, p.x, p.y, p.z);
+    }
+    geo.computeVertexNormals();
+    stream.geometry = geo;
+    const hit = arcAt(time);
+    rings.forEach((r) => r.position.set(hit.x, landY + 0.3, hit.z));
+    wet.position.set(hit.x, landY + 0.15, hit.z);
+  };
+  // Not aimed: up out of the water, over the rim and back into the tank.
+  {
+    const { end, dir } = layHose([outlet, v(outlet.x, 58, outlet.z), v(8, 70, -10), v(18, 60, -16), v(18, 47, -16)]);
+    setStream(end, dir, WATER_H + 0.5);
+  }
+
   // Its two wires come out of the top of the body, up over the rim.
-  const top = v(-30, 24, 11).add(pump.position).add(glass.position);
+  const top = v(-30, 24, 11).add(PUMP_AT).add(glass.position);
   const leads = [-1.2, 1.2].map((dz) => ({ from: top.clone().add(v(0, 0, dz)), via: v(top.x - 6, H + 8, glass.position.z - R + 6 + dz) }));
   let litres = 0;
-  let phase = 0;
+  let clock = 0;
+  let poured = 0; // seconds of pouring, for the wet patch and the falling water level
+  const show = (on: boolean) => {
+    stream.visible = on;
+    for (const d of [...drops, ...splashes, ...bubbles]) d.visible = on;
+    rings.forEach((r) => (r.visible = on));
+  };
+  show(false);
   return {
     group,
     leads,
+    aimAt: (target) => {
+      // The target in the tank's frame; the hose leaves the tank on the side facing it.
+      const t = target.clone().sub(glass.position);
+      const side = v(t.x, 0, t.z).normalize();
+      const rim = v(side.x * (R - 6), H + 10, side.z * (R - 6));
+      const over = v(side.x * (R + 6), H + 16, side.z * (R + 6));
+      // The nozzle hangs just inside the pot's rim, pointing in and slightly down at the soil.
+      const back = side.clone().multiplyScalar(-1); // from the soil back towards the tank
+      const tip = t.clone().addScaledVector(back, 19).add(v(0, 32, 0));
+      const mid = over.clone().lerp(tip, 0.5).add(v(0, 22, 0));
+      const pre = tip.clone().addScaledVector(back, 9).add(v(0, 1.5, 0));
+      const { end, dir } = layHose([outlet, v(outlet.x, 52, outlet.z), rim, over, mid, pre, tip]);
+      setStream(end, dir, t.y);
+    },
     update: (s) => {
       litres = s?.amount ?? 0;
-      flowMat.opacity = litres > 0 ? 0.35 + 0.45 * (litres / 100) : 0;
-      stream.visible = litres > 0;
+      show(litres > 0);
     },
     tick: (dt) => {
       if (litres <= 0) {
-        ripple.material.opacity = 0;
-        return false;
+        pump.position.copy(PUMP_AT);
+        // The wet patch soaks in once the water stops.
+        wetMat.opacity = Math.max(0, wetMat.opacity - dt * 0.15);
+        return wetMat.opacity > 0;
       }
-      phase = (phase + dt * 1.6) % 1;
-      ripple.scale.setScalar(1 + phase * 3);
-      ripple.material.opacity = 0.5 * (1 - phase);
+      clock += dt;
+      poured += dt;
+      const flow = Math.min(litres / 100, 1);
+      // The pump hums: a fine shake.
+      pump.position.set(PUMP_AT.x + Math.sin(clock * 97) * 0.12, PUMP_AT.y + Math.sin(clock * 131) * 0.08, PUMP_AT.z + Math.cos(clock * 89) * 0.12);
+      tex.offset.y = (tex.offset.y - dt * 2.4) % 1;
+      streamMat.opacity = 0.55 + 0.35 * flow;
+      drops.forEach((d, i) => {
+        const k = (clock * 1.7 + i / drops.length) % 1;
+        const p = arcAt(k * arc.time);
+        const wob = Math.sin(i * 12.9 + clock * 9) * 0.9;
+        d.position.set(p.x + wob, p.y, p.z + Math.cos(i * 7.3) * 0.9);
+        d.scale.setScalar(0.55 + 0.35 * ((i * 0.618) % 1));
+      });
+      const hit = arcAt(arc.time);
+      splashes.forEach((d, i) => {
+        const k = (clock * 2.6 + i / splashes.length) % 1;
+        const ang = i * 2.39996;
+        const r = 9 * k;
+        d.position.set(hit.x + Math.cos(ang) * r, arc.land + 0.5 + 9 * k * (1 - k) * 2.2, hit.z + Math.sin(ang) * r);
+        d.scale.setScalar(0.5 * (1 - k) + 0.15);
+      });
+      rings.forEach((ring, i) => {
+        const k = (clock * 1.3 + i * 0.5) % 1;
+        ring.scale.setScalar(0.8 + k * 2.4);
+        (ring.material as THREE.MeshBasicMaterial).opacity = 0.35 * (1 - k);
+      });
+      const spread = Math.min(4 + poured * 4, 17);
+      wet.scale.setScalar(spread);
+      wetMat.opacity = Math.min(0.75, 0.2 + poured * 0.2);
+      bubbles.forEach((b, i) => {
+        const k = (clock * 0.9 + i / bubbles.length) % 1;
+        const level = water.position.y + (WATER_H * water.scale.y) / 2;
+        b.position.set(PUMP_AT.x - 18 + Math.sin(i * 4.1) * 10 + Math.sin(clock * 3 + i) * 1.2, 12 + k * (level - 12), PUMP_AT.z + Math.cos(i * 2.7) * 10);
+        b.scale.setScalar(0.5 + 0.4 * ((i * 0.37) % 1));
+      });
+      // The tank slowly empties (to a quarter lower at most).
+      const drop = Math.min(poured * 0.006, 0.25);
+      water.scale.y = 1 - drop;
+      water.position.y = (WATER_H * water.scale.y) / 2 + 0.5;
       return true;
     },
   };

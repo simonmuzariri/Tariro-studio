@@ -55,6 +55,8 @@ export const PlacedPartSchema = z.object({
   ohms: z.number().positive().max(10_000_000).optional(),
   /** A motor whose wires go into the board's motor screw terminal A or B instead of the breadboard. */
   terminal: z.enum(['A', 'B']).optional(),
+  /** A battery whose leads go straight into the board's battery screw terminal (+ and GND) instead of the breadboard. */
+  inTerminal: z.boolean().optional(),
   /** A fault set for practice (7f): broken inside (no current flows) or shorted (its legs joined). */
   fault: z.enum(['open', 'short']).optional(),
   /** The robot car's wheel encoders (7g): the board pins their outputs go to, and the slots in each disc. */
@@ -414,8 +416,9 @@ export function turnAboutMiddle(p: Pick<PlacedPart, 'kind' | 'row' | 'col' | 'ro
 export const columnsOf = (layout: Pick<CircuitLayout, 'breadboardSize'>): number => (layout.breadboardSize === 'full' ? FULL_COLUMNS : COLUMNS);
 
 /** The holes a part's legs sit in (within a full-size breadboard; `canPlace` and the analysis check the layout's own size). */
-export function legHoles(p: Pick<PlacedPart, 'kind' | 'row' | 'col' | 'rotation'> & { terminal?: 'A' | 'B' | undefined }, cols = FULL_COLUMNS): string[] | undefined {
+export function legHoles(p: Pick<PlacedPart, 'kind' | 'row' | 'col' | 'rotation'> & { terminal?: 'A' | 'B' | undefined; inTerminal?: boolean | undefined }, cols = FULL_COLUMNS): string[] | undefined {
   if (p.kind === 'dc-motor' && p.terminal) return [`pin:M${p.terminal}1`, `pin:M${p.terminal}2`];
+  if (p.kind === 'battery' && p.inTerminal) return ['pin:VIN', 'pin:GNDx90'];
   const holes: string[] = [];
   for (const leg of PART_KINDS[p.kind].legs) {
     const [dr, dc] = TURN_STEP[p.rotation];
@@ -467,7 +470,7 @@ export const motorTerminals = (board: BoardDefinition): Array<'A' | 'B'> => (['A
 
 /** The simulator node of a board connection: '5V', 'GND', a terminal ('MA1') or a pin node ('D13'). */
 function nodeOfBoardPin(board: BoardDefinition, pin: string): string | undefined {
-  return pin === '5V' || pin === 'GND' || (pin === '3V3' && logicRail(board) === '3V3') || isMotorTerminal(pin) ? pin : nodeOfPinField(board, pin);
+  return pin === '5V' || pin === 'GND' || pin === 'VIN' || (pin === '3V3' && logicRail(board) === '3V3') || isMotorTerminal(pin) ? pin : nodeOfPinField(board, pin);
 }
 
 /** The pin a connection name is electrically: another GND pin ('GNDx2') is GND. */
@@ -715,7 +718,7 @@ export function breadboardInUse(layout: CircuitLayout): boolean {
 
 /** Is anything connected to the board (a wire to a pin, a motor on its terminals)? Then it cannot be taken off. */
 export function boardInUse(layout: CircuitLayout): boolean {
-  return layout.parts.some((p) => !!p.terminal) || layout.wires.some((w) => w.from.startsWith('pin:') || w.to.startsWith('pin:'));
+  return layout.parts.some((p) => !!p.terminal || !!p.inTerminal) || layout.wires.some((w) => w.from.startsWith('pin:') || w.to.startsWith('pin:'));
 }
 /** Is the breadboard on the bench? */
 export const showsBreadboard = (layout: CircuitLayout): boolean => layout.breadboard ?? breadboardInUse(layout);

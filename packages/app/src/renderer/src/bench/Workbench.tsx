@@ -893,7 +893,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
     (id: string, rotation: PartTurn) => {
       const l = live.current.layout;
       const p = l.parts.find((x) => x.id === id);
-      if (!p || p.terminal) return;
+      if (!p || p.terminal || p.inTerminal) return;
       // Turned about its middle when there is room, else about its first leg.
       const spot = p.kind === 'chassis' ? { row: p.row, col: p.col } : [turnAboutMiddle(p, rotation), { row: p.row, col: p.col }].find((at) => at.row >= 0 && at.col >= 1 && canPlace(l, { ...p, ...at, rotation }, p.id));
       if (!spot) return setNotice('There is no room to turn it here. Move it first.');

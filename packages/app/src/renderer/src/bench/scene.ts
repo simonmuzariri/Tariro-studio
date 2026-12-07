@@ -84,7 +84,7 @@ import { buildMalkonEsp32Board } from './malkonEsp32Model';
 import { buildMotor } from './motorModel';
 import { buildServoModel } from './servoModel';
 import { buildBattery, buildCarBattery, buildModule, encoderDisc } from './moduleModels';
-import { buildColourSensor, buildLcd, buildPump, buildSoilPot } from './tableModels';
+import { buildColourSensor, buildLcd, buildPump, buildSoilPot, type PumpModule } from './tableModels';
 import { buildBoardModel } from './boardModels';
 import { buildArduinoBoard } from './arduinoModel';
 import { buildSmrsBoard } from './smrsModel';
@@ -291,6 +291,9 @@ export class BenchScene {
   private place: BoardPlacement = ON_TABLE;
   /** The robot car, when there is one: motors on the board's terminals are its motors. */
   private chassis: ChassisView | undefined;
+  /** Water pumps on the bench, and the plant pots their hoses can water. */
+  private readonly pumps = new Map<string, PumpModule>();
+  private readonly soilPots = new Map<string, THREE.Object3D>();
   private modelFailed = false;
   private views = new Map<string, PartView>();
   private wireMeshes = new Map<string, THREE.Mesh>();
@@ -532,6 +535,8 @@ export class BenchScene {
     else if (!this.carPose.x && !this.carPose.z && this.carPose.heading !== this.homeHeading()) this.resetCar();
     for (const v of this.views.values()) this.disposeGroup(v.group);
     this.views.clear();
+    this.pumps.clear();
+    this.soilPots.clear();
     this.partsRoot.clear();
     this.carParts.clear();
     // The chassis first: the motors on its terminals are drawn as its own motors.
@@ -543,11 +548,22 @@ export class BenchScene {
       const rides = p.kind === 'chassis' || (p.kind === 'dc-motor' && !!p.terminal && !!this.chassis);
       (rides ? this.carParts : this.partsRoot).add(view.group);
     }
+    this.aimPumps();
     this.buildObstacles();
     this.syncFixtures();
     this.rebuildWires();
     this.applySelection();
     this.updateParts();
+  }
+
+  /** A pump's hose runs to the plant pot on the bench (the first one), to water its soil. */
+  private aimPumps(): void {
+    const pot = [...this.soilPots.values()][0];
+    if (!pot) return;
+    this.partsRoot.updateMatrixWorld(true);
+    // The soil's surface in the pot's frame, a little to the side of the probe.
+    const soil = pot.localToWorld(new THREE.Vector3(8, 36, 4));
+    for (const pump of this.pumps.values()) pump.aimAt(pump.group.worldToLocal(soil.clone()));
   }
 
   /** The kits on the table: new ones built, gone ones removed, every one moved to where it is now. */
@@ -1715,6 +1731,7 @@ export class BenchScene {
         const pot = buildSoilPot(new THREE.Vector3(span / 2, 0, 72), tagModel, (e) => console.warn('The soil probe model did not load:', e));
         pot.group.traverse((o) => (o.userData['partId'] = p.id));
         group.add(pot.group);
+        this.soilPots.set(p.id, pot.group);
         [20.73, 23.27].forEach((z, i) => {
           const from = view.toGroup(new THREE.Vector3(-3, 2.87, z));
           const to = pot.pins[i]!;
@@ -1802,18 +1819,25 @@ export class BenchScene {
     if (p.kind === 'battery') {
       // The battery stands on the table in front of the breadboard; its snap's leads go to the two holes.
       const legs = legHoles(p) ?? [`bb:${ROWS[p.row]}${p.col}`, `bb:${ROWS[p.row]}${p.col + 1}`];
+      // In the board's battery terminal: it stands on the table beside the board, its leads going
+      // into the front of the screw terminal block. On the breadboard: in front of it, leads in two holes.
+      const inTerminal = !!p.inTerminal && legs.every((h) => this.basePos(h));
       const ends = legs.map((h) => {
         const at = this.basePos(h) ?? { x: 0, z: 0 };
-        return new THREE.Vector3(at.x, BB_H, at.z);
+        return new THREE.Vector3(at.x, inTerminal ? this.connY(h) : BB_H, at.z);
       });
-      const first = new THREE.Vector3(ends[0]!.x, 0, ends[0]!.z);
+      const first = inTerminal ? new THREE.Vector3() : new THREE.Vector3(ends[0]!.x, 0, ends[0]!.z);
       const rel = ends.map((e) => e.clone().sub(first));
       group.position.copy(first);
-      const bat = buildBattery(rel[0]!.x - 22, BB_D / 2 + 40 + this.bb.z - first.z, tagModel, (e) => console.warn('The battery model did not load:', e));
+      const bat = inTerminal
+        ? buildBattery(rel[0]!.x - 52, rel[0]!.z + 30, tagModel, (e) => console.warn('The battery model did not load:', e))
+        : buildBattery(rel[0]!.x - 22, BB_D / 2 + 40 + this.bb.z - first.z, tagModel, (e) => console.warn('The battery model did not load:', e));
       group.add(bat.group);
       const lead = (dz: number, to: THREE.Vector3, colour: number) => {
         const from = bat.leadStart.clone().add(new THREE.Vector3(0, 0, dz));
-        const pts = [from, new THREE.Vector3(from.x + 6, from.y + 3, from.z), new THREE.Vector3((from.x + to.x) / 2, Math.max(from.y, BB_H) + 10, (from.z + to.z) / 2), new THREE.Vector3(to.x, BB_H + 6, to.z), new THREE.Vector3(to.x, BB_H - 1.5, to.z)];
+        const pts = inTerminal
+          ? [from, new THREE.Vector3(from.x + 6, from.y + 3, from.z), new THREE.Vector3((from.x + to.x) / 2, Math.max(from.y, to.y) + 14, (from.z + to.z) / 2 + 8), new THREE.Vector3(to.x, to.y + 1, to.z + 9), new THREE.Vector3(to.x, to.y, to.z + 0.5)]
+          : [from, new THREE.Vector3(from.x + 6, from.y + 3, from.z), new THREE.Vector3((from.x + to.x) / 2, Math.max(from.y, BB_H) + 10, (from.z + to.z) / 2), new THREE.Vector3(to.x, BB_H + 6, to.z), new THREE.Vector3(to.x, BB_H - 1.5, to.z)];
         add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'centripetal'), 40, 0.6, 8, false), mat(colour, { roughness: 0.45 }), 0, 0, 0);
       };
       lead(-1.2, rel[0]!, 0xd32f2f);
@@ -1903,10 +1927,11 @@ export class BenchScene {
         kind === 'lcd'
           ? buildLcd(new THREE.Vector3(midX + 44, 0, front + 28), tagModel, warn)
           : kind === 'water-pump'
-            ? buildPump(new THREE.Vector3(midX, 0, front + 44), tagModel, warn)
+            ? buildPump(new THREE.Vector3(midX + 40, 0, front + 44), tagModel, warn)
             : buildColourSensor(new THREE.Vector3(midX, 0, front + 30), tagModel, warn);
       mod.group.traverse((o) => (o.userData['partId'] = p.id));
       group.add(mod.group);
+      if (kind === 'water-pump' && 'aimAt' in mod) this.pumps.set(p.id, mod as PumpModule);
       const colours: Record<typeof kind, number[]> = {
         lcd: [0x222222, 0xd32f2f, 0x1e88e5, 0xfdd835],
         'water-pump': [0xd32f2f, 0x222222],
@@ -2625,7 +2650,8 @@ export class BenchScene {
         return;
       }
     }
-    const onTerminal = !!this.layout.parts.find((p) => p.id === partId)?.terminal;
+    const held = this.layout.parts.find((p) => p.id === partId);
+    const onTerminal = !!held?.terminal || !!held?.inTerminal;
     if (this.mode.kind === 'select' && partId && !this.running && !onTerminal) {
       // Start a possible drag; a click without movement just selects.
       this.drag = { id: partId, startX: e.clientX, startY: e.clientY, moved: false };
