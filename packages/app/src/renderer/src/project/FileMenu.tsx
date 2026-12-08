@@ -15,6 +15,8 @@ interface Props {
   onExport(): void;
   /** Earlier saved versions of this project (9d). */
   onHistory(): void;
+  /** The projects kept inside the app, to open or delete (Android and browser only). */
+  onManage?: (() => void) | undefined;
 }
 
 const isMac = navigator.userAgent.includes('Mac');
@@ -81,6 +83,7 @@ export function FileMenu(p: Props) {
           <div className="menu-sep" />
           <MenuItem icon={FileOutput} label={t('file.export')} onClick={run(p.onExport)} testId="menu-export" />
           <MenuItem icon={History} label={t('file.history')} onClick={run(p.onHistory)} testId="menu-history" />
+          {p.onManage && <MenuItem icon={FolderClock} label={t('file.manage')} onClick={run(p.onManage)} testId="menu-manage" />}
           {p.recent.length > 0 && (
             <>
               <div className="menu-heading">{t('file.recent')}</div>

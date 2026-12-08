@@ -16,6 +16,17 @@ import { DatasetSchema } from './dataset.js';
 
 export const PROJECT_FORMAT = PRODUCT.projectFormat;
 export const PROJECT_FORMAT_VERSION = PRODUCT.projectFormatVersion;
+/**
+ * The file format of a project that uses parts made in the Part Creator (layout.customParts): version 1
+ * plus those parts. Only such projects are written as version 2, so an app from before custom parts
+ * says "made with a newer version" for them (instead of "damaged"), and still opens every other project.
+ * In memory a project is always version 1; the version is the file's.
+ */
+export const PROJECT_FORMAT_VERSION_CUSTOM_PARTS = 2;
+/** The newest file format this app reads. */
+export const PROJECT_FORMAT_VERSION_READ = PROJECT_FORMAT_VERSION_CUSTOM_PARTS;
+/** The format version a project's file gets. */
+export const fileFormatVersion = (p: Pick<Project, 'circuit'>): number => (p.circuit?.customParts?.length ? PROJECT_FORMAT_VERSION_CUSTOM_PARTS : PROJECT_FORMAT_VERSION);
 
 const MAX_ENTRY_BYTES = 20 * 1024 * 1024; // refuse zip bombs / absurd files
 const MAX_THUMBNAIL_BYTES = 2 * 1024 * 1024;
@@ -114,9 +125,10 @@ export function migrateProject(raw: unknown): Project {
   const r = raw as { format?: unknown; formatVersion?: unknown };
   if (r.format !== PROJECT_FORMAT) throw new ProjectFileError('This file is not a Tariro Studio project.');
   if (typeof r.formatVersion !== 'number') throw new ProjectFileError('This project file is damaged (no format version).');
-  if (r.formatVersion > PROJECT_FORMAT_VERSION)
+  if (r.formatVersion > PROJECT_FORMAT_VERSION_READ)
     throw new ProjectFileError('This project was made with a newer version of Tariro Studio. Please update the app to open it.');
-  const parsed = ProjectSchema.safeParse(upgradeLegacyKits(raw));
+  // Version 2 is version 1 with the learner's own parts in it: read as version 1.
+  const parsed = ProjectSchema.safeParse(upgradeLegacyKits({ ...(raw as object), formatVersion: PROJECT_FORMAT_VERSION }));
   if (!parsed.success) throw new ProjectFileError(`This project file is damaged: ${z.prettifyError(parsed.error)}`);
   return parsed.data;
 }
@@ -171,7 +183,7 @@ export function upgradeLegacyKits(raw: unknown): unknown {
 
 export function encodeProject(project: Project, thumbnail?: Uint8Array): Uint8Array {
   const valid = ProjectSchema.parse(project);
-  const files: Record<string, Uint8Array> = { 'project.json': strToU8(JSON.stringify(valid, null, 2)) };
+  const files: Record<string, Uint8Array> = { 'project.json': strToU8(JSON.stringify({ ...valid, formatVersion: fileFormatVersion(valid) }, null, 2)) };
   if (thumbnail && thumbnail.byteLength > 0 && thumbnail.byteLength <= MAX_THUMBNAIL_BYTES) files['thumbnail.png'] = thumbnail;
   return zipSync(files, { level: 6, mtime: new Date(valid.modifiedAt) });
 }

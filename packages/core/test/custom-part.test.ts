@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import {
   analyseLayout,
   bumpVersion,
@@ -23,7 +24,16 @@ import {
   publishStep,
   readPartsFile,
   decodeProject,
+  dissolveGroup,
   encodeProject,
+  groupPath,
+  groupShapeIds,
+  legPositions,
+  makeGroup,
+  occupiedHoles,
+  plugHoles,
+  topGroupOf,
+  PROJECT_FORMAT_VERSION,
   migrateProject,
   newProject,
   type CircuitLayout,
@@ -200,5 +210,126 @@ describe('Part Creator: projects that use custom parts', () => {
   it('projects from before custom parts still open (no customParts, kits as they were)', () => {
     const old = { ...newProject({ board: 'arduino-uno', workspace: {}, appVersion: '0.0.9' }), circuit: { version: 1, parts: [], wires: [{ id: 'w', from: 'fx:pca-1:GND', to: 'pin:GND', colour: '#212121' }], fixtures: [{ id: 'pca-1', kind: 'pca9685', x: 0, z: 0, turn: 0 }] } };
     expect(migrateProject(JSON.parse(JSON.stringify(old))).circuit?.fixtures?.[0]?.kind).toBe('pca9685');
+  });
+});
+
+describe('Part Creator: older apps and projects with custom parts', () => {
+  const json = (bytes: Uint8Array) => JSON.parse(strFromU8(unzipSync(bytes)['project.json']!)) as { formatVersion: number };
+  const withPart = () => {
+    const def = partFromTemplate('bracket', fixed);
+    return { ...newProject({ board: 'arduino-uno', workspace: {}, appVersion: '0.1.0' }), circuit: { version: 1 as const, parts: [], wires: [], fixtures: [{ id: 'part-1', kind: 'custom' as const, part: def.id, x: 0, z: 0, turn: 0 }], customParts: [def] } };
+  };
+
+  it('a project with custom parts is written as format 2; every other project stays format 1', () => {
+    expect(json(encodeProject(withPart())).formatVersion).toBe(2);
+    expect(json(encodeProject(newProject({ board: 'arduino-uno', workspace: {}, appVersion: '0.1.0' }))).formatVersion).toBe(1);
+    // In memory it is still version 1, and it opens again.
+    expect(decodeProject(encodeProject(withPart())).project.formatVersion).toBe(PROJECT_FORMAT_VERSION);
+  });
+
+  it('an app that reads only format 1 is told the project is newer, not damaged', () => {
+    // What the app before custom parts checked first (its PROJECT_FORMAT_VERSION was 1).
+    const raw = json(encodeProject(withPart()));
+    expect(raw.formatVersion > 1).toBe(true);
+  });
+
+  it('a file from an even newer app is refused with the newer-version message', () => {
+    const p = withPart();
+    const bytes = zipSync({ 'project.json': strToU8(JSON.stringify({ ...p, formatVersion: 3 })) });
+    expect(() => decodeProject(bytes)).toThrow(/newer version/);
+  });
+});
+
+describe('Part Creator: nested groups', () => {
+  const base = () => {
+    const p = partFromTemplate('blank', fixed);
+    return { ...p, shapes: ['a', 'b', 'c', 'd'].map((id, i) => ({ ...newShape('box', id), position: [i * 40, 5, 0] as [number, number, number] })) };
+  };
+
+  it('a group of groups: grouping a whole group nests it, and clicking a shape picks the outermost group', () => {
+    let p = makeGroup(base(), ['a', 'b'], 'g1', 'Wheels');
+    p = makeGroup(p, ['a', 'b', 'c'], 'g2', 'Axle');
+    expect(p.groups).toEqual([{ id: 'g1', name: 'Wheels', parent: 'g2' }, { id: 'g2', name: 'Axle' }]);
+    expect(p.shapes.find((s) => s.id === 'c')?.group).toBe('g2');
+    expect(groupPath(p, 'g1')).toEqual(['g2', 'g1']);
+    expect(topGroupOf(p, 'a')).toBe('g2');
+    expect(groupShapeIds(p, 'g2').sort()).toEqual(['a', 'b', 'c']);
+    expect(partProblems(p).filter((x) => x.severity === 'error')).toEqual([]);
+  });
+
+  it('ungrouping takes one level off; the group inside stays whole', () => {
+    let p = makeGroup(makeGroup(base(), ['a', 'b'], 'g1', 'Inner'), ['a', 'b', 'c'], 'g2', 'Outer');
+    p = dissolveGroup(p, 'g2');
+    expect(p.groups).toEqual([{ id: 'g1', name: 'Inner' }]);
+    expect(p.shapes.find((s) => s.id === 'c')?.group).toBeUndefined();
+    expect(topGroupOf(p, 'a')).toBe('g1');
+  });
+
+  it('a group inside itself, or a missing parent, is an error', () => {
+    const p = { ...base(), groups: [{ id: 'g1', name: 'A', parent: 'g2' }, { id: 'g2', name: 'B', parent: 'g1' }] };
+    expect(partProblems(p).some((x) => /circle/.test(x.message))).toBe(true);
+    expect(partProblems({ ...base(), groups: [{ id: 'g1', name: 'A', parent: 'nope' }] }).some((x) => /does not exist/.test(x.message))).toBe(true);
+  });
+});
+
+describe('Part Creator: breadboard legs, fastening, active-high sensors', () => {
+  const uno = getBoard('arduino-uno');
+  const W = (id: string, from: string, to: string) => ({ id, from, to, colour: '#1e88e5' });
+  const led = () => {
+    const p = newCustomPart('Indicator', 'actuator', [newShape('sphere', 'bulb')], fixed);
+    const legs = legPositions(2);
+    return { ...p, pins: [{ id: 'A', name: '+', role: 'power' as const, position: legs[0]! }, { id: 'K', name: '−', role: 'ground' as const, position: legs[1]! }], plug: { pins: ['A', 'K'] }, behaviour: { model: 'light' as const, anode: 'A', cathode: 'K', colour: 'red' as const } };
+  };
+
+  it('legs sit 2.54 mm apart, centred', () => {
+    expect(legPositions(3)).toEqual([[-2.54, 0, 0], [0, 0, 0], [2.54, 0, 0]]);
+  });
+
+  it('a part pushed into the breadboard is connected through the holes its legs are in', async () => {
+    const def = led();
+    expect(parseCustomPart(def).ok).toBe(true);
+    const holes = plugHoles(def, 'bb:e10', 30)!;
+    expect(holes).toEqual(['bb:e10', 'bb:e11']);
+    expect(plugHoles(def, 'bb:e30', 30)).toBeUndefined(); // the second leg would hang off
+    // Wires to the same strips (column 10 and 11, rows a–e), not to the part.
+    const layout: CircuitLayout = { version: 1, board: true, breadboard: true, parts: [], wires: [W('w1', 'pin:13', 'bb:a10'), W('w2', 'pin:GND', 'bb:a11')], fixtures: [{ id: 'part-1', kind: 'custom', part: def.id, x: 0, z: 0, turn: 0, holes }], customParts: [def] };
+    expect(CircuitLayoutSchema.safeParse(layout).success).toBe(true);
+    expect(occupiedHoles(layout).has('bb:e11')).toBe(true);
+    const sim = new CircuitSimulator(analyseLayout(layout, uno).circuit, uno);
+    await sim.digitalWrite(13, true);
+    expect(sim.getState().parts['part-1']!.level).toBeGreaterThan(0);
+  });
+
+  it('a resistor in a hole a part already uses is reported', () => {
+    const def = led();
+    const layout: CircuitLayout = { version: 1, breadboard: true, parts: [{ id: 'r1', kind: 'resistor', row: 4, col: 10, rotation: 0 }], wires: [], fixtures: [{ id: 'part-1', kind: 'custom', part: def.id, x: 0, z: 0, turn: 0, holes: ['bb:e10', 'bb:e11'] }], customParts: [def] };
+    expect(analyseLayout(layout, uno).problems.some((p) => /same hole/.test(p.message))).toBe(true);
+  });
+
+  it('fastening one part to another is kept in the project', () => {
+    const plate = partFromTemplate('chassis', fixed);
+    const bracket = partFromTemplate('bracket', () => 0.3);
+    const layout: CircuitLayout = {
+      version: 1,
+      parts: [],
+      wires: [],
+      fixtures: [
+        { id: 'part-1', kind: 'custom', part: plate.id, x: 0, z: 0, turn: 0 },
+        { id: 'part-2', kind: 'custom', part: bracket.id, x: 0, z: 0, turn: 0, attachedTo: { fixture: 'part-1', mount: 'board', own: 'foot' } },
+      ],
+      customParts: [plate, bracket],
+    };
+    expect(CircuitLayoutSchema.parse(layout).fixtures![1]!.attachedTo).toEqual({ fixture: 'part-1', mount: 'board', own: 'foot' });
+  });
+
+  it('an active-high sensor’s OUT goes HIGH while it detects', async () => {
+    const def = partFromTemplate('sensor-housing', fixed);
+    const high = { ...def, behaviour: { model: 'digital-sensor' as const, vcc: 'VCC', gnd: 'GND', out: 'OUT', activeHigh: true } };
+    const layout: CircuitLayout = { version: 1, board: true, parts: [], wires: [W('w1', 'fx:cp-1:VCC', 'pin:5V'), W('w2', 'fx:cp-1:GND', 'pin:GND'), W('w3', 'fx:cp-1:OUT', 'pin:7')], fixtures: [{ id: 'cp-1', kind: 'custom', part: high.id, x: 0, z: 0, turn: 0 }], customParts: [high] };
+    const sim = new CircuitSimulator(analyseLayout(layout, uno).circuit, uno);
+    expect(await sim.digitalRead(7, false)).toBe(false);
+    sim.setInput('cp-1', 0);
+    expect(await sim.digitalRead(7, false)).toBe(true);
+    expect(sim.getState().parts['cp-1']!.level).toBe(1); // its light: detecting
   });
 });

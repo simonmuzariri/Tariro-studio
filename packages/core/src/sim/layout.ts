@@ -179,6 +179,16 @@ export const FixtureSchema = z.object({
   angle: z.number().min(0).max(180).optional(),
   /** Servo arm: the parts fitted so far, in building order. Missing: the whole arm, built. */
   parts: z.array(z.enum(ARM_PARTS)).max(ARM_PARTS.length).optional(),
+  /**
+   * A learner's part with breadboard legs, pushed into the breadboard: the hole each leg is in, in the
+   * order of its definition's `plug.pins` (one row, neighbouring columns). Missing: it stands on the table.
+   */
+  holes: z.array(z.string().regex(/^bb:[a-j]([1-9]|[1-5]\d|6[0-3])$/)).max(30).optional(),
+  /**
+   * A learner's part fastened to another one by their attachment points: it sits where its own point
+   * `own` meets the other part's point `mount`, and moves with it. Missing: it stands where it was put.
+   */
+  attachedTo: z.object({ fixture: z.string().regex(/^[a-z0-9-]{1,40}$/), mount: z.string().regex(/^[a-z0-9-]{1,40}$/), own: z.string().regex(/^[a-z0-9-]{1,40}$/) }).optional(),
 });
 export type Fixture = z.infer<typeof FixtureSchema>;
 export type ArmJointName = 'base' | 'shoulder' | 'elbow' | 'gripper';
@@ -742,7 +752,7 @@ export function connectionPosition(board: BoardDefinition, id: string, place: Bo
 
 /** Is anything plugged into the breadboard (a part's legs or a wire end)? Then it cannot be put away. */
 export function breadboardInUse(layout: CircuitLayout): boolean {
-  return layout.parts.some((p) => (legHoles(p) ?? []).some((h) => h.startsWith('bb:'))) || layout.wires.some((w) => w.from.startsWith('bb:') || w.to.startsWith('bb:'));
+  return layout.parts.some((p) => (legHoles(p) ?? []).some((h) => h.startsWith('bb:'))) || layout.wires.some((w) => w.from.startsWith('bb:') || w.to.startsWith('bb:')) || (layout.fixtures ?? []).some((f) => !!f.holes?.length);
 }
 
 /** Is anything connected to the board (a wire to a pin, a motor on its terminals)? Then it cannot be taken off. */
@@ -868,6 +878,30 @@ export function analyseLayout(layout: CircuitLayout, board: BoardDefinition): La
         uf.union(h, stripOf(h));
         uf.union(`pin:${pin}`, h);
       }
+    }
+  }
+  // A learner's part pushed into the breadboard: each leg in its hole, joined to that hole's strip.
+  for (const f of layout.fixtures ?? []) {
+    if (f.kind !== 'custom' || !f.holes?.length) continue;
+    const def = customPartOf(layout, f);
+    const legs = def?.plug?.pins ?? [];
+    if (!def || legs.length !== f.holes.length) {
+      problems.push({ id: f.id, message: `${def?.name ?? 'A part'} is in the breadboard with ${f.holes.length} legs, but it has ${legs.length} now. Unplug it and push it in again.`, severity: 'warning' });
+      continue;
+    }
+    for (const [i, h] of f.holes.entries()) {
+      if (Number(h.slice(4)) > cols) {
+        problems.push({ id: f.id, message: `${def.name} hangs off the edge of the breadboard.`, severity: 'error' });
+        break;
+      }
+      const other = holeOwner.get(h);
+      if (other) problems.push({ id: f.id, message: `Two parts are pushed into the same hole (${h.slice(3)}).`, severity: 'error' });
+      holeOwner.set(h, f.id);
+      const pin = fixtureConn(f.id, legs[i]!);
+      used.add(h);
+      used.add(pin);
+      uf.union(h, stripOf(h));
+      uf.union(pin, h);
     }
   }
   const validPins = new Set(benchConnectors(board).map((p) => `pin:${p}`));
@@ -1107,7 +1141,22 @@ export function analyseLayout(layout: CircuitLayout, board: BoardDefinition): La
 export function occupiedHoles(layout: CircuitLayout, except?: string): Set<string> {
   const out = new Set<string>();
   for (const p of layout.parts) if (p.id !== except) for (const h of legHoles(p) ?? []) out.add(h);
+  // A learner's part pushed into the breadboard by its legs.
+  for (const f of layout.fixtures ?? []) if (f.id !== except) for (const h of f.holes ?? []) out.add(h);
   return out;
+}
+
+/**
+ * The holes a learner's part's legs go into with its first leg in `first` (the rest along the row), or
+ * undefined when a leg would hang off the breadboard.
+ */
+export function plugHoles(def: Pick<CustomPart, 'plug'>, first: string, cols: number): string[] | undefined {
+  const m = /^bb:([a-j])(\d+)$/.exec(first);
+  const n = def.plug?.pins.length ?? 0;
+  if (!m || !n) return undefined;
+  const col = Number(m[2]);
+  if (col < 1 || col + n - 1 > cols) return undefined;
+  return Array.from({ length: n }, (_, i) => `bb:${m[1]}${col + i}`);
 }
 
 /** Can a part go here without hanging off the board or sharing a hole? */

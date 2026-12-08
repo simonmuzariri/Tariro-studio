@@ -12,7 +12,7 @@
 import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
-import { decodeProject, encodeProject, type BuildResult, type Project, type RecentProject, type RecoverableProject, type StudioBridge } from '@tariro-studio/core';
+import { decodeProject, encodeProject, type BuildResult, type Project, type RecentProject, type RecoverableProject, type StoredProject, type StudioBridge } from '@tariro-studio/core';
 
 const NEEDS_COMPUTER = 'Uploading to a board needs Tariro Studio on a computer (Windows or Linux) with the board plugged in. On this device you can build, simulate and save your programs.';
 const MAX_VERSIONS = 30;
@@ -206,6 +206,59 @@ export const webBridge: StudioBridge = {
         return { path: p };
       } catch (e) {
         return message(e, 'The project could not be saved on this device (storage may be full).');
+      }
+    },
+    stored: async () => {
+      const out: StoredProject[] = [];
+      for (const path of await fileKeys('projects/')) {
+        const bytes = await getFile(path);
+        if (!bytes) continue;
+        try {
+          const { project } = decodeProject(bytes);
+          const history = await fileKeys(`history/${project.id}/`);
+          let historyBytes = 0;
+          for (const k of history) historyBytes += (await getFile(k))?.length ?? 0;
+          out.push({ path, id: project.id, name: project.name, modifiedAt: project.modifiedAt, bytes: bytes.length, historyBytes, versions: history.length });
+        } catch {
+          // A damaged file is listed too, so it can be deleted.
+          out.push({ path, id: '', name: path.replace(/^projects\/|\.tsp$/g, ''), modifiedAt: '', bytes: bytes.length, historyBytes: 0, versions: 0 });
+        }
+      }
+      return out.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt));
+    },
+    remove: async (path) => {
+      try {
+        if (!path.startsWith('projects/')) return { error: 'Only projects kept in the app can be deleted here.' };
+        const bytes = await getFile(path);
+        let id = '';
+        try {
+          if (bytes) id = decodeProject(bytes).project.id;
+        } catch {
+          /* a damaged file: delete the file itself */
+        }
+        await delFile(path);
+        if (id) {
+          // Its saved versions and any autosave go with it; another file of the same project keeps them.
+          const others = [];
+          for (const p of await fileKeys('projects/')) {
+            if (p === path) continue;
+            try {
+              if (decodeProject((await getFile(p))!).project.id === id) others.push(p);
+            } catch {
+              /* skip */
+            }
+          }
+          if (!others.length) {
+            for (const k of await fileKeys(`history/${id}/`)) await delFile(k);
+            await delFile(`autosave/${id}`);
+            await tx('meta', 'readwrite', (s) => s.delete(`saved/${id}`));
+          }
+        }
+        const recent = (await getMeta<RecentProject[]>('recent')) ?? [];
+        await putMeta('recent', recent.filter((r) => r.path !== path));
+        return { ok: true as const };
+      } catch (e) {
+        return message(e, 'The project could not be deleted.');
       }
     },
     autosave: async (project) => {

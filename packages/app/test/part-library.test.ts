@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { nextVersion, partFromTemplate } from '@tariro-studio/core';
+import { nextVersion, partFromTemplate, type CustomPart } from '@tariro-studio/core';
 
 // No IndexedDB in Node: the library keeps parts in localStorage instead (as on a device without it).
 const store = new Map<string, string>();
@@ -8,8 +8,25 @@ const store = new Map<string, string>();
   setItem: (k: string, v: string) => void store.set(k, v),
   removeItem: (k: string) => void store.delete(k),
 };
-const lib = await import('../src/renderer/src/parts/partLibrary.js');
-const { isPhoneLayout, onMobilePlatform, PHONE_QUERY } = await import('../src/renderer/src/ui/phone.js');
+// Renderer modules (they use the DOM's types): loaded by path, so the Node type check does not take them in.
+type Entry = { part: CustomPart; history: CustomPart[] };
+interface Lib {
+  savePart(p: CustomPart): Promise<Entry>;
+  getPart(id: string): Promise<Entry | undefined>;
+  listParts(): Promise<Entry[]>;
+  deletePart(id: string): Promise<void>;
+  clearLibrary(): Promise<void>;
+  onLibraryChange(fn: () => void): () => void;
+}
+interface Phone {
+  isPhoneLayout(): boolean;
+  onMobilePlatform(): boolean;
+  PHONE_QUERY: string;
+}
+const LIB = '../src/renderer/src/parts/partLibrary.js';
+const PHONE = '../src/renderer/src/ui/phone.js';
+const lib = (await import(LIB)) as Lib;
+const { isPhoneLayout, onMobilePlatform, PHONE_QUERY } = (await import(PHONE)) as Phone;
 
 describe('the personal parts library', () => {
   beforeEach(() => lib.clearLibrary());

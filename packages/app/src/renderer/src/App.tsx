@@ -70,6 +70,7 @@ import { DiagnoseDialog } from './debug/Diagnose';
 import { debug } from './debug/debugger';
 import { t } from './i18n';
 import { useProject } from './project/useProject';
+import { ProjectsDialog } from './project/ProjectsDialog';
 import { onMobilePlatform, usePhoneLayout } from './ui/phone';
 import { ExtensionLibrary } from './project/ExtensionLibrary';
 
@@ -188,6 +189,8 @@ export function App() {
   const [reporting, setReporting] = useState(false);
   /** Project history (9d), when open. */
   const [historyOpen, setHistoryOpen] = useState(false);
+  /** The projects kept inside the app (Android and browser): open or delete them. */
+  const [projectsOpen, setProjectsOpen] = useState(false);
   const [reportNote, setReportNote] = useState<{ message: string; ok: boolean } | null>(null);
   /** "Why isn't it working?" (8d), when open. */
   const [diagnosing, setDiagnosing] = useState(false);
@@ -558,6 +561,7 @@ export function App() {
           onSaveAs={proj.actions.saveAs}
           onExport={() => void proj.actions.exportSketch(code, language === 'micropython' ? 'py' : 'ino')}
           onHistory={() => setHistoryOpen(true)}
+          onManage={window.studio.project.stored ? () => setProjectsOpen(true) : undefined}
         />
         <span className="tb-sep" />
         <BoardButton boards={BOARDS} board={board} onChoose={setBoardId} disabled={toolchain.busy !== false || live.phase !== 'idle'} />
@@ -1038,6 +1042,7 @@ export function App() {
           }}
         />
       )}
+      {projectsOpen && <ProjectsDialog openPath={proj.path} onOpen={(path) => proj.actions.openPath(path)} onClose={() => setProjectsOpen(false)} />}
       {historyOpen && <HistoryDialog projectId={project.id} projectName={project.name} dirty={proj.dirty} onRestore={(at) => void proj.actions.restoreVersion(at)} onClose={() => setHistoryOpen(false)} />}
       {diagnosing && (
         <DiagnoseDialog

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { strToU8, zipSync } from 'fflate';
-import { decodeProject, encodeProject, fileNameFor, migrateProject, newProject, projectFingerprint, ProjectFileError } from '../src/project.js';
+import { decodeProject, encodeProject, fileNameFor, migrateProject, newProject, projectFingerprint, ProjectFileError, PROJECT_FORMAT_VERSION_READ } from '../src/project.js';
 
 const workspace = { blocks: { languageVersion: 0, blocks: [{ type: 'tariro_on_start', id: 'a', x: 40, y: 40 }] } };
 const base = () => newProject({ board: 'tariro', workspace, appVersion: '0.1.0', name: 'Line follower', now: new Date('2026-11-15T10:00:00Z') });
@@ -33,7 +33,7 @@ describe('.tsp project files', () => {
   });
 
   it('refuses projects from a newer app version instead of half-reading them', () => {
-    expect(() => migrateProject({ ...base(), formatVersion: 2 })).toThrow(/newer version/);
+    expect(() => migrateProject({ ...base(), formatVersion: PROJECT_FORMAT_VERSION_READ + 1 })).toThrow(/newer version/);
   });
 
   it('reports which field is damaged', () => {

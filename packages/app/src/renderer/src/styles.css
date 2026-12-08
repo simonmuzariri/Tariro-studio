@@ -1162,6 +1162,13 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 .history-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
 .history-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-md); }
 .history-list small { display: block; color: var(--muted); }
+/* A learner's part on the bench: the breadboard row and column its first leg goes in. */
+.bench-plug-row { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; }
+.bench-plug-row label { display: grid; gap: 4px; font-size: var(--fs-xs); color: var(--text-2); }
+.bench-plug-row select, .bench-plug-row input { width: 64px; }
+[data-testid='bench-custom-fasten'] label { display: grid; gap: 4px; font-size: var(--fs-xs); color: var(--text-2); }
+.projects-actions, .projects-confirm { display: flex; flex: none; align-items: center; gap: 4px; }
+.projects-dialog .history-list li > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 
 /* Phase 7d parts in the Simulator tab. */
 .sim-servo { width: 26px; height: 6px; border-radius: 3px; background: var(--text); transform-origin: 3px 50%; margin-left: 10px; transition: transform 0.25s; }
@@ -1739,6 +1746,11 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 .pc-tool-sep { width: 1px; height: 20px; margin: 0 4px; background: var(--border); }
 .pc-placing { position: absolute; left: 50%; bottom: 44px; translate: -50% 0; display: flex; align-items: center; gap: 8px; margin: 0; padding: 4px 4px 4px 12px; border-radius: var(--r-md); background: var(--text); color: var(--surface-0); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
 .pc-placing .btn { color: var(--surface-0); }
+.pc-placing .pc-snap select { height: 28px; padding: 0 6px; border: 0; border-radius: var(--r-sm); background: color-mix(in srgb, var(--surface-0) 18%, transparent); color: var(--surface-0); font: 600 var(--fs-xs) var(--font-ui); }
+.pc-placing .pc-snap option { color: var(--text); background: var(--surface-0); }
+.pc-field .pc-snap select { width: 100%; }
+.pc-plug { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-0); }
+.pc-plug > .btn { justify-self: start; }
 .pc-size { position: absolute; left: 12px; bottom: 12px; margin: 0; padding: 2px 8px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--surface-0) 85%, transparent); color: var(--text-2); font: 500 var(--fs-xs) var(--font-mono); font-variant-numeric: tabular-nums; }
 
 .pc-right { border-left: 1px solid var(--border); }
@@ -1815,4 +1827,36 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
   .phone-tabs button { padding: 0 8px; gap: 4px; }
   .phone-tabs .phone-send { padding: 0 10px; }
   .phone-tabs .phone-run { min-width: 72px; padding: 0 12px; }
+}
+
+/*
+ * The other screens on a phone (Stage, Vision, ML, the AI windows, Learn, reports): everything a finger
+ * can reach and nothing on top of anything else.
+ */
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  /*
+   * The AI windows are one scrolling column on a phone: each part keeps its full height (with
+   * min-height: 0 the rows shrank below their content and spilled over the next one: Vision's photo
+   * buttons lay under its tabs).
+   */
+  .ai-body > *, .vision-body > *, .ml-body > *, .rl-body > * { min-height: auto; }
+  /* Packed from the top, not stretched to fill the window (that left wide empty bands between parts). */
+  .ai-body, .vision-body, .ml-body, .rl-body { align-content: start; }
+  .vision-pane { overflow: visible; }
+  /* The camera's picture fits the screen whichever way the phone is held. */
+  .vision-canvas { flex: none; width: 100%; height: min(60vh, 75vw); object-fit: contain; }
+  .vision-tabs button { min-height: 40px; padding: 0 12px; }
+  .vision-swatch { min-height: 40px; padding: 0 12px 0 26px; }
+  .vision-field select, .vision-field input[type=number], .vision-source select { min-height: 44px; }
+  /* The close button sits level with the window's title. */
+  .ai-head > .btn { top: 50%; translate: 0 -50%; }
+  /* Stage: the sprite's fields and tabs are finger-sized; the small × on sprites and backdrops gets a finger-sized target around it. */
+  .cs-field input[type='number'], .cs-field input:not([type]) { min-height: 40px; }
+  .cs-tabs button { min-height: 40px; }
+  .cs-remove { width: 24px; height: 24px; }
+  .cs-remove::before { content: ''; position: absolute; inset: -10px; }
+  .project-name input { min-height: 40px; }
+  /* A checkbox's words wrap under each other in a narrow window, instead of running off its edge. */
+  .modal .check { white-space: normal; align-items: flex-start; line-height: 1.35; }
+  .modal .check input { flex: none; margin-top: 1px; }
 }

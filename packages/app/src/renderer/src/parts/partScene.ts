@@ -10,6 +10,10 @@ import type { CustomPart } from '@tariro-studio/core';
 import { buildPartObject, type PartObject } from '../bench/customPartModel';
 
 export type GizmoMode = 'translate' | 'rotate' | 'scale';
+/** Where a pin or attachment point lands when the model is clicked: where clicked, on a 2.54 mm grid, or on the nearest edge. */
+export type PlaceSnap = 'off' | 'grid' | 'edge';
+/** A header's pitch: pins snap to it. */
+export const PITCH_MM = 2.54;
 
 export interface PartSceneEvents {
   /** A shape was clicked (undefined: empty space). `add`: with Shift or Ctrl, to add to the selection. */
@@ -36,6 +40,7 @@ export class PartScene {
   private def: CustomPart | undefined;
   private selected: string[] = [];
   private placing = false;
+  private snap: PlaceSnap = 'grid';
   private dirty = true;
   private frame = 0;
   private readonly resize: ResizeObserver;
@@ -170,6 +175,10 @@ export class PartScene {
     this.updateSelection();
   }
 
+  setSnap(snap: PlaceSnap): void {
+    this.snap = snap;
+  }
+
   /** Look at the whole part. */
   frameAll(): void {
     const box = this.part ? new THREE.Box3().setFromObject(this.part.group) : new THREE.Box3(new THREE.Vector3(-20, 0, -20), new THREE.Vector3(20, 20, 20));
@@ -272,14 +281,50 @@ export class PartScene {
     if (this.placing) {
       if (!hit) return;
       this.part.group.updateMatrixWorld(true);
-      const local = this.part.group.worldToLocal(hit.point.clone());
       const n = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : new THREE.Vector3(0, 1, 0);
-      this.events.placed([round(local.x, 0.1), round(local.y, 0.1), round(local.z, 0.1)], [round(n.x, 0.01), round(n.y, 0.01), round(n.z, 0.01)]);
+      const local = this.part.group.worldToLocal(this.snapped(hit, n));
+      this.events.placed([round(local.x, 0.01), round(local.y, 0.01), round(local.z, 0.01)], [round(n.x, 0.01), round(n.y, 0.01), round(n.z, 0.01)]);
       return;
     }
     let o: THREE.Object3D | null = hit?.object ?? null;
     while (o && o.userData['shapeId'] === undefined) o = o.parent;
     this.events.pick(o?.userData['shapeId'] as string | undefined, e.shiftKey || e.ctrlKey || e.metaKey);
+  }
+
+  /**
+   * Where a click on the model puts a pin: on the clicked face, moved onto a 2.54 mm grid across the
+   * face (the part's own axes, its origin a grid point), or onto the face's nearest edge (the edge of
+   * the shape's box, on that face), so pins line up as on a real header.
+   */
+  private snapped(hit: THREE.Intersection, normal: THREE.Vector3): THREE.Vector3 {
+    const p = hit.point.clone();
+    if (this.snap === 'off' || !this.part) return p;
+    // The axis the face looks along stays as it is; the other two snap.
+    const axis = (['x', 'y', 'z'] as const).reduce((a, k) => (Math.abs(normal[k]) > Math.abs(normal[a]) ? k : a), 'x' as 'x' | 'y' | 'z');
+    if (this.snap === 'grid') {
+      const local = this.part.group.worldToLocal(p.clone());
+      for (const k of ['x', 'y', 'z'] as const) if (k !== axis) local[k] = Math.round(local[k] / PITCH_MM) * PITCH_MM;
+      return this.part.group.localToWorld(local);
+    }
+    // Nearest edge of the face: in the hit shape's own frame, onto the closer side of its box.
+    const obj = hit.object as THREE.Mesh;
+    const geo = obj.geometry;
+    if (!geo) return p;
+    if (!geo.boundingBox) geo.computeBoundingBox();
+    const box = geo.boundingBox!;
+    const inObj = obj.worldToLocal(p.clone());
+    const objNormal = normal.clone().transformDirection(obj.matrixWorld.clone().invert());
+    const faceAxis = (['x', 'y', 'z'] as const).reduce((a, k) => (Math.abs(objNormal[k]) > Math.abs(objNormal[a]) ? k : a), 'x' as 'x' | 'y' | 'z');
+    let best: { k: 'x' | 'y' | 'z'; v: number; d: number } | undefined;
+    for (const k of ['x', 'y', 'z'] as const) {
+      if (k === faceAxis) continue;
+      for (const v of [box.min[k], box.max[k]]) {
+        const d = Math.abs(inObj[k] - v);
+        if (!best || d < best.d) best = { k, v, d };
+      }
+    }
+    if (best) inObj[best.k] = best.v;
+    return obj.localToWorld(inObj);
   }
 
   private fit(): void {

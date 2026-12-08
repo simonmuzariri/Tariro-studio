@@ -77,7 +77,10 @@ export const ShapeSchema = z.object({
 });
 export type Shape = z.infer<typeof ShapeSchema>;
 
-export const GroupSchema = z.object({ id: Id, name: z.string().max(60) });
+/** A group of shapes (and of other groups: `parent` nests it in one). */
+export const GroupSchema = z.object({ id: Id, name: z.string().max(60), parent: Id.optional() });
+/** How deep groups may nest. */
+export const MAX_GROUP_DEPTH = 8;
 export type ShapeGroup = z.infer<typeof GroupSchema>;
 
 /** Files a part carries: an imported model (GLB, base64) or a texture image (PNG/JPEG data). */
@@ -136,7 +139,7 @@ export const BehaviourSchema = z.discriminatedUnion('model', [
   /** Closes between `a` and `b` while pressed (a button, a limit switch, a bumper). */
   z.object({ model: z.literal('switch'), a: PinRef, b: PinRef, latching: z.boolean().optional() }),
   /** A module with a digital output: OUT goes LOW while it detects (as most sensor boards do). Needs VCC and GND. */
-  z.object({ model: z.literal('digital-sensor'), vcc: PinRef, gnd: PinRef, out: PinRef, what: z.string().max(40).optional() }),
+  z.object({ model: z.literal('digital-sensor'), vcc: PinRef, gnd: PinRef, out: PinRef, what: z.string().max(40).optional(), activeHigh: z.boolean().optional() }),
   /** A module with an analog output between GND and VCC (a light, gas or pressure sensor, a slider). */
   z.object({ model: z.literal('analog-sensor'), vcc: PinRef, gnd: PinRef, out: PinRef, ohms: z.number().min(100).max(1_000_000).optional(), what: z.string().max(40).optional() }),
   /** Lights between anode (+) and cathode (−), as an LED; `shape` glows with it. */
@@ -153,7 +156,7 @@ export type BehaviourModel = PartBehaviour['model'];
 export const BEHAVIOUR_NAMES: Record<BehaviourModel, string> = {
   none: 'No electronics (a mechanical part)',
   switch: 'Switch or button',
-  'digital-sensor': 'Digital sensor (OUT goes LOW when it detects)',
+  'digital-sensor': 'Digital sensor (OUT changes when it detects)',
   'analog-sensor': 'Analog sensor (a voltage on OUT)',
   light: 'Light (LED)',
   sound: 'Buzzer',
@@ -235,6 +238,11 @@ export const CustomPartSchema = z.object({
   groups: z.array(GroupSchema).max(50).optional(),
   assets: z.array(AssetSchema).max(8).optional(),
   pins: z.array(PinSchema).max(32),
+  /**
+   * Legs that push into a breadboard: these pins, in this order, in one row 2.54 mm apart (as a module's
+   * header). Missing: the part stands on the table and takes jumper wires.
+   */
+  plug: z.object({ pins: z.array(PinRef).min(1).max(30) }).optional(),
   mounts: z.array(MountSchema).max(32),
   behaviour: BehaviourSchema,
   /** The learner's own properties (supply voltage, range, gear ratio…), shown on the bench. */
@@ -390,6 +398,17 @@ export function partProblems(p: CustomPart): PartProblem[] {
     if (s.group && !groupIds.has(s.group)) out.push({ message: `${s.name} is in a group that does not exist.`, severity: 'error' });
     if (s.shape === 'tube' && s.wall !== undefined && s.wall * 2 >= s.size[0]) out.push({ message: `${s.name}: its wall is too thick for its width (the tube would be solid).`, severity: 'warning' });
   }
+  for (const g of p.groups ?? []) {
+    if (g.parent && !groupIds.has(g.parent)) out.push({ message: `${g.name} is inside a group that does not exist.`, severity: 'error' });
+    const path = groupPath(p, g.id);
+    if (path.length === 0) out.push({ message: `${g.name} is inside itself (its groups go round in a circle).`, severity: 'error' });
+    else if (path.length > MAX_GROUP_DEPTH) out.push({ message: `${g.name} is nested ${path.length} groups deep; ${MAX_GROUP_DEPTH} is the most.`, severity: 'error' });
+  }
+  if (p.plug) {
+    const missing = p.plug.pins.filter((id) => !pinIds.has(id));
+    if (missing.length) out.push({ message: `The breadboard legs name pins the part does not have (${missing.join(', ')}).`, severity: 'error' });
+    if (new Set(p.plug.pins).size !== p.plug.pins.length) out.push({ message: 'A pin is a breadboard leg twice.', severity: 'error' });
+  }
   const b = p.behaviour;
   if (b.model !== 'none') {
     for (const { key, label } of BEHAVIOUR_PINS[b.model]) {
@@ -414,6 +433,80 @@ export const MAX_PART_ASSET_CHARS = 6_000_000;
 export const MAX_PROJECT_PARTS_CHARS = 12_000_000;
 /** The size the parts add to a project file (characters of JSON). */
 export const partsSize = (parts: readonly CustomPart[]): number => parts.reduce((n, p) => n + JSON.stringify(p).length, 0);
+
+// ───────────────────────────── groups (they nest)
+
+/** A group and the groups it is in, outermost first; empty when its parents go round in a circle. */
+export function groupPath(p: Pick<CustomPart, 'groups'>, groupId: string): string[] {
+  const byId = new Map((p.groups ?? []).map((g) => [g.id, g]));
+  const path: string[] = [];
+  for (let id: string | undefined = groupId; id; id = byId.get(id)?.parent) {
+    if (path.includes(id)) return [];
+    path.unshift(id);
+  }
+  return path;
+}
+/** The outermost group a shape is in (what a click on the shape picks), or undefined. */
+export function topGroupOf(p: Pick<CustomPart, 'groups' | 'shapes'>, shapeId: string): string | undefined {
+  const g = p.shapes.find((s) => s.id === shapeId)?.group;
+  return g ? groupPath(p, g)[0] : undefined;
+}
+/** Every shape in a group, in its groups too. */
+export function groupShapeIds(p: Pick<CustomPart, 'groups' | 'shapes'>, groupId: string): string[] {
+  return p.shapes.filter((s) => s.group && groupPath(p, s.group).includes(groupId)).map((s) => s.id);
+}
+/** The groups directly inside a group (or the outermost ones, for undefined). */
+export const childGroups = (p: Pick<CustomPart, 'groups'>, parent: string | undefined) => (p.groups ?? []).filter((g) => g.parent === parent);
+
+/**
+ * Group the chosen shapes as one new group. A whole group among them (all its shapes chosen) goes into
+ * the new group as it is, so groups nest; a shape on its own, or chosen out of a group, joins it directly.
+ */
+export function makeGroup<T extends Pick<CustomPart, 'groups' | 'shapes'>>(p: T, shapeIds: readonly string[], id: string, name: string): T {
+  const chosen = new Set(shapeIds);
+  const groups = (p.groups ?? []).map((g) => ({ ...g }));
+  // The outermost groups that are wholly chosen.
+  const whole = new Set<string>();
+  for (const sid of shapeIds) {
+    const path = groupPath(p, p.shapes.find((s) => s.id === sid)?.group ?? '');
+    const outer = path.find((g) => groupShapeIds(p, g).every((x) => chosen.has(x)));
+    if (outer) whole.add(outer);
+  }
+  // The group the new one goes in: the innermost group holding every chosen shape, if any.
+  const paths = shapeIds.map((sid) => groupPath(p, p.shapes.find((s) => s.id === sid)?.group ?? ''));
+  const common = paths[0]?.filter((g) => paths.every((q) => q.includes(g)) && !whole.has(g)).at(-1);
+  for (const g of groups) if (whole.has(g.id)) g.parent = id;
+  const shapes = p.shapes.map((s) => {
+    if (!chosen.has(s.id)) return s;
+    const inWhole = s.group && groupPath(p, s.group).some((g) => whole.has(g));
+    return inWhole ? s : { ...s, group: id };
+  });
+  return { ...p, shapes, groups: [...groups, { id, name, ...(common ? { parent: common } : {}) }] };
+}
+
+/** Undo one level of grouping: the group's shapes and groups move up into the group it was in. */
+export function dissolveGroup<T extends Pick<CustomPart, 'groups' | 'shapes'>>(p: T, groupId: string): T {
+  const g = (p.groups ?? []).find((x) => x.id === groupId);
+  if (!g) return p;
+  const up = g.parent;
+  const move = <X extends { group?: string | undefined } | { parent?: string | undefined }>(x: X, key: 'group' | 'parent'): X => {
+    const rest = { ...x } as Record<string, unknown>;
+    delete rest[key];
+    return (up ? { ...rest, [key]: up } : rest) as X;
+  };
+  return {
+    ...p,
+    shapes: p.shapes.map((s) => (s.group === groupId ? move(s, 'group') : s)),
+    groups: (p.groups ?? []).filter((x) => x.id !== groupId).map((x) => (x.parent === groupId ? move(x, 'parent') : x)),
+  };
+}
+
+// ───────────────────────────── breadboard legs
+
+/** Where a part's legs go when it plugs into a breadboard: a row along x, 2.54 mm apart, centred, at its base. */
+export function legPositions(n: number): Array<[number, number, number]> {
+  return Array.from({ length: n }, (_, i) => [Math.round((i - (n - 1) / 2) * 2.54 * 1000) / 1000, 0, 0]);
+}
 
 // ───────────────────────────── size
 
@@ -543,8 +636,9 @@ export function customCircuitParts(def: CustomPart, id: string, label: string, n
     case 'switch':
       return [{ kind: b.latching ? 'switch' : 'button', id, label, a: n(b.a), b: n(b.b) }];
     case 'digital-sensor':
-      // Modelled as the IR obstacle module: OUT LOW while something is detected (its input below the range).
-      return [{ kind: 'ir-obstacle', id, label, vcc: n(b.vcc), gnd: n(b.gnd), out: n(b.out), rangeCm: 30 }];
+      // Modelled as the IR obstacle module: OUT LOW while something is detected (its input below the range),
+      // or HIGH while it detects for an active-high module.
+      return [{ kind: 'ir-obstacle', id, label, vcc: n(b.vcc), gnd: n(b.gnd), out: n(b.out), rangeCm: 30, ...(b.activeHigh ? { activeHigh: true } : {}) }];
     case 'analog-sensor':
       // A divider between VCC and GND whose middle is the reading.
       return [{ kind: 'potentiometer', id, label, high: n(b.vcc), wiper: n(b.out), low: n(b.gnd), ohms: b.ohms ?? 10_000 }];

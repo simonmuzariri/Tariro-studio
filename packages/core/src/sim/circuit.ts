@@ -111,7 +111,7 @@ export type Part =
    * to VCC (10 kΩ) and pulled LOW while something is nearer than the range set on its trimmer
    * (about 2–30 cm; the learner sets how far the nearest thing is).
    */
-  | (Base & { kind: 'ir-obstacle'; vcc: string; gnd: string; out: string; rangeCm: number })
+  | (Base & { kind: 'ir-obstacle'; vcc: string; gnd: string; out: string; rangeCm: number; /** OUT HIGH while it detects (a learner's active-high sensor); the FC-51 is active-low. */ activeHigh?: boolean })
   /**
    * HC-SR04 ultrasonic distance sensor: a 10 µs pulse on TRIG sends 40 kHz sound; ECHO then goes
    * HIGH (to VCC) for 58 µs per centimetre to the nearest thing (2–400 cm). Needs 5 V.
@@ -393,7 +393,7 @@ export class CircuitSimulator implements LiveBoard {
 
   /** Is the slot sensor's or IR sensor's OUT HIGH now? (IR: HIGH = nothing in range; slot: HIGH = slot blocked.) */
   private outHigh(p: Extract<Part, { kind: 'ir-obstacle' | 'speed-sensor' }>, input: number): boolean {
-    if (p.kind === 'ir-obstacle') return input * SENSOR_SPAN['ir-obstacle'] > p.rangeCm;
+    if (p.kind === 'ir-obstacle') return (input * SENSOR_SPAN['ir-obstacle'] > p.rangeCm) !== !!p.activeHigh;
     if (this.slotBlocked.has(p.id)) return true;
     const rpm = input * SENSOR_SPAN['speed-sensor'];
     if (rpm <= 0) return false;
@@ -961,7 +961,7 @@ export class CircuitSimulator implements LiveBoard {
           const on = !!this.moduleOn.get(p.id);
           const amount = Math.round(input * SENSOR_SPAN[p.kind] * 10) / 10;
           // Level: the IR sensor 1 while it sees something (its LED lights); the slot sensor 1 while OUT is HIGH; the ultrasonic one 1 while working.
-          const level = !on ? 0 : p.kind === 'ultrasonic' ? 1 : p.kind === 'ir-obstacle' ? Number(!this.outHigh(p, input)) : Number(this.outHigh(p, input));
+          const level = !on ? 0 : p.kind === 'ultrasonic' ? 1 : p.kind === 'ir-obstacle' ? Number(this.outHigh(p, input) === !!p.activeHigh) : Number(this.outHigh(p, input));
           s = { volts: across, milliamps: mA(p.id), level, input, amount };
           if (across < -0.5) s.problem = `${p.label}: VCC and GND are swapped. That can damage the module: VCC goes to 5V, GND to GND.`;
           else if (!on && across > 0.5) s.problem = `${p.label}: only ${across.toFixed(1)} V across it. It needs ${p.kind === 'ultrasonic' ? '5 V' : 'at least 3.3 V'} on VCC.`;

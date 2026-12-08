@@ -162,7 +162,7 @@ The app shows the state ("only on this device"). There is no server, so there is
 | Projects: create, edit, save, reopen (web and Android store) | **Works** (after fix 1) | Browser run: a project opened from a `.tsp`, saved, the page reloaded, Carry on, and the content was identical. Same-name save test. |
 | Projects: `.tsp` format, migration of old projects, refusing newer or damaged files | **Covered by tests** | `core/test/project.test.ts`, `app/test/projects.test.ts`, `pca9685.test.ts` (old kits upgraded), and new tests in `custom-part.test.ts`: a `.tsp` round trip with a custom part, and an old project still opening. |
 | Projects: desktop (Electron) save, open, recent, history, autosave | Covered by tests, not run by hand | `app/test/projects.test.ts` and `services.test.ts`. The Electron e2e suite (`app/e2e/shell.spec.ts`, 106 tests) was **not run**: it needs a full Electron build, too heavy for this machine alongside the browser checks. |
-| Projects: delete | No delete action exists in the app (projects are files). The web store keeps them until the app's data is cleared. | Code reading. |
+| Projects: delete (web and Android) | **Works**: File → Projects on this device…, with a confirmation; the project's saved versions, autosave and recent entry go with it. On the desktop, projects are files and stay as they are. | Browser run (section 8). |
 | Electronics simulation (circuit solver, parts, bench) | **Works** | 700+ unit tests (solver, circuit, layout, modules, PCA9685, kits). Browser run: Blink on a bench with a custom LED part lit and went out with pin 13. |
 | Robotics simulation (servo arm, PCA9685, robot car) | Covered by tests | `pca9685.test.ts`, `kit-parts.test.ts`, `autonomy.test.ts`. Not run by hand. |
 | Drone simulation | **Works** | Section 1: a program flown on 2 phone sizes. `extensions/test/drone.test.ts`, `core/test/tello.test.ts`. |
@@ -204,16 +204,15 @@ The app shows the state ("only on this device"). There is no server, so there is
    - Tello flights;
    - the camera and vision panels with a camera.
 2. **Electron e2e suite (`npm run test:e2e`):** run it after these changes. It needs a desktop build.
-3. **Older app versions:** a project that uses a custom part is refused by an app from before this change, as "damaged", because the older schema does not know `kind: 'custom'`. Old projects open in the new app. Consider bumping `PROJECT_FORMAT_VERSION` only when `customParts` is present, so older apps say "made with a newer version" instead.
-4. **Not checked on a phone in this pass:** Stage, Python, Vision, ML, Learn and the report dialogs. The global landscape change (section 1) also applies to them.
-5. **Part Creator:**
-   - Pin placement goes on the visible surface only (no snapping to an edge or a grid).
-   - Groups cannot be nested.
-   - A custom part's pins take jumper wires on the table; it cannot plug into the breadboard.
-   - A digital sensor's output is active-low only.
-   - Mechanical attachment points are stored and shown but not yet used to fasten parts together on the bench.
-6. **Shared parts library:** it needs a backend (storage, versions, a review queue), accounts, and moderation. The part format and workflow are ready for it (section 3).
-7. **Projects have no Delete** in the web or Android app. Projects accumulate in IndexedDB until the app's data is cleared.
+3. **Shared parts library:** it needs a backend (storage, versions, a review queue), accounts, and moderation. The part format and workflow are ready for it (section 3).
+4. **Part Creator, still open after section 8:**
+   - Fastening turns a part about the vertical axis only. Two points that face up and down, or two that face sideways, line up exactly. A sideways point fastened to an upward one keeps the other part's heading instead of tipping over.
+   - A part in the breadboard lies along a row; it cannot stand across the centre channel as a chip does.
+   - Fastened parts are joined in the picture only: the robot car's physics does not carry them.
+5. **Blockly's own search field** is 36 px tall on phones (Blockly draws it).
+6. **Type-checking the e2e suite:** `tsc -p packages/app/tsconfig.node.json` reports 2 errors in `app/e2e/shell.spec.ts`, a file this work did not change. ESLint also reports one `react-hooks/refs` error in `creative/CreativeStudio.tsx` (not changed either).
+
+Items 3 to 7 of the earlier version of this list were done in the second round (section 8).
 
 ---
 
@@ -293,3 +292,82 @@ Applied to the screens changed in this pass:
 - the Android APK;
 - real boards, a Tello, cameras;
 - a real GPU (all 3D was software-rendered).
+
+---
+
+## 8. Second round (8 December 2026)
+
+### Older apps and projects with custom parts
+
+- **Format version:** a project file is written as format **2** only when it carries custom parts (`fileFormatVersion()` in `core/src/project.ts`). Every other project is still written as format 1.
+- **What an older app says:** one that reads only format 1 now refuses such a file with its "made with a newer version of Tariro Studio" message, instead of "damaged". It still opens every other project.
+- **This app:** it reads formats 1 and 2 (`PROJECT_FORMAT_VERSION_READ`). In memory a project is always format 1.
+- **Tests:** `core/test/custom-part.test.ts` checks that a file is format 2 with custom parts and 1 without, that it reopens, and that format 3 is refused. The older test that used version 2 as "a newer app's file" now uses one past the newest readable version.
+
+### Deleting projects (web and Android)
+
+- **Where:** File → **Projects on this device…** (`project/ProjectsDialog.tsx`). It lists every project kept in the app, newest first, with its size, saved versions and date.
+- **Each project:** Open, or Delete. Delete asks first: "Delete for good" or "Keep".
+- **What goes with it:** the project's file, its saved versions, its autosave, its "saved" marker and its entry in the recent list. Saved versions are kept if another file of the same project is still there.
+- **The open project:** it cannot be deleted while it is open.
+- **The API:** `project.stored()` and `project.remove()` are optional members of the bridge (`core/src/ipc.ts`), implemented only by the web bridge. The desktop menu does not show the item, because desktop projects are files.
+- **Verified in the browser:** "Delete me" (2 versions) and "Keep me" were saved. After the deletion only "Keep me" remained, `versions()` of the deleted one was empty, and the recent list no longer had it.
+
+### Part Creator
+
+| Gap | What changed | Verified |
+|---|---|---|
+| Snapping pins | Placing a pin or attachment point snaps to a **2.54 mm grid** (the default), the **nearest edge** of the clicked face, or not at all. The choice is on the Pins tab and in the placing banner (`partScene.snapped`). | Grid: a pin at (7.62, 10, 10.16). Edge: a pin at z = 15, the box's edge. |
+| Nested groups | Groups have a `parent`. **Group** puts the chosen whole groups and shapes in a new group (`makeGroup`). **Ungroup** takes one level off (`dissolveGroup`). A click on a shape picks its outermost group. Copy duplicates nested groups with new ids. Groups nest up to 8 deep, and loops are reported. The shape list shows the tree. | Unit tests, and a group inside a group built and taken apart in the browser. |
+| Breadboard legs | A part can have **legs**: its pins, in order, 2.54 mm apart in a row (`plug.pins`; "Line the legs up" places them). On the bench, **Push in** at a row and column puts it in the breadboard (`fixture.holes`). The netlist joins each leg to its hole's strip, the holes count as taken, and a clash is reported. **Pull it out**, or dragging it, takes it out. | Unit test: a two-leg LED in e10 and e11 lights from wires to a10 and a11. Browser: pushed in at e10, it sits on the breadboard top (y = 8.5). |
+| Fastening | A part can be **fastened** by one of its attachment points to a point on another part (`fixture.attachedTo`). It sits where the two points meet, turns so that sideways points face each other, and follows the other part, including along chains. Fastening to itself or in a loop is not offered. **Unfasten**, or dragging it away, takes it off. Removing the other part unfastens it, and so does a new version without that point. | Browser: a bracket's foot fastened to a chassis plate's board point moved to (−90, 24, 137), where the two points meet. |
+| Active-high sensors | A digital sensor can have OUT go **HIGH** while it detects (`activeHigh`). The circuit simulator inverts the module's output and its status light still means "detecting". | Unit test: OUT reads LOW, then HIGH while detecting, with the light on. |
+
+Bug fixed on the way: **"Add a pin" gave every new pin the id `P1`**, so a part with two added pins could not be saved. Pin ids are now P1, P2… (and VCC, then VCC2…).
+
+### The other screens on phones
+
+**Checked** at 390×844, 844×390 and 360×740:
+
+- Stage: code, and stage view;
+- Python;
+- Vision, ML, Learn;
+- the learning report;
+- "Why isn't it working?";
+- Projects on this device.
+
+A script flagged controls outside the window or under 40 px, and I looked at every screenshot. No screen scrolled sideways.
+
+**Fixed**, on phones only (desktop CSS is untouched):
+
+- **Vision in portrait:** the Photo and "Screenshot with detections" buttons and the status line lay under the tabs.
+  - **Cause:** the AI windows become one scrolling column, and their parts had `min-height: 0`, so a row could shrink below its content and spill over the next.
+  - **Fix:** the parts keep their full height, and rows pack from the top. This also removed the wide empty band in the ML window.
+- **Vision's camera picture:** it fits the screen in both orientations, as `min(60vh, 75vw)` tall.
+- **Vision's controls:** the tabs, colour chips and selects are now 40–44 px tall.
+- **AI window headers:** the close button sits level with the title.
+- **Stage:** the sprite fields and tabs are 40 px. The × on sprites and backdrops keeps its look but has a 44 px tap area.
+- **Project name field:** 40 px.
+- **The learning report:** the "Include the project" checkbox label ran off the window's edge. Checkbox labels in windows now wrap.
+
+**Not changed:** Python, Learn, the diagnose window and the projects window already fitted.
+
+### Files in this round
+
+- **New:** `packages/app/src/renderer/src/project/ProjectsDialog.tsx`.
+- **Changed:**
+  - core: `project.ts`, `ipc.ts`, `parts/customPart.ts`, `sim/layout.ts`, `sim/circuit.ts`
+  - app renderer: `App.tsx`, `styles.css`, `i18n/en.ts`, `project/FileMenu.tsx`, `platform/webBridge.ts`, `parts/PartCreator.tsx`, `parts/partScene.ts`, `bench/Workbench.tsx`, `bench/scene.ts`
+- **Tests:** `core/test/custom-part.test.ts` (16 tests before this round, 30 now), `core/test/project.test.ts` (the newer-version test), and `app/test/part-library.test.ts`, which now loads the renderer modules by path so the Node type check does not take in DOM code.
+
+### Tests in this round
+
+- `npx vitest run packages/core packages/app packages/extensions`: 71 files, 727 tests passed, 1 skipped.
+- Clean: `tsc -b` in core and extensions, and `tsc --noEmit -p packages/app/tsconfig.web.json`.
+- ESLint: clean on every file changed in this round.
+- **Browser checks** (headless Chrome, software WebGL):
+  - the Part Creator's nested groups, pin snapping, breadboard legs, fastening and active-high option, at 1366×768;
+  - project Delete, at 1366×768;
+  - the phone survey above.
+- **Not run:** the Electron e2e suite; real devices.
+

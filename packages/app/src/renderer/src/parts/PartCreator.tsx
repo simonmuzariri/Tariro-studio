@@ -5,10 +5,18 @@
  *
  * Two views in one window: the library (your parts, new from a template, import) and the editor.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import {
   BEHAVIOUR_NAMES,
   BEHAVIOUR_PINS,
+  childGroups,
+  dissolveGroup,
+  groupPath,
+  groupShapeIds,
+  legPositions,
+  makeGroup,
+  MAX_GROUP_DEPTH,
+  topGroupOf,
   compareVersions,
   libraryFile,
   measure,
@@ -40,7 +48,7 @@ import {
 } from '@tariro-studio/core';
 import { Box, Copy, Download, Pencil, Plus, Redo2, Trash2, Undo2, Upload, X, Maximize, Move, RotateCw, Component, CircleDot } from '../ui/icons';
 import type { ThemeName } from '../ui/theme';
-import { PartScene, type GizmoMode } from './partScene';
+import { PartScene, type GizmoMode, type PlaceSnap } from './partScene';
 import { deletePart, listParts, onLibraryChange, savePart, type LibraryEntry } from './partLibrary';
 import { exportModel, importImage, importModel, pickFile, type ExportFormat } from './modelIO';
 
@@ -68,6 +76,17 @@ const uniqueId = (taken: Iterable<string>, prefix: string) => {
   let n = 1;
   while (set.has(`${prefix}-${n}`)) n++;
   return `${prefix}-${n}`;
+};
+/**
+ * A pin id not taken yet: "P1", "P2"… (or the name itself first, "VCC", then "VCC2"…, with `bare`).
+ * Pin ids are what the learner reads on the bench, so they have no dashes.
+ */
+const pinId = (taken: Iterable<string>, base: string, bare = false): string => {
+  const set = new Set(taken);
+  if (bare && !set.has(base)) return base;
+  let n = bare ? 2 : 1;
+  while (set.has(`${base}${n}`)) n++;
+  return `${base}${n}`;
 };
 const fmt = (n: number) => String(Math.round(n * 10) / 10);
 
@@ -264,6 +283,8 @@ function Editor({ theme, initial, savedVersion, onSaved, onBack, onInsert, inser
   const [tab, setTab] = useState<Tab>('shape');
   const [mode, setMode] = useState<GizmoMode>('translate');
   const [placing, setPlacing] = useState<Placing>(null);
+  /** Where a placed pin lands: on a 2.54 mm grid to begin with, as on a real header. */
+  const [snap, setSnap] = useState<PlaceSnap>('grid');
   const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -315,9 +336,9 @@ function Editor({ theme, initial, savedVersion, onSaved, onBack, onInsert, inser
           pick: (id, add) => {
             if (!id) return setSelected([]);
             const p = live.current.part;
-            const g = p.shapes.find((x) => x.id === id)?.group;
-            // A shape in a group picks the whole group.
-            const ids = g ? p.shapes.filter((x) => x.group === g).map((x) => x.id) : [id];
+            // A shape in a group picks its outermost group, every shape in it.
+            const top = topGroupOf(p, id);
+            const ids = top ? groupShapeIds(p, top) : [id];
             setSelected((cur) => (add ? [...new Set([...cur, ...ids])] : ids));
             setTab('shape');
           },
@@ -348,6 +369,7 @@ function Editor({ theme, initial, savedVersion, onSaved, onBack, onInsert, inser
   useEffect(() => scene.current?.setSelection(selected), [selected, part]);
   useEffect(() => scene.current?.setMode(mode), [mode]);
   useEffect(() => scene.current?.setPlacing(!!placing), [placing]);
+  useEffect(() => scene.current?.setSnap(snap), [snap]);
   useEffect(() => scene.current?.setTheme(theme === 'dark' ? 'dark' : 'light'), [theme]);
 
   // Keyboard: undo, redo, duplicate, delete (not while typing in a field).
@@ -395,21 +417,34 @@ function Editor({ theme, initial, savedVersion, onSaved, onBack, onInsert, inser
   const duplicate = () => {
     if (!selected.length || part.shapes.length + selected.length > 200) return;
     const taken = part.shapes.map((s) => s.id);
-    const groups = new Map<string, string>();
+    const chosen = new Set(selected);
+    // Groups wholly chosen are copied too (nested ones inside them as well), with new ids.
+    const groupIds = (part.groups ?? []).map((g) => g.id);
+    const copiedGroups = new Map<string, string>();
+    for (const g of part.groups ?? []) {
+      const inside = groupShapeIds(part, g.id);
+      if (inside.length && inside.every((x) => chosen.has(x))) {
+        const id = uniqueId([...groupIds, ...copiedGroups.values()], 'group');
+        copiedGroups.set(g.id, id);
+      }
+    }
     const copies = shapes.map((s) => {
       const id = uniqueId(taken, 'shape');
       taken.push(id);
-      let group = s.group;
-      if (group) {
-        if (!groups.has(group)) groups.set(group, uniqueId([...(part.groups ?? []).map((g) => g.id), ...groups.values()], 'group'));
-        group = groups.get(group);
-      }
+      const group = s.group ? (copiedGroups.get(s.group) ?? s.group) : undefined;
       return { ...s, id, name: `${s.name} copy`.slice(0, 60), position: [s.position[0] + 10, s.position[1], s.position[2] + 10] as [number, number, number], ...(group ? { group } : {}) };
     });
     change((p) => ({
       ...p,
       shapes: [...p.shapes, ...copies],
-      ...(groups.size ? { groups: [...(p.groups ?? []), ...[...groups].map(([from, id]) => ({ id, name: `${p.groups?.find((g) => g.id === from)?.name ?? 'Group'} copy`.slice(0, 60) }))] } : {}),
+      groups: [
+        ...(p.groups ?? []),
+        ...[...copiedGroups].map(([from, id]) => {
+          const g = p.groups!.find((x) => x.id === from)!;
+          const parent = g.parent ? (copiedGroups.get(g.parent) ?? g.parent) : undefined;
+          return { id, name: `${g.name} copy`.slice(0, 60), ...(parent ? { parent } : {}) };
+        }),
+      ],
     }));
     setSelected(copies.map((c) => c.id));
   };
@@ -420,25 +455,36 @@ function Editor({ theme, initial, savedVersion, onSaved, onBack, onInsert, inser
       const left = p.shapes.filter((s) => !selected.includes(s.id));
       const b = p.behaviour;
       const behaviour = 'shape' in b && b.shape && selected.includes(b.shape) ? (({ shape: _gone, ...rest }) => rest)(b) as PartBehaviour : b;
-      const groups = (p.groups ?? []).filter((g) => left.some((s) => s.group === g.id));
+      // A group left with no shapes in it (in it or in its own groups) goes.
+      const groups = (p.groups ?? []).filter((g) => groupShapeIds({ ...p, shapes: left }, g.id).length > 0);
       return { ...p, shapes: left, behaviour, groups };
     });
     setSelected([]);
   };
+  /** What the selection is made of: whole outermost groups, and shapes on their own. */
+  const units = new Set(selected.map((id) => topGroupOf(part, id) ?? id));
+  /** A group the selection is exactly (the outermost such): what Ungroup takes apart. */
+  const exactGroup = (part.groups ?? [])
+    .filter((g) => {
+      const inside = groupShapeIds(part, g.id);
+      return inside.length === selected.length && inside.every((x) => selected.includes(x));
+    })
+    .sort((a, b) => groupPath(part, a.id).length - groupPath(part, b.id).length)[0];
   const group = () => {
-    if (shapes.length < 2) return;
+    if (units.size < 2) return;
     const id = uniqueId((part.groups ?? []).map((g) => g.id), 'group');
     change((p) => {
-      const shapesNow = p.shapes.map((s) => (selected.includes(s.id) ? { ...s, group: id } : s));
-      return { ...p, shapes: shapesNow, groups: [...(p.groups ?? []), { id, name: `Group ${(p.groups?.length ?? 0) + 1}` }].filter((g) => shapesNow.some((s) => s.group === g.id)) };
+      const next = makeGroup(p, selected, id, `Group ${(p.groups?.length ?? 0) + 1}`);
+      if (next.groups && groupPath(next, id).length > MAX_GROUP_DEPTH) {
+        setNote({ text: `Groups can be nested ${MAX_GROUP_DEPTH} deep at most.`, bad: true });
+        return p;
+      }
+      return next;
     });
   };
-  const ungroup = () =>
-    change((p) => {
-      const shapesNow = p.shapes.map((s): Shape => (selected.includes(s.id) ? (({ group: _g, ...rest }) => rest)(s) : s));
-      return { ...p, shapes: shapesNow, groups: (p.groups ?? []).filter((g) => shapesNow.some((s) => s.group === g.id)) };
-    });
-  const grouped = shapes.some((s) => s.group);
+  const ungroup = () => {
+    if (exactGroup) change((p) => dissolveGroup(p, exactGroup.id));
+  };
 
   const importMesh = async () => {
     const f = await pickFile('.glb,.gltf,.obj');
@@ -607,15 +653,12 @@ function Editor({ theme, initial, savedVersion, onSaved, onBack, onInsert, inser
               <Copy className="icon sm" aria-hidden="true" />
               Copy
             </button>
-            {grouped && shapes.every((s) => s.group && s.group === shapes[0]!.group) ? (
-              <button type="button" className="btn small ghost" onClick={ungroup} data-testid="pc-ungroup">
-                Ungroup
-              </button>
-            ) : (
-              <button type="button" className="btn small ghost" onClick={group} disabled={shapes.length < 2} data-tip="Select two or more shapes (Shift-click), then group them to move them as one" data-testid="pc-group">
-                Group
-              </button>
-            )}
+            <button type="button" className="btn small ghost" onClick={group} disabled={units.size < 2} data-tip="Select two or more shapes or groups (Shift-click), then group them to move them as one. Groups can go inside groups." data-testid="pc-group">
+              Group
+            </button>
+            <button type="button" className="btn small ghost" onClick={ungroup} disabled={!exactGroup} data-tip={exactGroup ? `Take ${exactGroup.name} apart (one level)` : 'Select a group to take it apart'} data-testid="pc-ungroup">
+              Ungroup
+            </button>
             <button type="button" className="btn small ghost" onClick={deleteSelected} disabled={!selected.length} data-keys="Del" data-tip="Delete" aria-label="Delete the selected shapes" data-testid="pc-delete">
               <Trash2 className="icon sm" />
             </button>
@@ -647,6 +690,7 @@ function Editor({ theme, initial, savedVersion, onSaved, onBack, onInsert, inser
             <p className="pc-placing" role="status" data-testid="pc-placing">
               <CircleDot className="icon sm" aria-hidden="true" />
               Click the model where the {placing.what === 'pin' ? 'pin' : 'attachment point'} goes
+              <SnapChoice snap={snap} setSnap={setSnap} />
               <button type="button" className="btn small ghost" onClick={() => setPlacing(null)}>
                 Cancel
               </button>
@@ -672,7 +716,7 @@ function Editor({ theme, initial, savedVersion, onSaved, onBack, onInsert, inser
             )}
             {tab === 'shape' && <ShapePanel part={part} shapes={shapes} one={one} patch={patchShapes} onTexture={() => void importTexture()} />}
             {tab === 'part' && <PartPanel part={part} change={change} autoSize={autoSize} setAutoSize={setAutoSize} />}
-            {tab === 'pins' && <PinsPanel part={part} change={change} placing={placing} setPlacing={(p) => { setPlacing(p); if (p) setPane('model'); }} />}
+            {tab === 'pins' && <PinsPanel part={part} change={change} placing={placing} snap={snap} setSnap={setSnap} setPlacing={(p) => { setPlacing(p); if (p) setPane('model'); }} />}
             {tab === 'behaviour' && <BehaviourPanel part={part} change={change} />}
             {problems.length > 0 && (
               <ul className="pc-problems" data-testid="pc-problems">
@@ -709,7 +753,6 @@ function ShapeIcon({ kind }: { kind: ShapeKind }) {
 }
 
 function ShapeList({ part, selected, onSelect }: { part: CustomPart; selected: string[]; onSelect(ids: string[], add: boolean): void }) {
-  const loose = part.shapes.filter((s) => !s.group);
   const row = (s: Shape) => (
     <li key={s.id}>
       <button type="button" className={`pc-shape${selected.includes(s.id) ? ' on' : ''}`} onClick={(e) => onSelect([s.id], e.shiftKey || e.ctrlKey || e.metaKey)} data-testid="pc-shape-row">
@@ -719,20 +762,25 @@ function ShapeList({ part, selected, onSelect }: { part: CustomPart; selected: s
       </button>
     </li>
   );
+  /** A group, with the groups and shapes in it, indented a step for each level. */
+  const groupItem = (g: { id: string; name: string }): ReactElement => {
+    const members = groupShapeIds(part, g.id);
+    return (
+      <li key={g.id} className="pc-group">
+        <button type="button" className={`pc-group-head${members.length && members.every((m) => selected.includes(m)) ? ' on' : ''}`} onClick={(e) => onSelect(members, e.shiftKey || e.ctrlKey || e.metaKey)} data-testid="pc-group-row">
+          {g.name} <small>{members.length}</small>
+        </button>
+        <ul>
+          {childGroups(part, g.id).map(groupItem)}
+          {part.shapes.filter((s) => s.group === g.id).map(row)}
+        </ul>
+      </li>
+    );
+  };
   return (
     <ul className="pc-shapes">
-      {(part.groups ?? []).map((g) => {
-        const members = part.shapes.filter((s) => s.group === g.id);
-        return (
-          <li key={g.id} className="pc-group">
-            <button type="button" className={`pc-group-head${members.every((m) => selected.includes(m.id)) ? ' on' : ''}`} onClick={(e) => onSelect(members.map((m) => m.id), e.shiftKey || e.ctrlKey)} data-testid="pc-group-row">
-              {g.name} <small>{members.length}</small>
-            </button>
-            <ul>{members.map(row)}</ul>
-          </li>
-        );
-      })}
-      {loose.map(row)}
+      {childGroups(part, undefined).map(groupItem)}
+      {part.shapes.filter((s) => !s.group).map(row)}
     </ul>
   );
 }
@@ -933,24 +981,80 @@ function PartPanel({ part, change, autoSize, setAutoSize }: { part: CustomPart; 
   );
 }
 
-function PinsPanel({ part, change, placing, setPlacing }: { part: CustomPart; change(p: CustomPart): void; placing: Placing; setPlacing(p: Placing): void }) {
+const SNAP_NAMES: Record<PlaceSnap, string> = { grid: '2.54 mm grid', edge: 'Nearest edge', off: 'Where I click' };
+/** Where a placed pin lands. */
+function SnapChoice({ snap, setSnap }: { snap: PlaceSnap; setSnap(s: PlaceSnap): void }) {
+  return (
+    <label className="pc-snap">
+      <span className="sr-only">Snap to</span>
+      <select value={snap} onChange={(e) => setSnap(e.target.value as PlaceSnap)} aria-label="Snap to" data-testid="pc-snap">
+        {(Object.keys(SNAP_NAMES) as PlaceSnap[]).map((k) => (
+          <option key={k} value={k}>
+            {SNAP_NAMES[k]}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function PinsPanel({ part, change, placing, setPlacing, snap, setSnap }: { part: CustomPart; change(p: CustomPart): void; placing: Placing; setPlacing(p: Placing): void; snap: PlaceSnap; setSnap(s: PlaceSnap): void }) {
   const setPin = (id: string, patch: Partial<PartPin>) => change({ ...part, pins: part.pins.map((p) => (p.id === id ? { ...p, ...patch } : p)) });
   const setMount = (id: string, patch: Partial<PartMount>) => change({ ...part, mounts: part.mounts.map((m) => (m.id === id ? { ...m, ...patch } : m)) });
   const addPin = () => {
-    const id = uniqueId(part.pins.map((p) => p.id), 'P').replace('-', '');
+    const id = pinId(part.pins.map((p) => p.id), 'P');
     const at: [number, number, number] = [-part.dimensions[0] / 2, 2, part.pins.length * 2.54];
-    change({ ...part, pins: [...part.pins, { id, name: id, role: 'signal', position: at }] });
+    change({ ...part, pins: [...part.pins, { id, name: id, role: 'signal', position: at }], ...(part.plug && part.plug.pins.length < 30 ? { plug: { pins: [...part.plug.pins, id] } } : {}) });
     setPlacing({ what: 'pin', id });
   };
   const removePin = (id: string) => {
     const b = part.behaviour as Record<string, unknown>;
     const inUse = BEHAVIOUR_PINS[part.behaviour.model].some(({ key }) => b[key] === id);
     if (inUse && !window.confirm('The behaviour uses this pin. Delete it anyway? (Choose another pin for the behaviour after.)')) return;
-    change({ ...part, pins: part.pins.filter((p) => p.id !== id) });
+    const pins = part.pins.filter((p) => p.id !== id);
+    const legs = part.plug?.pins.filter((x) => x !== id) ?? [];
+    const rest = (({ plug: _p, ...r }) => r)(part);
+    change({ ...rest, pins, ...(legs.length ? { plug: { pins: legs } } : {}) });
   };
   return (
     <div className="pc-form">
       <p className="pc-muted">Pins are where jumper wires go on the bench. Give each the name printed on the real part.</p>
+      <label className="pc-field">
+        <span>Placing on the model snaps to</span>
+        <SnapChoice snap={snap} setSnap={setSnap} />
+      </label>
+      <div className="pc-plug" data-testid="pc-plug">
+        <label className="check pc-check">
+          <input
+            type="checkbox"
+            checked={!!part.plug}
+            disabled={!part.pins.length}
+            onChange={(e) => {
+              if (e.target.checked) change({ ...part, plug: { pins: part.pins.map((p) => p.id).slice(0, 30) } });
+              else change((({ plug: _p, ...rest }) => rest)(part));
+            }}
+            data-testid="pc-plug-toggle"
+          />
+          Its pins are legs that push into a breadboard, in this order, 2.54 mm apart
+        </label>
+        {part.plug && (
+          <>
+            <p className="pc-muted">Legs: {part.plug.pins.join(', ')}. On the bench, choose the row and column for the first leg.</p>
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => {
+                const at = legPositions(part.plug!.pins.length);
+                change({ ...part, pins: part.pins.map((p) => { const i = part.plug!.pins.indexOf(p.id); return i < 0 ? p : { ...p, position: at[i]! }; }) });
+              }}
+              data-tip="Put the legs in a row along the part's width, at its base, so they line up with the breadboard's holes"
+              data-testid="pc-plug-line-up"
+            >
+              Line the legs up
+            </button>
+          </>
+        )}
+      </div>
       <ul className="pc-pins">
         {part.pins.map((p) => (
           <li key={p.id} className={placing?.id === p.id ? 'placing' : ''} data-testid="pc-pin">
@@ -966,7 +1070,7 @@ function PinsPanel({ part, change, placing, setPlacing }: { part: CustomPart; ch
                     // The behaviour follows a renamed pin.
                     const b = { ...part.behaviour } as Record<string, unknown>;
                     for (const { key } of BEHAVIOUR_PINS[part.behaviour.model]) if (b[key] === p.id) b[key] = id;
-                    change({ ...part, pins: part.pins.map((x) => (x === p ? { ...x, id, name: x.name === x.id ? id : x.name } : x)), behaviour: b as PartBehaviour });
+                    change({ ...part, pins: part.pins.map((x) => (x === p ? { ...x, id, name: x.name === x.id ? id : x.name } : x)), behaviour: b as PartBehaviour, ...(part.plug ? { plug: { pins: part.plug.pins.map((x) => (x === p.id ? id : x)) } } : {}) });
                   }}
                   data-testid="pc-pin-id"
                 />
@@ -992,6 +1096,22 @@ function PinsPanel({ part, change, placing, setPlacing }: { part: CustomPart; ch
                 <CircleDot className="icon sm" aria-hidden="true" />
                 Place on the model
               </button>
+              {part.plug && part.pins.indexOf(p) > 0 && (
+                <button
+                  type="button"
+                  className="btn small ghost"
+                  onClick={() => {
+                    const i = part.pins.indexOf(p);
+                    const pins = [...part.pins];
+                    [pins[i - 1], pins[i]] = [pins[i]!, pins[i - 1]!];
+                    change({ ...part, pins, plug: { pins: pins.map((x) => x.id).filter((id) => part.plug!.pins.includes(id)) } });
+                  }}
+                  data-tip="Move this leg one place earlier"
+                  data-testid="pc-pin-up"
+                >
+                  Earlier
+                </button>
+              )}
               <button type="button" className="btn small ghost icon-only" aria-label={`Delete pin ${p.id}`} onClick={() => removePin(p.id)}>
                 <Trash2 className="icon sm" />
               </button>
@@ -1072,7 +1192,7 @@ function BehaviourPanel({ part, change }: { part: CustomPart; change(p: CustomPa
     const next = { ...rec };
     for (const [i, { key, label, role }] of fields.entries()) {
       if (next[key] && pins.some((p) => p.id === next[key])) continue;
-      const id = uniqueId(pins.map((p) => p.id), key.toUpperCase()).replace(/-1$/, '').replace('-', '');
+      const id = pinId(pins.map((p) => p.id), key.toUpperCase(), true);
       pins.push({ id, name: label, role, position: [-part.dimensions[0] / 2, 2, (i - (fields.length - 1) / 2) * 2.54] });
       next[key] = id;
     }
@@ -1141,6 +1261,12 @@ function BehaviourPanel({ part, change }: { part: CustomPart; change(p: CustomPa
         <label className="check pc-check">
           <input type="checkbox" checked={!!b.latching} onChange={(e) => change({ ...part, behaviour: { ...b, latching: e.target.checked } })} />
           Stays on or off when pressed (a switch, not a button)
+        </label>
+      )}
+      {b.model === 'digital-sensor' && (
+        <label className="check pc-check">
+          <input type="checkbox" checked={!!b.activeHigh} onChange={(e) => change({ ...part, behaviour: e.target.checked ? { ...b, activeHigh: true } : (({ activeHigh: _a, ...rest }) => rest)(b) })} data-testid="pc-active-high" />
+          OUT goes HIGH when it detects (active high). Off: OUT goes LOW, as on most sensor boards.
         </label>
       )}
       {(b.model === 'digital-sensor' || b.model === 'analog-sensor') && (

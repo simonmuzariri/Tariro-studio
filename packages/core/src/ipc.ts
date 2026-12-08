@@ -323,6 +323,18 @@ type Listener<E extends EventChannel> = (payload: EventPayload<E>) => void;
 export type Unsubscribe = () => void;
 
 /** The API the preload exposes on `window.studio`. */
+/** A project kept inside the app (Android, browser). */
+export interface StoredProject {
+  path: string;
+  id: string;
+  name: string;
+  modifiedAt: string;
+  /** Bytes of the project file, and of its saved history. */
+  bytes: number;
+  historyBytes: number;
+  versions: number;
+}
+
 export interface StudioBridge {
   app: {
     version(): Promise<string>;
@@ -354,6 +366,13 @@ export interface StudioBridge {
     /** Print the report page to a PDF (9c). */
     exportReport(html: string, fileName: string): Promise<{ path: string } | { error: string } | null>;
     onOpenRequest(cb: Listener<'project:open-request'>): Unsubscribe;
+    /**
+     * The projects kept inside the app (the Android app and the browser, which have no files of their
+     * own to manage). Absent on the desktop, where projects are files the learner keeps where they like.
+     */
+    stored?(): Promise<StoredProject[]>;
+    /** Delete a project kept inside the app, with its saved history and any autosave of it. */
+    remove?(path: string): Promise<{ ok: true } | { error: string }>;
   };
   window: {
     setDirty(dirty: boolean): Promise<boolean>;

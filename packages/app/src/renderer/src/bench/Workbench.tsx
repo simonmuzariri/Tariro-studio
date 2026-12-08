@@ -67,6 +67,8 @@ import {
   BEHAVIOUR_NAMES,
   compareVersions,
   MAX_PROJECT_PARTS_CHARS,
+  occupiedHoles,
+  plugHoles,
   partsSize,
   type CustomPart,
   fixtureConn,
@@ -502,6 +504,8 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
         fixtures: () => scene.current?.fixtureList(),
         /** What the simulator says a part is doing (a learner's part included). */
         simPart: (id: string) => live.current.sim.state.parts[id],
+        /** Where a kit is shown (a part in the breadboard, or fastened to another, is not at its own x and z). */
+        fixtureShown: (id: string) => scene.current?.fixtureWorld(id),
         screenOfFixture: (id: string) => scene.current?.screenOfFixture(id),
         armPose: (id: string) => scene.current?.armPose(id),
         screenOfChannel: (ch: number) => scene.current?.screenOfChannel(ch),
@@ -838,7 +842,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
   const removeFixture = (id: string) => {
     // Its wires come off with it.
     const l = live.current.layout;
-    const left = (l.fixtures ?? []).filter((f) => f.id !== id);
+    const left = (l.fixtures ?? []).filter((f) => f.id !== id).map((f) => (f.attachedTo?.fixture === id ? (({ attachedTo: _a, ...rest }) => rest)(f) : f));
     // A part of the learner's that nothing on the bench uses any more leaves the project (it stays in their library).
     const defs = (l.customParts ?? []).filter((d) => left.some((f) => f.kind === 'custom' && f.part === d.id));
     const rest = { ...l };
@@ -875,6 +879,53 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
     requestAnimationFrame(() => scene.current?.resetView());
     setNotice(def.pins.length ? `${def.name} is on the bench. Wire its pins with the Wire tool (W): ${def.pins.map((p) => p.id).join(', ')}.` : `${def.name} is on the bench.`);
   };
+  /** Push a learner's part's legs into the breadboard, its first leg in `first` (a hole such as "bb:e10"). */
+  const plugCustom = (id: string, first: string) => {
+    const l = live.current.layout;
+    const f = (l.fixtures ?? []).find((x) => x.id === id);
+    const def = f && customPartOf(l, f);
+    if (!f || !def?.plug) return;
+    const holes = plugHoles(def, first, columnsOf(l));
+    if (!holes) return setNotice(`${def.name} has ${def.plug.pins.length} legs: from there the last would hang off the breadboard. Choose a column further left.`);
+    const taken = occupiedHoles(l, id);
+    const clash = holes.find((h) => taken.has(h));
+    if (clash) return setNotice(`Hole ${clash.slice(3)} already has something in it. Choose another place.`);
+    const rest = { ...f, holes };
+    delete rest.attachedTo;
+    update({ ...l, breadboard: true, fixtures: (l.fixtures ?? []).map((x) => (x.id === id ? rest : x)) });
+    setNotice(`${def.name} is in the breadboard: ${def.plug.pins.map((p, i) => `${p} in ${holes[i]!.slice(3)}`).join(', ')}. Wire to those columns.`);
+  };
+  /** The other parts (and their attachment points) a part can be fastened to: not itself, and not one fastened to it. */
+  const fastenTargets = (id: string) => {
+    const l = live.current.layout;
+    const all = l.fixtures ?? [];
+    const leadsTo = (from: string, to: string): boolean => {
+      for (let at = all.find((x) => x.id === from), n = 0; at?.attachedTo && n < 30; at = all.find((x) => x.id === at!.attachedTo!.fixture), n++) if (at.attachedTo.fixture === to) return true;
+      return false;
+    };
+    return all
+      .filter((f) => f.kind === 'custom' && f.id !== id && !leadsTo(f.id, id))
+      .flatMap((f) => (customPartOf(l, f)?.mounts ?? []).map((m) => ({ fixture: f.id, mount: m.id, label: `${customPartOf(l, f)!.name} (${f.id}): ${m.name}` })));
+  };
+  /** Take a part out of the breadboard, or unfasten it: it stays where it is shown. */
+  const dropFixtureField = (id: string, field: 'holes' | 'attachedTo') => {
+    const l = live.current.layout;
+    const shown = scene.current?.fixtureShownAt(id);
+    update({
+      ...l,
+      fixtures: (l.fixtures ?? []).map((x) => {
+        if (x.id !== id) return x;
+        const rest = { ...x, ...(shown ? { x: shown.x, z: shown.z } : {}) };
+        delete rest[field];
+        return rest;
+      }),
+    });
+  };
+  const fastenCustom = (id: string, to: { fixture: string; mount: string; own: string }) => {
+    const l = live.current.layout;
+    update({ ...l, fixtures: (l.fixtures ?? []).map((x) => (x.id === id ? (({ holes: _h, ...rest }) => ({ ...rest, attachedTo: to }))(x) : x)) });
+    setNotice('Fastened. It moves with the part it is fastened to; drag it away to take it off.');
+  };
   /** A part changed in the Part Creator: the project takes the new version. */
   const updateCustom = (def: CustomPart) => {
     const l = live.current.layout;
@@ -886,7 +937,18 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
       const kit = parseFixtureConn(end);
       return !kit || !users.has(kit.fixtureId) || pinsNow.has(kit.pin);
     }));
-    update({ ...withDefinition(l, def), wires });
+    // Legs and attachment points the new version no longer has: pulled out, unfastened.
+    const mountsOf = (fid: string) => {
+      const x = (l.fixtures ?? []).find((q) => q.id === fid);
+      return x?.part === def.id ? def.mounts : x && x.kind === 'custom' ? (customPartOf(l, x)?.mounts ?? []) : [];
+    };
+    const fixturesNow = (l.fixtures ?? []).map((f) => {
+      const g = { ...f };
+      if (users.has(f.id) && g.holes && g.holes.length !== (def.plug?.pins.length ?? 0)) delete g.holes;
+      if (g.attachedTo && (!mountsOf(g.attachedTo.fixture).some((m) => m.id === g.attachedTo!.mount) || (users.has(f.id) && !def.mounts.some((m) => m.id === g.attachedTo!.own)))) delete g.attachedTo;
+      return g;
+    });
+    update({ ...withDefinition(l, def), wires, fixtures: fixturesNow });
     setCreator(null);
     setNotice(`${def.name} on the bench is now version ${def.version}.${wires.length < l.wires.length ? ' Wires to pins it no longer has came off.' : ''}`);
   };
@@ -1652,6 +1714,24 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
                 onEdit={() => setCreator({ initial: customPartOf(layout, fixture)!, editing: true })}
                 newer={library.find((e) => e.part.id === fixture.part && compareVersions(e.part.version, customPartOf(layout, fixture)!.version) > 0)?.part}
                 onUpdate={updateCustom}
+                plug={
+                  customPartOf(layout, fixture)!.plug
+                    ? {
+                        holes: fixture.holes,
+                        cols: breadboardCols,
+                        breadboard: showsBreadboard(layout),
+                        onPlug: (first) => plugCustom(fixture.id, first),
+                        onUnplug: () => dropFixtureField(fixture.id, 'holes'),
+                      }
+                    : undefined
+                }
+                fasten={{
+                  attachedTo: fixture.attachedTo,
+                  targets: fastenTargets(fixture.id),
+                  onFasten: (to) => fastenCustom(fixture.id, to),
+                  onUnfasten: () => dropFixtureField(fixture.id, 'attachedTo'),
+                }}
+                disabled={sim.running}
               />
             )}
             {fixture.kind !== 'servo-arm' && !(fixture.kind === 'servo' && fixture.lead) && fixturePins(layout, fixture).length > 0 && (
@@ -1771,7 +1851,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
                 );
               })}
             <div className="bench-actions">
-              <button type="button" className="btn small" onClick={() => patchFixture(fixture.id, { turn: ((fixture.turn + 45 + 180) % 360) - 180 })} data-keys="R" data-testid="bench-kit-turn">
+              <button type="button" className="btn small" onClick={() => patchFixture(fixture.id, { turn: ((fixture.turn + 45 + 180) % 360) - 180 })} disabled={!!fixture.holes?.length} data-tip={fixture.holes?.length ? 'In the breadboard it lies along its row: pull it out to turn it' : undefined} data-keys="R" data-testid="bench-kit-turn">
                 <RotateCw className="icon sm" />
                 Turn 45°
               </button>
@@ -2022,7 +2102,21 @@ function customHelp(def: CustomPart | undefined): string {
 }
 
 /** A learner's part on the bench: work its input while the program runs, its readings, its properties, and editing it. */
-function CustomPartPanel({ def, id, sim, onEdit, newer, onUpdate }: { def: CustomPart; id: string; sim: Simulation; onEdit(): void; newer: CustomPart | undefined; onUpdate(def: CustomPart): void }) {
+interface PlugProps {
+  holes: string[] | undefined;
+  cols: number;
+  breadboard: boolean;
+  onPlug(first: string): void;
+  onUnplug(): void;
+}
+interface FastenProps {
+  attachedTo: { fixture: string; mount: string; own: string } | undefined;
+  targets: Array<{ fixture: string; mount: string; label: string }>;
+  onFasten(to: { fixture: string; mount: string; own: string }): void;
+  onUnfasten(): void;
+}
+
+function CustomPartPanel({ def, id, sim, onEdit, newer, onUpdate, plug, fasten, disabled }: { def: CustomPart; id: string; sim: Simulation; onEdit(): void; newer: CustomPart | undefined; onUpdate(def: CustomPart): void; plug: PlugProps | undefined; fasten: FastenProps; disabled: boolean }) {
   const control = customControl(def);
   const input = sim.state.parts[id]?.input ?? (control === 'detect' ? 1 : control === 'level' ? 0.5 : 0);
   const what = 'what' in def.behaviour && def.behaviour.what ? def.behaviour.what : undefined;
@@ -2074,6 +2168,8 @@ function CustomPartPanel({ def, id, sim, onEdit, newer, onUpdate }: { def: Custo
           ))}
         </ul>
       )}
+      {plug && <PlugControl def={def} plug={plug} disabled={disabled} />}
+      {def.mounts.length > 0 && <FastenControl def={def} fasten={fasten} disabled={disabled} />}
       <div className="bench-actions">
         <button type="button" className="btn small" onClick={onEdit} disabled={sim.running} data-tip="Change it in the Part Creator: every copy on this bench follows" data-testid="bench-custom-edit">
           Edit part
@@ -2293,3 +2389,105 @@ function Orientation({ turn, onTurn, disabled, turnTestId, what }: { turn: numbe
   );
 }
 
+
+/** A part with breadboard legs: push it in at a row and column, or pull it out. */
+function PlugControl({ def, plug, disabled }: { def: CustomPart; plug: PlugProps; disabled: boolean }) {
+  const legs = def.plug?.pins.length ?? 0;
+  const [row, setRow] = useState(plug.holes?.[0]?.[3] ?? 'e');
+  const [col, setCol] = useState(Number(plug.holes?.[0]?.slice(4) ?? 10));
+  if (plug.holes?.length)
+    return (
+      <div className="bench-field" data-testid="bench-custom-plugged">
+        <span>
+          In the breadboard, {plug.holes[0]!.slice(3)} to {plug.holes.at(-1)!.slice(3)}
+        </span>
+        <button type="button" className="btn small" onClick={plug.onUnplug} disabled={disabled} data-testid="bench-custom-unplug">
+          Pull it out
+        </button>
+      </div>
+    );
+  return (
+    <div className="bench-field" data-testid="bench-custom-plug">
+      <span>
+        {legs} leg{legs === 1 ? '' : 's'} for the breadboard ({def.plug!.pins.join(', ')})
+      </span>
+      <div className="bench-plug-row">
+        <label>
+          Row
+          <select value={row} onChange={(e) => setRow(e.target.value)} disabled={disabled} data-testid="bench-custom-plug-row">
+            {'abcdefghij'.split('').map((r) => (
+              <option key={r} value={r}>
+                {r}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Column
+          <input type="number" min={1} max={Math.max(1, plug.cols - legs + 1)} value={col} onChange={(e) => Number.isFinite(e.target.valueAsNumber) && setCol(Math.round(e.target.valueAsNumber))} disabled={disabled} data-testid="bench-custom-plug-col" />
+        </label>
+        <button type="button" className="btn small" onClick={() => plug.onPlug(`bb:${row}${col}`)} disabled={disabled} data-tip={plug.breadboard ? 'Push its legs into the breadboard there' : 'Puts the breadboard on the bench too'} data-testid="bench-custom-plug-in">
+          Push in
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Fasten a part to another by their attachment points, or take it off. */
+function FastenControl({ def, fasten, disabled }: { def: CustomPart; fasten: FastenProps; disabled: boolean }) {
+  const [target, setTarget] = useState('');
+  const [own, setOwn] = useState(def.mounts[0]!.id);
+  if (fasten.attachedTo) {
+    const t = fasten.targets.find((x) => x.fixture === fasten.attachedTo!.fixture && x.mount === fasten.attachedTo!.mount);
+    return (
+      <div className="bench-field" data-testid="bench-custom-fastened">
+        <span>
+          Its {def.mounts.find((m) => m.id === fasten.attachedTo!.own)?.name ?? 'point'} is fastened to {t?.label ?? 'another part'}
+        </span>
+        <button type="button" className="btn small" onClick={fasten.onUnfasten} disabled={disabled} data-testid="bench-custom-unfasten">
+          Unfasten
+        </button>
+      </div>
+    );
+  }
+  if (!fasten.targets.length) return <p className="bench-muted">Put another part with attachment points on the bench to fasten this one to it.</p>;
+  return (
+    <div className="bench-field" data-testid="bench-custom-fasten">
+      <span>Fasten it to another part</span>
+      <label>
+        Its point
+        <select value={own} onChange={(e) => setOwn(e.target.value)} disabled={disabled} data-testid="bench-custom-fasten-own">
+          {def.mounts.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        To
+        <select value={target} onChange={(e) => setTarget(e.target.value)} disabled={disabled} data-testid="bench-custom-fasten-target">
+          <option value="">Choose a point</option>
+          {fasten.targets.map((t) => (
+            <option key={`${t.fixture}/${t.mount}`} value={`${t.fixture}/${t.mount}`}>
+              {t.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <button
+        type="button"
+        className="btn small"
+        disabled={disabled || !target}
+        onClick={() => {
+          const [fixture, mount] = target.split('/') as [string, string];
+          fasten.onFasten({ fixture, mount, own });
+        }}
+        data-testid="bench-custom-fasten-go"
+      >
+        Fasten
+      </button>
+    </div>
+  );
+}
