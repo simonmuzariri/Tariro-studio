@@ -212,7 +212,7 @@ const pcaJoint = (j: string, channel: string, min: number, max: number, home: nu
 const armPca: ExampleProject = {
   name: 'arm-pca9685',
   title: 'Servo Mini Arm on a PCA9685',
-  description: 'A Malkon One drives the four-servo Mini Arm through a PCA9685 servo driver (channels 0 to 3, over I²C on A4 and A5), with a 4 × AA battery pack wired to its V+ screw terminal. It picks up on the left and puts down on the right.',
+  description: 'A Malkon One drives the four-servo Mini Arm through a PCA9685 servo driver (channels 0 to 3, over I²C on A4 and A5), with a 4 × AA battery pack wired to its V+ screw terminal. It picks up the orange block on the left, puts it down on the right, then carries it back.',
   kit: 'Robotics',
   boards: ['malkon-one', 'arduino-uno', 'arduino-mega', 'malkon-esp32s3'],
   workspace: workspace([
@@ -225,13 +225,28 @@ const armPca: ExampleProject = {
       block('arm_speed', { inputs: { SPEED: n(60) } }),
       forever(
         block('arm_home'),
+        // Left to right…
         grip('OPEN'),
-        pose(40, 120, 60, 90), // reach down on the left
+        pose(40, 150, 130, 90), // reach down to the block on the left (the jaws at table height)
         grip('CLOSE'),
-        pose(40, 80, 100, 90), // lift
-        pose(140, 80, 100, 90), // swing to the right
-        pose(140, 120, 60, 90), // lower
+        wait(0.5), // give the gripper time to close on the block
+        pose(40, 90, 110, 90), // lift
+        pose(140, 90, 110, 90), // swing to the right
+        pose(140, 150, 130, 90), // lower it to the table
         grip('OPEN'),
+        wait(0.5), // and to let go
+        pose(140, 90, 110, 90), // up and away
+        wait(1),
+        // …and back again.
+        pose(140, 150, 130, 90),
+        grip('CLOSE'),
+        wait(0.5), // give the gripper time to close on the block
+        pose(140, 90, 110, 90),
+        pose(40, 90, 110, 90),
+        pose(40, 150, 130, 90),
+        grip('OPEN'),
+        wait(0.5),
+        pose(40, 90, 110, 90),
         wait(1),
       ),
     ),
@@ -254,6 +269,8 @@ const armPca: ExampleProject = {
       { id: 'pca-1', kind: 'pca9685', x: 150, z: 130, turn: 0 },
       { id: 'bat-1', kind: 'battery-pack', x: 150, z: 230, turn: 0 },
       { id: 'arm-1', kind: 'servo-arm', x: 260, z: -40, turn: 0, joints: PCA_ARM_JOINTS },
+      // The block to pick up, right under the gripper's reach on the left (base 40°, shoulder 150°, elbow 130°).
+      { id: 'block-1', kind: 'block', x: 203, z: -109, turn: 0 },
     ],
   },
 };

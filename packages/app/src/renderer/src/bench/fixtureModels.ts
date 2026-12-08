@@ -33,7 +33,17 @@ export interface FixtureView {
   setAngle?(angle: number): void;
   /** The arm: show only the parts fitted so far. */
   setParts?(parts: readonly ArmPart[]): void;
+  /** The arm: the point between its gripper's jaws (world mm), and whether the gripper is closed. Undefined until loaded. */
+  grasp?(): { at: THREE.Vector3; closed: boolean } | undefined;
+  /** The arm: while it holds a block, the jaws stop at the block's sides (the servo stalls there). */
+  setGripStop?(deg: number | undefined): void;
 }
+
+/** The gripper servo angle at which the jaws touch the sides of a held block. */
+export const BLOCK_GRIP_DEG = 100;
+
+/** The block the arm picks up: its edge (mm). It stands on the table, its origin at the middle of its underside. */
+export const BLOCK_SIZE = 16;
 
 /** The model's nodes for each of the arm's parts (the base plate is loaded on its own). */
 const PART_NODES: Record<ArmPart, string[]> = {
@@ -200,10 +210,11 @@ export function buildFixture(kind: Fixture['kind'], onReady: () => void, onError
     }
   };
   let pending: Record<ArmJointName, number> | undefined;
+  let gripStop: number | undefined;
 
   const apply = (pose: Record<ArmJointName, number>) => {
     for (const [name, nodes] of Object.entries(JOINT_NODES) as Array<[ArmJointName, string[]]>) {
-      const servo = Math.min(Math.max(pose[name], 0), 180);
+      const servo = Math.min(Math.max(name === 'gripper' && gripStop !== undefined ? Math.max(pose[name], gripStop) : pose[name], 0), 180);
       // The jaws open outwards from closed (see GRIPPER_*); the other joints turn with the servo, 90° straight.
       const deg = name === 'gripper' ? -Math.min(Math.max(servo - GRIPPER_CLOSED_DEG, 0), GRIPPER_OPEN_DEG - GRIPPER_CLOSED_DEG) : servo - 90;
       for (const n of nodes) {
@@ -223,6 +234,19 @@ export function buildFixture(kind: Fixture['kind'], onReady: () => void, onError
       if (lead) lead.visible = !!loose[name];
     }
   };
+  if (kind === 'block') {
+    // A wooden toy block, painted orange, with softened edges (an inset darker frame on each face).
+    const s = BLOCK_SIZE;
+    const cube = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), new THREE.MeshStandardMaterial({ color: 0xff7a1a, roughness: 0.55 }));
+    cube.position.y = s / 2;
+    cube.castShadow = cube.receiveShadow = true;
+    group.add(cube);
+    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(cube.geometry), new THREE.LineBasicMaterial({ color: 0xa8460a }));
+    edges.position.y = s / 2;
+    group.add(edges);
+    queueMicrotask(onReady);
+    return { group };
+  }
   if (kind === 'battery-pack') {
     group.add(batteryPack());
     queueMicrotask(onReady);
@@ -302,6 +326,22 @@ export function buildFixture(kind: Fixture['kind'], onReady: () => void, onError
           setParts(parts: readonly ArmPart[]) {
             fitted = parts;
             showParts();
+          },
+          setGripStop(deg: number | undefined) {
+            if (gripStop === deg) return;
+            gripStop = deg;
+            if (pending) apply(pending);
+          },
+          grasp() {
+            // Between the jaws: the middle of both jaws' meshes, near their tips.
+            const jaws = JOINT_NODES.gripper.map((n) => joints.get(n)?.node).filter((n): n is THREE.Object3D => !!n);
+            if (jaws.length < 2) return undefined;
+            group.updateWorldMatrix(true, true);
+            const box = new THREE.Box3();
+            for (const j of jaws) box.expandByObject(j);
+            const at = box.getCenter(new THREE.Vector3());
+            const closed = (pending?.gripper ?? 120) <= GRIPPER_CLOSED_DEG + 8;
+            return { at, closed };
           },
           leadExits() {
             if (servos.size < 4) return undefined;

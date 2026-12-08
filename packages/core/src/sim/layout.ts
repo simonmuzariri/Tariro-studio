@@ -163,7 +163,7 @@ const ArmJoint = z.object({ pin: z.string().regex(/^(A?\d{1,2}|ch(\d|1[0-5])(@[a
  */
 export const FixtureSchema = z.object({
   id: z.string().regex(/^[a-z0-9-]{1,40}$/),
-  kind: z.enum(['servo-arm', 'pca9685', 'battery-pack', 'servo']),
+  kind: z.enum(['servo-arm', 'pca9685', 'battery-pack', 'servo', 'block']),
   x: z.number().min(-1500).max(1500),
   z: z.number().min(-1500).max(1500),
   turn: z.number().min(-360).max(360),
@@ -206,6 +206,8 @@ export const FIXTURE_SIZE: Record<Fixture['kind'], { w: number; d: number }> = {
   'servo-arm': { w: 210, d: 210 },
   pca9685: { w: 63, d: 26 },
   'battery-pack': { w: 62, d: 58 },
+  /** A 20 mm cube for the arm to pick up. */
+  block: { w: 20, d: 20 },
   servo: { w: 33, d: 13 },
 };
 
@@ -217,6 +219,7 @@ export const FIXTURE_SIZE: Record<Fixture['kind'], { w: number; d: number }> = {
 export const FIXTURE_PINS: Record<Fixture['kind'], string[]> = {
   pca9685: ['GND', 'OE', 'SCL', 'SDA', 'VCC', 'VP', 'TG', 'TV'],
   'battery-pack': ['P', 'N'],
+  block: [],
   // The arm: the three sockets of each servo's plug (B base, H shoulder, E elbow, R gripper), for jumper wires while it is not on a PCA9685.
   'servo-arm': ['BG', 'BV', 'BS', 'HG', 'HV', 'HS', 'EG', 'EV', 'ES', 'RG', 'RV', 'RS'],
   // A servo on its own: the three sockets of its plug, for jumper wires while it is not on a PCA9685.

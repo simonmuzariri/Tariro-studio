@@ -59,6 +59,51 @@ const pedestrianCrossing: ExampleProject = {
   ),
 };
 
+/**
+ * Starter kit: the traffic light module on its own, laid out on the workbench: G, Y and R to pins
+ * 12, 11 and 10 and GND to GND (the module has a resistor for each LED on it already). It runs
+ * green, yellow, red, then red and yellow together, as at a real junction.
+ */
+const trafficLight: ExampleProject = {
+  name: 'traffic-light',
+  title: 'Traffic light',
+  description: 'The traffic light module runs like a real one: green for 3 seconds, yellow for 1, red for 3, then red and yellow together before green again.',
+  kit: 'Starter',
+  boards: ['malkon-one', 'arduino-uno'],
+  extensions: ['actuators'],
+  layout: {
+    version: 1,
+    board: true,
+    breadboard: true,
+    // In the front half of the breadboard (row g), so the module stands clear of the board behind.
+    parts: [{ id: 'light', kind: 'traffic-light', row: 6, col: 14, rotation: 0 }],
+    wires: [
+      { id: 'w-g', from: 'bb:j14', to: 'pin:12', colour: '#43a047' },
+      { id: 'w-y', from: 'bb:j15', to: 'pin:11', colour: '#fdd835' },
+      { id: 'w-r', from: 'bb:j16', to: 'pin:10', colour: '#e53935' },
+      { id: 'w-gnd', from: 'bb:j17', to: 'pin:GND', colour: '#212121' },
+    ],
+  },
+  workspace: workspace([
+    program(
+      forever(
+        light('GREEN'),
+        println(t('Green: go')),
+        wait(3),
+        light('YELLOW'),
+        println(t('Yellow: get ready to stop')),
+        wait(1),
+        light('RED'),
+        println(t('Red: stop')),
+        wait(3),
+        light('RED_YELLOW'),
+        println(t('Red and yellow: get ready to go')),
+        wait(1),
+      ),
+    ),
+  ]),
+};
+
 /** Starter kit: potentiometer, LDR, soil, water level, rain, IR and sound sensors. */
 const sensorReport: ExampleProject = {
   name: 'sensor-report',
@@ -331,6 +376,7 @@ const wifiHello: ExampleProject = {
 };
 
 export const KIT_EXAMPLES: ExampleProject[] = [
+  trafficLight,
   pedestrianCrossing,
   sensorReport,
   soilMoisture,

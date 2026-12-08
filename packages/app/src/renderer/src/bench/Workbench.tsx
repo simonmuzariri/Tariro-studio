@@ -185,12 +185,14 @@ const KITS: Array<[Fixture['kind'], IconType, string]> = [
   ['servo-arm', Bot, 'Servo arm'],
   ['pca9685', CircuitBoard, 'PCA9685 driver'],
   ['battery-pack', Zap, 'Battery pack (4 × AA)'],
+  ['block', Box, 'Block to pick up'],
 ];
 const KIT_TIPS: Record<Fixture['kind'], string> = {
   'servo-arm': 'Add the Servo Mini Arm already built (its servos not plugged in yet)',
   pca9685: 'Add a PCA9685 16-channel servo driver board, to wire to the board with the Wire tool',
   'battery-pack': 'Add a 4 × AA battery pack (6 V), to wire to the PCA9685’s V+ screw terminal',
   servo: 'Add a servo (MG90S): drag its plug onto a PCA9685, or wire its plug to the board',
+  block: 'Add a 20 mm block: the servo arm can pick it up with its gripper and put it down',
 };
 /** A servo arm with nothing plugged in yet, every joint at 90°. */
 const UNPLUGGED: NonNullable<Fixture['joints']> = { base: { pin: '', angle: 90 }, shoulder: { pin: '', angle: 90 }, elbow: { pin: '', angle: 90 }, gripper: { pin: '', angle: 90 } };
@@ -475,6 +477,9 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
         screenOfBreadboard: () => scene.current?.screenOfBreadboard(),
         screenOfWire: (id: string) => scene.current?.screenOfWire(id),
         layout: () => scene.current?.currentLayout(),
+        armGrasp: (id: string) => scene.current?.armGrasp(id),
+        armGraspAt: (id: string, pose: Record<'base' | 'shoulder' | 'elbow' | 'gripper', number>) => scene.current?.armGraspAt(id, pose),
+        blockPosition: (id: string) => scene.current?.blockPosition(id),
         wheelTurns: (id: string) => scene.current?.wheelTurns(id),
         carPosition: () => scene.current?.carPosition(),
         carSonarCm: () => scene.current?.carSonarCm(),

@@ -88,7 +88,7 @@ import { buildColourSensor, buildLcd, buildPump, buildSoilPot, type PumpModule }
 import { buildBoardModel } from './boardModels';
 import { buildArduinoBoard } from './arduinoModel';
 import { buildSmrsBoard } from './smrsModel';
-import { armPartOf, buildFixture, KIT_PINS, PCA_GEOMETRY, type FixtureView } from './fixtureModels';
+import { armPartOf, BLOCK_GRIP_DEG, BLOCK_SIZE, buildFixture, KIT_PINS, PCA_GEOMETRY, type FixtureView } from './fixtureModels';
 import { buildWorkbench } from './workbenchModel';
 
 export type BenchMode = { kind: 'select' } | { kind: 'place'; part: PlaceableKind } | { kind: 'wire'; colour: string } | { kind: 'probe' } | { kind: 'plug'; armId: string; joint: LeadName };
@@ -293,6 +293,10 @@ export class BenchScene {
   private chassis: ChassisView | undefined;
   /** Water pumps on the bench, and the plant pots their hoses can water. */
   private readonly pumps = new Map<string, PumpModule>();
+  /** Blocks the arm can pick up: where each is now, which arm holds it, and each gripper's last state. */
+  private readonly blockAt = new Map<string, THREE.Vector3>();
+  private readonly blockHeld = new Map<string, string>();
+  private readonly lastGrasp = new Map<string, { at: THREE.Vector3; closed: boolean }>();
   private readonly soilPots = new Map<string, THREE.Object3D>();
   private modelFailed = false;
   private views = new Map<string, PartView>();
@@ -611,7 +615,8 @@ export class BenchScene {
 
   private placeFixtures(): void {
     for (const { f, view } of this.fixtures.values()) {
-      view.group.position.set(f.x, 0, f.z);
+      if (f.kind === 'block' && this.running && this.blockAt.has(f.id)) view.group.position.copy(this.blockAt.get(f.id)!);
+      else view.group.position.set(f.x, 0, f.z);
       view.group.rotation.y = (f.turn * Math.PI) / 180;
     }
     this.rebuildFixtureWires();
@@ -831,7 +836,93 @@ export class BenchScene {
       this.armPoses.set(f.id, pose);
       view.setPose(pose);
     }
+    this.moveBlocks();
     if (moved) this.rebuildArmCables();
+  }
+
+  /**
+   * Blocks on the table and the arm's gripper: while the program runs, a gripper that closes with a
+   * block between its jaws picks it up and carries it; when it opens, the block drops onto the table
+   * where it is. When the program stops, every block goes back to where it was put.
+   */
+  private moveBlocks(): void {
+    const blocks = [...this.fixtures.values()].filter((x) => x.f.kind === 'block');
+    if (!blocks.length) return;
+    const arms = [...this.fixtures.values()].filter((x) => x.view.grasp);
+    this.fixturesRoot.updateMatrixWorld(true);
+    const grasps = new Map<string, { at: THREE.Vector3; closed: boolean }>();
+    for (const a of arms) {
+      const g = a.view.grasp!();
+      if (g) grasps.set(a.f.id, { at: this.fixturesRoot.worldToLocal(g.at.clone()), closed: g.closed });
+    }
+    for (const b of blocks) {
+      const home = new THREE.Vector3(b.f.x, 0, b.f.z);
+      if (!this.running) {
+        this.blockHeld.delete(b.f.id);
+        this.blockAt.set(b.f.id, home);
+        b.view.group.position.copy(home);
+        continue;
+      }
+      const at = this.blockAt.get(b.f.id) ?? home;
+      const by = this.blockHeld.get(b.f.id);
+      if (by) {
+        const g = grasps.get(by);
+        if (g?.closed) at.set(g.at.x, Math.max(g.at.y - BLOCK_SIZE / 2, 0), g.at.z);
+        else {
+          // Let go: it drops straight down onto the table, under the jaws.
+          this.blockHeld.delete(b.f.id);
+          if (g) at.set(g.at.x, 0, g.at.z);
+          else at.y = 0;
+        }
+      } else
+        for (const [armId, g] of grasps) {
+          const before = this.lastGrasp.get(armId);
+          const centre = at.clone().add(new THREE.Vector3(0, BLOCK_SIZE / 2, 0));
+          // Closed since the last update, with the block between its jaws then or now (updates can
+          // be far apart while the computer is busy: the arm may already be lifting).
+          const near = [g.at, ...(before ? [before.at] : [])].some((p) => p.distanceTo(centre) < BLOCK_SIZE * 1.4);
+          if (g.closed && !(before?.closed ?? false) && near) {
+            this.blockHeld.set(b.f.id, armId);
+            at.set(g.at.x, Math.max(g.at.y - BLOCK_SIZE / 2, 0), g.at.z);
+            break;
+          }
+        }
+      this.blockAt.set(b.f.id, at);
+      b.view.group.position.copy(at);
+    }
+    for (const [armId, g] of grasps) this.lastGrasp.set(armId, g);
+    // A held block keeps the jaws from closing further than its sides.
+    for (const a of arms) a.view.setGripStop?.([...this.blockHeld.values()].includes(a.f.id) ? BLOCK_GRIP_DEG : undefined);
+  }
+
+  /** Where an arm's gripper is now, on the table (mm), and whether it is closed (for tests and tuning). */
+  armGrasp(id: string): { x: number; y: number; z: number; closed: boolean } | undefined {
+    const a = this.fixtures.get(id);
+    const g = a?.view.grasp?.();
+    if (!g) return undefined;
+    this.fixturesRoot.updateMatrixWorld(true);
+    const p = this.fixturesRoot.worldToLocal(g.at.clone());
+    return { x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10, z: Math.round(p.z * 10) / 10, closed: g.closed };
+  }
+
+  /** Where an arm's gripper would be with its servos at `pose` (for tests and tuning); the arm goes back afterwards. */
+  armGraspAt(id: string, pose: Record<ArmJointName, number>): { x: number; y: number; z: number } | undefined {
+    const a = this.fixtures.get(id);
+    if (!a?.view.setPose || !a.view.grasp) return undefined;
+    a.view.setPose(pose);
+    this.fixturesRoot.updateMatrixWorld(true);
+    const g = a.view.grasp();
+    const back = this.armPoses.get(id);
+    if (back) a.view.setPose(back);
+    if (!g) return undefined;
+    const p = this.fixturesRoot.worldToLocal(g.at.clone());
+    return { x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z) };
+  }
+
+  /** Where a block is now (for tests). */
+  blockPosition(id: string): { x: number; y: number; z: number; held: boolean } | undefined {
+    const p = this.blockAt.get(id) ?? (this.fixtures.get(id) ? new THREE.Vector3(this.fixtures.get(id)!.f.x, 0, this.fixtures.get(id)!.f.z) : undefined);
+    return p ? { x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z), held: this.blockHeld.has(id) } : undefined;
   }
 
   /** Where each arm's servos point now (for tests). */
