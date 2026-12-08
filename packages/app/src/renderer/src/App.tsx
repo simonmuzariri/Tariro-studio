@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { SendToBoard } from './hardware/SendToBoard';
 import { Blocks, Box, Brain, ScanEye, Camera, ChevronDown, Drone, Home, Menu, Mic, Play, CircleX, Code, Copy, FileCode2, GraduationCap, Languages, Minus, Moon, Octagon, Palette, Pencil, Square, Sun, Upload, TriangleAlert, Usb, X, Zap } from './ui/icons';
 import {
@@ -73,6 +73,14 @@ import { useProject } from './project/useProject';
 import { ProjectsDialog } from './project/ProjectsDialog';
 import { onMobilePlatform, usePhoneLayout } from './ui/phone';
 import { ExtensionLibrary } from './project/ExtensionLibrary';
+import { OnlineButton } from './online/OnlinePanel';
+import { lesson } from './online/lesson';
+import { linkClassCode } from './online/api';
+
+// Tariro Online's screens load only when the web app is served by a Tariro server and they are opened.
+const OnlinePanel = lazy(() => import('./online/OnlinePanel').then((m) => ({ default: m.OnlinePanel })));
+const AgentPanel = lazy(() => import('./online/AgentPanel').then((m) => ({ default: m.AgentPanel })));
+const LiveLayer = lazy(() => import('./online/LiveBar').then((m) => ({ default: m.LiveLayer })));
 
 const EMPTY_WORKSPACE = {};
 
@@ -191,6 +199,10 @@ export function App() {
   const [historyOpen, setHistoryOpen] = useState(false);
   /** The projects kept inside the app (Android and browser): open or delete them. */
   const [projectsOpen, setProjectsOpen] = useState(false);
+  /** Tariro Online: its panel (opened by a class link too), and the code agent beside the editor. */
+  const liveRole = useSyncExternalStore(lesson.subscribe, () => lesson.get().role);
+  const [onlineOpen, setOnlineOpen] = useState(() => !!linkClassCode);
+  const [agentOpen, setAgentOpen] = useState(false);
   const [reportNote, setReportNote] = useState<{ message: string; ok: boolean } | null>(null);
   /** "Why isn't it working?" (8d), when open. */
   const [diagnosing, setDiagnosing] = useState(false);
@@ -318,6 +330,10 @@ export function App() {
     };
   });
   const diagnostics = useMemo(() => (built && built.code === code ? built.diagnostics : []), [built, code]);
+  // Teaching live: the project and what is open go to the class as they change.
+  useEffect(() => {
+    if (liveRole === 'teach') lesson.publish(project, { env, mode, bench });
+  }, [liveRole, project, env, mode, bench]);
 
   /** After a refused live start: what still stops this program from running live. */
   const liveRefusals = useMemo(() => (live.refused && !codeMode ? checkLive(workspace, board, registry) : []), [live.refused, codeMode, workspace, board]);
@@ -524,6 +540,7 @@ export function App() {
           <button type="button" className={`title-btn phone-only${moreOpen ? ' on' : ''}`} onClick={() => setMoreOpen((o) => !o)} aria-expanded={moreOpen} aria-label="More: file, board, connect and modes" data-testid="phone-more">
             <Menu className="icon" />
           </button>
+          <OnlineButton onOpen={() => setOnlineOpen(true)} onAgent={() => setAgentOpen((o) => !o)} agentOpen={agentOpen} />
           <button type="button" className="title-btn" onClick={toggleTheme} aria-label={theme === 'dark' ? 'Switch to the light theme' : 'Switch to the dark theme'} data-tip={theme === 'dark' ? 'Light theme' : 'Dark theme'} data-testid="theme-toggle">
             {theme === 'dark' ? <Sun className="icon" /> : <Moon className="icon" />}
           </button>
@@ -1041,6 +1058,26 @@ export function App() {
             proj.actions.open();
           }}
         />
+      )}
+      {(onlineOpen || agentOpen) && (
+        <Suspense fallback={null}>
+          {onlineOpen && <OnlinePanel project={project} onOpen={(p) => (proj.actions.openProject(p), setOnlineOpen(false))} onClose={() => setOnlineOpen(false)} />}
+          {agentOpen && (
+            <AgentPanel
+              project={project}
+              board={board}
+              code={code}
+              problems={diagnostics.map((d) => `${d.severity} on line ${d.line}: ${d.message}`)}
+              onApply={proj.actions.applyChange}
+              onClose={() => setAgentOpen(false)}
+            />
+          )}
+        </Suspense>
+      )}
+      {liveRole && (
+        <Suspense fallback={null}>
+          <LiveLayer theme={theme} onCopy={(p) => proj.actions.openProject(p, true)} />
+        </Suspense>
       )}
       {projectsOpen && <ProjectsDialog openPath={proj.path} onOpen={(path) => proj.actions.openPath(path)} onClose={() => setProjectsOpen(false)} />}
       {historyOpen && <HistoryDialog projectId={project.id} projectName={project.name} dirty={proj.dirty} onRestore={(at) => void proj.actions.restoreVersion(at)} onClose={() => setHistoryOpen(false)} />}

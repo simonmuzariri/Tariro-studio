@@ -40,7 +40,7 @@ export function SharedLibrary() {
       <section className="sl" aria-label="Shared library" data-testid="shared-library">
         <h3>Share parts with your school or club</h3>
         <p className="pc-muted">
-          A shared library is a small server your school, club or team runs (it comes with Tariro Studio: packages/parts-server). Parts sent to it wait for a moderator before others see them. Nothing leaves this device until you add its address here.
+          A shared library is a small server your school, club or team runs (it comes with Tariro Studio: packages/server). Parts sent to it wait for a moderator before others see them. Nothing leaves this device until you add its address here.
         </p>
         <form
           className="sl-row"

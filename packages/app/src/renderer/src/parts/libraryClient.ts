@@ -1,5 +1,5 @@
 /**
- * The shared parts library (packages/parts-server), as the app talks to it: the address the learner
+ * The shared parts library (packages/server), as the app talks to it: the address the learner
  * chose (Settings: none until they add one, so nothing leaves the device before that), the signed-in
  * session, and one function per thing the app does there. Requests go through the app's bridge
  * (`window.studio.library.request`): the main process on the desktop, the page itself on a phone.

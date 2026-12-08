@@ -1,0 +1,23 @@
+{
+  "name": "@tariro-studio/server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The Tariro server: Tariro Online (accounts, schools, classes, online projects, forum, live classes, the code agent) and the shared parts library. Self-hosted; Node and SQLite.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "tariro-server": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "start": "node dist/cli.js serve"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "@tariro-studio/core": "0.1.0",
+    "ws": "8.23.0"
+  }
+}

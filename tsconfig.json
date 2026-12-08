@@ -8,7 +8,7 @@
       "path": "packages/extensions"
     },
     {
-      "path": "packages/parts-server"
+      "path": "packages/server"
     },
     {
       "path": "packages/app/tsconfig.node.json"

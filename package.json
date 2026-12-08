@@ -9,7 +9,7 @@
     "packages/core",
     "packages/extensions",
     "packages/app",
-    "packages/parts-server"
+    "packages/server"
   ],
   "engines": {
     "node": ">=22"

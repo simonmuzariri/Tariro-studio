@@ -113,6 +113,8 @@ function searchIndex(board: BoardDefinition, extensions: string[], level: Experi
 
 /** The program's workspace (breakpoints belong to it, not to the Stage or Drone workspaces). */
 let mainWorkspace: Blockly.WorkspaceSvg | null = null;
+/** The learner's blocks workspace while it is open (a live class sends where the pointer is on it). */
+export const currentWorkspace = (): Blockly.WorkspaceSvg | null => mainWorkspace;
 let breakpointMenu = false;
 
 /** Right-click a statement block → "Add breakpoint" (Phase 8c). */

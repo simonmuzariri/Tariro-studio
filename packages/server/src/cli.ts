@@ -1,12 +1,16 @@
 #!/usr/bin/env node
 /**
- * The shared parts library, run on a computer of your own:
+ * The Tariro server (Tariro Online and the shared parts library), run on a computer of your own:
  *
- *   tariro-parts-server serve                     start it (PORT, HOST, TARIRO_PARTS_DATA, TARIRO_PARTS_OPEN_SIGNUP)
- *   tariro-parts-server add-account NAME [ROLE]   make an account (member, moderator or admin); the password is
+ *   tariro-server serve                     start it (PORT, HOST, TARIRO_PARTS_DATA, TARIRO_PARTS_OPEN_SIGNUP)
+ *   tariro-server add-account NAME [ROLE]   make an account (member, moderator or admin); the password is
  *                                                 read from TARIRO_PARTS_PASSWORD or asked for, never from the command line
- *   tariro-parts-server set-role NAME ROLE        give or take the moderator or admin role
- *   tariro-parts-server set-password NAME         a new password for an account (it is signed out everywhere)
+ *   tariro-server set-role NAME ROLE        give or take the moderator or admin role
+ *   tariro-server set-password NAME         a new password for an account (it is signed out everywhere)
+ *   tariro-server approve-school NAME [no]  approve (or unapprove) a school's account on Tariro Online
+ *
+ * TARIRO_WEB_ROOT, when set, is the web build (packages/app/out/web), served at / with the API beside it.
+ * ANTHROPIC_API_KEY, with @anthropic-ai/sdk installed beside the server, turns the code agent on.
  *
  * It listens on 127.0.0.1:8787 unless HOST and PORT say otherwise. Put it behind HTTPS (a reverse proxy
  * such as Caddy or nginx) before anyone else's computer talks to it: passwords and session tokens travel in it.
@@ -14,7 +18,8 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
-import { createPartsServer } from './server.js';
+import { createTariroServer } from './onlineRoutes.js';
+import { Online } from './online.js';
 import { Store, type Role } from './store.js';
 
 const dataDir = process.env['TARIRO_PARTS_DATA'] ?? join(process.cwd(), 'parts-data');
@@ -35,8 +40,9 @@ async function password(): Promise<string> {
 if (command === 'serve') {
   const port = Number(process.env['PORT'] ?? 8787);
   const host = process.env['HOST'] ?? '127.0.0.1';
-  const server = createPartsServer({ store, openSignup: process.env['TARIRO_PARTS_OPEN_SIGNUP'] !== '0' });
-  server.listen(port, host, () => console.log(`Tariro shared parts library on http://${host}:${port} (data in ${dataDir})`));
+  const webRoot = process.env['TARIRO_WEB_ROOT'];
+  const { server } = createTariroServer({ store, openSignup: process.env['TARIRO_PARTS_OPEN_SIGNUP'] !== '0', ...(webRoot ? { webRoot } : {}) });
+  server.listen(port, host, () => console.log(`Tariro server on http://${host}:${port} (data in ${dataDir}${webRoot ? `; web app from ${webRoot}` : ''})`));
   const stop = () => server.close(() => (store.close(), process.exit(0)));
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
@@ -56,7 +62,13 @@ if (command === 'serve') {
   await store.setPassword(name, await password());
   console.log(`New password set for ${name}; its sessions have ended.`);
   store.close();
+} else if (command === 'approve-school' && name) {
+  const online = new Online(store);
+  const admin = { id: 0, name: 'cli', role: 'admin' as const, suspended: false, created: '' };
+  online.approveSchool(admin, name, roleArg !== 'no');
+  console.log(roleArg === 'no' ? `School ${name} is no longer approved.` : `School ${name} is approved.`);
+  store.close();
 } else {
-  console.log('Usage: tariro-parts-server serve | add-account NAME [member|moderator|admin] | set-role NAME member|moderator|admin | set-password NAME');
+  console.log('Usage: tariro-server serve | add-account NAME [member|moderator|admin] | set-role NAME member|moderator|admin | set-password NAME | approve-school SCHOOL_ACCOUNT [no]');
   process.exit(command ? 1 : 0);
 }

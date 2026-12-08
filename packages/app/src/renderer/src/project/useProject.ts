@@ -304,6 +304,10 @@ export function useProject(appVersion: string, thumbnailArea: () => ThumbnailAre
           ),
         'opening the example',
       ),
+    /** Open a project from elsewhere (Tariro Online, a live class): asks first if there is unsaved work. */
+    openProject: (project: Project, unsaved = false) => guard(() => load(project, null, !unsaved), 'opening another project'),
+    /** A change from outside the editor (the code agent's proposal, applied): unsaved work on this project. */
+    applyChange: (project: Project) => load(project, docRef.current.path, false),
     save: () => void save(false),
     saveAs: () => void save(true),
     exportSketch: async (code: string, kind: 'ino' | 'py') => {

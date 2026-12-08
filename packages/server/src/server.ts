@@ -9,6 +9,8 @@
  * localhost or a phone). Sign-ins are limited to 5 failures per name and address in 15 minutes.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { createReadStream, statSync } from 'node:fs';
+import { extname, join, normalize, sep } from 'node:path';
 import { parseCustomPart, partProblems, publishManifest, publishStep, type CustomPart } from '@tariro-studio/core';
 import { newer, StoreError, type Account, type Role, type Store, type VersionRow } from './store.js';
 
@@ -23,9 +25,35 @@ export interface ServerOptions {
   /** Anyone may create an account (true), or only an admin, with the CLI (false). */
   openSignup?: boolean;
   now?: () => number;
+  /** Tariro Online runs here too (the web app shows its sign-in and dashboard). */
+  online?: boolean;
+  /** More routes (Tariro Online's), tried after the library's. */
+  routes?: Route[];
+  /** Where the web build is (packages/app/out/web): served at /, so the browser app and the API share one origin. */
+  webRoot?: string;
 }
 
-type Handler = (ctx: { req: IncomingMessage; params: string[]; query: URLSearchParams; me: Account | undefined; token: string | undefined; body: () => Promise<unknown> }) => Promise<[number, unknown]> | [number, unknown];
+export interface HandlerContext {
+  req: IncomingMessage;
+  params: string[];
+  query: URLSearchParams;
+  me: Account | undefined;
+  token: string | undefined;
+  /** The request's JSON body (at most MAX_BODY). */
+  body: () => Promise<unknown>;
+  /** The request's bytes, for project files (at most `limit`). */
+  raw: (limit: number) => Promise<Uint8Array>;
+}
+/** A reply: a status and JSON, or bytes with their content type. */
+export class Bytes {
+  constructor(
+    readonly data: Uint8Array,
+    readonly type: string,
+    readonly filename?: string,
+  ) {}
+}
+export type Handler = (ctx: HandlerContext) => Promise<[number, unknown]> | [number, unknown];
+export type Route = [string, RegExp, Handler];
 
 export function createPartsServer(opts: ServerOptions): Server {
   const { store } = opts;
@@ -60,8 +88,8 @@ export function createPartsServer(opts: ServerOptions): Server {
   const canSee = (me: Account | undefined, id: string, r: VersionRow) =>
     r.status === 'approved' || (!!me && (me.role !== 'member' || store.partOwner(id)?.id === me.id));
 
-  const routes: Array<[string, RegExp, Handler]> = [
-    ['GET', /^\/api\/health$/, () => [200, { ok: true, api: API_VERSION, signup: opts.openSignup !== false }]],
+  const routes: Route[] = [
+    ['GET', /^\/api\/health$/, () => [200, { ok: true, api: API_VERSION, signup: opts.openSignup !== false, online: !!opts.online }]],
 
     // ── accounts and sessions
     [
@@ -236,14 +264,26 @@ export function createPartsServer(opts: ServerOptions): Server {
         return [200, { name: a.name, role: a.role, suspended: a.suspended }];
       },
     ],
+    ...(opts.routes ?? []),
   ];
 
   const send = (res: ServerResponse, status: number, data: unknown) => {
+    if (data instanceof Bytes) {
+      res.writeHead(status, {
+        'Content-Type': data.type,
+        'Content-Length': data.data.length,
+        'Access-Control-Allow-Origin': '*',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        ...(data.filename ? { 'Content-Disposition': `attachment; filename="${data.filename.replace(/[^\w .()-]/g, '_')}"` } : {}),
+      });
+      return void res.end(data.data);
+    }
     res.writeHead(status, {
       'Content-Type': 'application/json; charset=utf-8',
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-      'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+      'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
       'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
     });
@@ -275,9 +315,20 @@ export function createPartsServer(opts: ServerOptions): Server {
             throw new StoreError(400, 'That is not JSON.');
           }
         };
-        const [status, data] = await handler({ req, params: m.slice(1), query: url.searchParams, me, token, body });
+        const raw = async (limit: number) => {
+          const chunks: Buffer[] = [];
+          let size = 0;
+          for await (const c of req) {
+            size += (c as Buffer).length;
+            if (size > limit) throw new StoreError(413, 'That is too big.');
+            chunks.push(c as Buffer);
+          }
+          return new Uint8Array(Buffer.concat(chunks));
+        };
+        const [status, data] = await handler({ req, params: m.slice(1), query: url.searchParams, me, token, body, raw });
         return send(res, status, data);
       }
+      if (opts.webRoot && req.method === 'GET' && !url.pathname.startsWith('/api/')) return serveStatic(opts.webRoot, url.pathname, res);
       send(res, 404, { error: 'Not found.' });
     } catch (e) {
       if (e instanceof StoreError) send(res, e.status, { error: e.message });
@@ -287,4 +338,58 @@ export function createPartsServer(opts: ServerOptions): Server {
       }
     }
   });
+}
+
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.wasm': 'application/wasm',
+  '.glb': 'model/gltf-binary',
+  '.bin': 'application/octet-stream',
+  '.txt': 'text/plain; charset=utf-8',
+  '.whl': 'application/zip',
+  '.zip': 'application/zip',
+  '.tar': 'application/x-tar',
+  '.data': 'application/octet-stream',
+};
+
+/** The web build, with index.html for any path that is not a file (the app routes itself). */
+function serveStatic(root: string, pathname: string, res: ServerResponse): void {
+  let rel: string;
+  try {
+    rel = normalize(decodeURIComponent(pathname)).replace(/^([/\\])+/, '');
+  } catch {
+    rel = '';
+  }
+  let file = join(root, rel);
+  if (!file.startsWith(normalize(root) + sep) && file !== normalize(root)) file = join(root, 'index.html');
+  let st = (() => {
+    try {
+      return statSync(file);
+    } catch {
+      return undefined;
+    }
+  })();
+  if (!st || st.isDirectory()) {
+    file = join(root, 'index.html');
+    st = statSync(file);
+  }
+  const html = file.endsWith('.html');
+  res.writeHead(200, {
+    'Content-Type': TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream',
+    'Content-Length': st.size,
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': html ? 'no-cache' : 'public, max-age=3600',
+    ...(html ? { 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin', 'Permissions-Policy': 'camera=(self), microphone=(self), display-capture=(self)' } : {}),
+  });
+  createReadStream(file).pipe(res);
 }

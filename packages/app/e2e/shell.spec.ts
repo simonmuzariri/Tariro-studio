@@ -1728,8 +1728,11 @@ test('BENCH: a Nano, a Pico and an ESP32 DevKitC plug into the breadboard across
   if (!(await page.getByTestId('bench-canvas').isVisible())) await page.getByTestId('bench-toggle').click();
   await expect(page.getByTestId('bench-canvas')).toBeVisible({ timeout: 20_000 });
   await page.waitForFunction(() => !!(globalThis as unknown as { __tariroBench?: unknown }).__tariroBench);
-  await page.getByTestId('bench-build').click();
-  await expect(page.getByTestId('bench-hint')).toContainText('Built 2 parts');
+  // The bench may still be reloading for the Nano: a build on the old one is lost, so build until it shows.
+  await expect(async () => {
+    await page.getByTestId('bench-build').click();
+    await expect(page.getByTestId('bench-hint')).toContainText('Built 2 parts', { timeout: 3000 });
+  }).toPass({ timeout: 30_000 });
   await expect(page.getByTestId('bench-breadboard-size')).toHaveValue('full');
   await page.getByTestId('bench-run').click();
   await expect.poll(async () => Number(await benchItem('led').getAttribute('data-level')), { timeout: 5000 }).toBeGreaterThan(0.5);
