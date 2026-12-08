@@ -87,29 +87,70 @@ while True:
         tariro_arm["target"][4] = tariro_arm["joints"][4]["max"]
     tariro_arm_go(1 << 4)
     tariro_arm["target"][0] = 40
-    tariro_arm["target"][1] = 120
-    tariro_arm["target"][2] = 60
+    tariro_arm["target"][1] = 150
+    tariro_arm["target"][2] = 130
     tariro_arm["target"][3] = 90
     tariro_arm_go(0x0F)
     if tariro_arm["joints"][4] is not None:
         tariro_arm["target"][4] = tariro_arm["joints"][4]["min"]
     tariro_arm_go(1 << 4)
+    time.sleep(0.5)
     tariro_arm["target"][0] = 40
-    tariro_arm["target"][1] = 80
-    tariro_arm["target"][2] = 100
+    tariro_arm["target"][1] = 90
+    tariro_arm["target"][2] = 110
     tariro_arm["target"][3] = 90
     tariro_arm_go(0x0F)
     tariro_arm["target"][0] = 140
-    tariro_arm["target"][1] = 80
-    tariro_arm["target"][2] = 100
+    tariro_arm["target"][1] = 90
+    tariro_arm["target"][2] = 110
     tariro_arm["target"][3] = 90
     tariro_arm_go(0x0F)
     tariro_arm["target"][0] = 140
-    tariro_arm["target"][1] = 120
-    tariro_arm["target"][2] = 60
+    tariro_arm["target"][1] = 150
+    tariro_arm["target"][2] = 130
     tariro_arm["target"][3] = 90
     tariro_arm_go(0x0F)
     if tariro_arm["joints"][4] is not None:
         tariro_arm["target"][4] = tariro_arm["joints"][4]["max"]
     tariro_arm_go(1 << 4)
+    time.sleep(0.5)
+    tariro_arm["target"][0] = 140
+    tariro_arm["target"][1] = 90
+    tariro_arm["target"][2] = 110
+    tariro_arm["target"][3] = 90
+    tariro_arm_go(0x0F)
+    time.sleep(1)
+    tariro_arm["target"][0] = 140
+    tariro_arm["target"][1] = 150
+    tariro_arm["target"][2] = 130
+    tariro_arm["target"][3] = 90
+    tariro_arm_go(0x0F)
+    if tariro_arm["joints"][4] is not None:
+        tariro_arm["target"][4] = tariro_arm["joints"][4]["min"]
+    tariro_arm_go(1 << 4)
+    time.sleep(0.5)
+    tariro_arm["target"][0] = 140
+    tariro_arm["target"][1] = 90
+    tariro_arm["target"][2] = 110
+    tariro_arm["target"][3] = 90
+    tariro_arm_go(0x0F)
+    tariro_arm["target"][0] = 40
+    tariro_arm["target"][1] = 90
+    tariro_arm["target"][2] = 110
+    tariro_arm["target"][3] = 90
+    tariro_arm_go(0x0F)
+    tariro_arm["target"][0] = 40
+    tariro_arm["target"][1] = 150
+    tariro_arm["target"][2] = 130
+    tariro_arm["target"][3] = 90
+    tariro_arm_go(0x0F)
+    if tariro_arm["joints"][4] is not None:
+        tariro_arm["target"][4] = tariro_arm["joints"][4]["max"]
+    tariro_arm_go(1 << 4)
+    time.sleep(0.5)
+    tariro_arm["target"][0] = 40
+    tariro_arm["target"][1] = 90
+    tariro_arm["target"][2] = 110
+    tariro_arm["target"][3] = 90
+    tariro_arm_go(0x0F)
     time.sleep(1)

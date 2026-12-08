@@ -561,7 +561,7 @@ export default function DroneStudio({ drone, onChange, theme, level, board }: Pr
               </>
             ))}
         </div>
-        <div className="drone-bar">
+        <div className="drone-bar drone-actions">
           {flying ? (
             <button type="button" className="btn small primary" onClick={stop} data-testid="drone-stop">
               <Square className="icon sm" fill="currentColor" />
@@ -659,7 +659,7 @@ export default function DroneStudio({ drone, onChange, theme, level, board }: Pr
                     </option>
                   ))}
                 </select>
-                <select value={turnStep} onChange={(e) => setTurnStep(Number(e.target.value))} aria-label="Turn step">
+                <select value={turnStep} onChange={(e) => setTurnStep(Number(e.target.value))} aria-label="Turn step" data-testid="pilot-turn-step">
                   {TURNS.map((v) => (
                     <option key={v} value={v}>
                       {v}°

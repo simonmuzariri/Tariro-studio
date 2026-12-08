@@ -12,11 +12,13 @@ import type { DroneLimits, DroneState, PathPoint } from '@tariro-studio/core';
 
 const rad = (d: number) => (d * Math.PI) / 180;
 const toScene = (x: number, y: number, z: number) => new THREE.Vector3(x, z, -y);
+/** The view's height, in degrees, in a view at least 4:3 wide. */
+const FOV = 40;
 
 export class DroneScene {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
-  private readonly camera = new THREE.PerspectiveCamera(40, 1, 1, 20000);
+  private readonly camera = new THREE.PerspectiveCamera(FOV, 1, 1, 20000);
   private readonly controls: OrbitControls;
   private readonly drone = new THREE.Group();
   private readonly body = new THREE.Group();
@@ -28,6 +30,10 @@ export class DroneScene {
   private pathCount = -1;
   private readonly resize: ResizeObserver;
   private ground: THREE.Mesh;
+  /** Something changed since the last frame was drawn (nothing moving: nothing to draw). */
+  private dirty = true;
+  /** The drone as last drawn, to tell whether it moved. */
+  private drawn = '';
   /** Keep the drone in the middle of the view as it flies. */
   follow = false;
   /**
@@ -38,9 +44,12 @@ export class DroneScene {
   private noseRenderer: THREE.WebGLRenderer | undefined;
 
   constructor(private readonly host: HTMLElement, theme: 'light' | 'dark') {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.renderer.shadowMap.enabled = true;
+    // No light casts shadows here (the drone's is a disc), and nothing reads the view's pixels back:
+    // no shadow map and no preserved drawing buffer, which phones pay for on every frame.
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    // A phone's 3× screen draws 9 pixels for each one: 1.5× looks as sharp at a fraction of the work.
+    const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, coarse ? 1.5 : 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.domElement.className = 'drone-canvas';
     this.renderer.domElement.setAttribute('data-testid', 'drone-canvas');
@@ -51,6 +60,7 @@ export class DroneScene {
     this.controls.maxPolarAngle = rad(88);
     this.controls.minDistance = 40;
     this.controls.maxDistance = 4000;
+    this.controls.addEventListener('change', () => (this.dirty = true));
 
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x5a6270, 1.5));
     const sun = new THREE.DirectionalLight(0xffffff, 2);
@@ -157,6 +167,7 @@ export class DroneScene {
   setTheme(theme: 'light' | 'dark'): void {
     this.scene.background = new THREE.Color(theme === 'dark' ? 0x161a21 : 0xdfe7f0);
     (this.ground.material as THREE.MeshStandardMaterial).color.set(theme === 'dark' ? 0x2a2f38 : 0xcfd6df);
+    this.dirty = true;
   }
 
   /** The learner's limits: a see-through cylinder, the fence round the take-off spot up to the height ceiling. */
@@ -175,6 +186,7 @@ export class DroneScene {
       return ring;
     };
     this.limitsGroup.add(wall, edge(0.8), edge(l.maxHeight));
+    this.dirty = true;
   }
 
   /** Things to look at with the drone's camera: a gate to fly through, coloured towers, a tree and a wall with a sign. */
@@ -248,6 +260,7 @@ export class DroneScene {
     this.camera.position.set(110, 150, 190);
     this.controls.target.set(40, 55, -60);
     this.controls.update();
+    this.dirty = true;
   }
 
   /** Draw the drone where the simulator has it, and its path so far. */
@@ -259,6 +272,9 @@ export class DroneScene {
     this.body.rotation.z = -rad(s.roll);
     const spinning = s.flying && s.phase !== 'falling';
     for (const [i, r] of this.rotors.entries()) r.rotation.y += (spinning ? 40 : 0) * dt * (i % 2 ? 1 : -1);
+    const pose = `${s.x},${s.y},${s.z},${s.heading},${s.pitch},${s.roll},${s.phase},${s.battery < 20}`;
+    if (spinning || pose !== this.drawn) this.dirty = true;
+    this.drawn = pose;
     this.light.color.setHex(s.phase === 'falling' ? 0xff3b30 : s.battery < 20 ? 0xffb300 : s.flying ? 0x3ddc84 : 0x7a8594);
     this.shadow.position.set(at.x, 0.5, at.z);
     const k = Math.max(0.3, 1 - s.z / 600);
@@ -268,25 +284,37 @@ export class DroneScene {
       this.pathCount = path.length;
       this.path.geometry.dispose();
       this.path.geometry = new THREE.BufferGeometry().setFromPoints(path.map((p) => toScene(p.x, p.y, p.z)));
+      this.dirty = true;
     }
     if (this.follow) {
       const target = at.clone();
       const moved = target.sub(this.controls.target).multiplyScalar(Math.min(1, dt * 3));
       this.controls.target.add(moved);
       this.camera.position.add(moved);
+      if (moved.lengthSq() > 1e-6) this.dirty = true;
     }
-    this.controls.update();
-    this.renderer.render(this.scene, this.camera);
+    // Damping still easing the view after a drag: draw until it settles.
+    if (this.controls.update()) this.dirty = true;
+    // Hidden (a phone showing the blocks): nothing to draw into.
+    const shown = this.host.clientWidth > 1 && this.host.clientHeight > 1;
+    if (this.dirty && shown) {
+      this.renderer.render(this.scene, this.camera);
+      this.dirty = false;
+    }
+    // The drone's camera panel shows (and may be recording) every frame.
     this.noseRenderer?.render(this.scene, this.nose);
   }
 
   private fit(): void {
     const { clientWidth: w, clientHeight: h } = this.host;
     if (w < 2 || h < 2) return;
+    // The canvas is sized by CSS (it fills the view); only its drawing buffer follows the view here.
     this.renderer.setSize(w, h, false);
-    this.renderer.domElement.style.width = `${w}px`;
-    this.renderer.domElement.style.height = `${h}px`;
     this.camera.aspect = w / h;
+    // A tall view (a phone held upright) keeps the width a 4:3 view shows, so the pad and the gate stay in it.
+    const across = Math.tan(rad(FOV / 2)) * (4 / 3);
+    this.camera.fov = this.camera.aspect < 4 / 3 ? (2 * Math.atan(across / this.camera.aspect) * 180) / Math.PI : FOV;
     this.camera.updateProjectionMatrix();
+    this.dirty = true;
   }
 }

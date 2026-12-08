@@ -1,0 +1,295 @@
+# Tariro Studio: mobile drone fixes, mobile Upload, Part Creator, and commercial-readiness audit
+
+8 December 2026, branch `m6-micropython`. Nothing in this report is committed yet.
+
+This report covers six pieces of work: the drone simulator on phones, the mobile Send and Upload buttons, a new Part Creator for the 3D workbench, an audit of the existing features with the bugs fixed, the UI review, and testing. Section 7 says exactly what was tested and how. A feature is called working only where a test or a run in the browser showed it working. Anything that could not be run here (real boards, a real Tello, the Android build, the Electron desktop build) is listed as not verified.
+
+---
+
+## 1. Drone simulator on mobile
+
+### What was wrong (root causes)
+
+1. **Phones held sideways got the desktop layout.** Every phone rule in `styles.css` used `@media (max-width: 760px)`. A phone in landscape is 667 to 932 px wide, so it got the desktop two-column studio, the desktop toolbar and the status bar. On an 844×390 phone the 3D view was 441×180 px, with about 90 px of it visible.
+2. **In portrait the view came last.** Three rows of controls (simulator or Tello, the action row, then Pilot pad, Camera and Flights) sat above a view fixed at `46vh`. On a 375×667 phone the view started 215 px down, and telemetry and the safety limits were below the fold. Scrolling to them scrolled the view away. `vh` also counts the area behind a phone browser's address bar.
+3. **The canvas sized the view instead of filling it.** `droneScene.fit()` wrote fixed pixel widths and heights onto the canvas. Inside a flex container (`min-width: auto`) that stopped the view shrinking when the phone was turned or the window made smaller.
+4. **The pilot pad covered the drone.** It is an overlay in the top left (about 170×260 px), placed over the part of the view where the drone stands on its pad.
+5. **Framing ignored the view's shape.** The camera's vertical angle was fixed at 40°, so a tall portrait view showed a narrow slice of the scene.
+6. **Tooltips stuck after a tap.** On a touch screen, a tap gives the button focus and an emulated `mouseover`, so the tooltip opened and stayed until something else took the focus.
+7. **It drew every frame for nothing.** The 3D view rendered on every animation frame, even with the drone still on the ground. It also kept `preserveDrawingBuffer` on and a shadow map that no light used, rendered at up to 3× pixel density on phones, and kept rendering while the phone showed the blocks.
+
+### What changed
+
+- **One definition of "phone"** in `ui/phone.ts`: `(max-width: 760px), (max-height: 500px) and (pointer: coarse)`. All 9 phone blocks in `styles.css` and the two `matchMedia` checks (`blockly/palette.ts`, `bench/Workbench.tsx`) use it now. A desktop window with a mouse is never a phone because of its height.
+- **Portrait flight view:** the 3D view is pinned at the top (`position: sticky`, with its height set in container units, `clamp(200px, 56cqh, 560px)`) and the controls scroll underneath it. Fly, Land now and Emergency stop form one row of three, Reset, Follow and View another. All controls are 44 px tall. Telemetry is laid out as an auto-fill grid.
+- **Landscape flight view:** the view sits on the left at the full height and the controls scroll in a column of their own on the right.
+- **Pilot pad on a phone:** laid out as a game controller (Up/Down, turn, move, Take off/Land, then the two step selects). In portrait it sits under the view and the view grows to make room. In landscape it is an overlay in the top-right corner, clear of the take-off pad.
+- **Canvas:** the canvas now fills the view (`position: absolute; inset: 0`), and `fit()` sets only the drawing buffer.
+- **Framing:** a view narrower than 4:3 keeps the horizontal field of a 4:3 view, so the pad, the gate and the square flight path stay in shot.
+- **Rendering:** the view draws only when something changed (the drone moved, the camera moved, the path grew, the theme or limits changed, the view was resized). There is no shadow map and no preserved drawing buffer. Pixel ratio is capped at 1.5 on touch screens. Nothing is drawn while the view is hidden. The drone camera panel still draws every frame, because it can be recording.
+- **Touch:** the canvas has `touch-action: none` and buttons `touch-action: manipulation`, so there is no double-tap zoom. Tooltips ignore taps and still show for mouse hover and keyboard focus (`ui/Tooltip.tsx`).
+- **Desktop:** unchanged. A screenshot at 1366×768 matches the one taken before the change pixel for pixel (flight view: no differing pixels; code view: differences below the visible threshold in antialiased text). The view's size is identical (720×398).
+
+Files: `drone/DroneStudio.tsx` (class hooks only), `drone/droneScene.ts`, `styles.css`, `ui/phone.ts`, `ui/Tooltip.tsx`.
+
+### Programming commands
+
+The starter program (take off; fly forward 100 cm and turn right 90°, four times; land) was flown in the simulator on 375×667 and 844×390. It took off, climbed to 80 cm, went through the takeoff, flying, turning, landing and on-the-ground phases, came back to (0, 0, 0) at heading 0°, left a 178-point path, and finished with "Flight finished." Every control was then checked: scrolled into view, not covered by another element, at least 40 px tall.
+
+---
+
+## 2. Mobile Send and Upload buttons
+
+**Before.** Phones had two buttons for the same thing:
+
+- **Upload** in the More sheet (the desktop build bar). It runs the Arduino toolchain, which the Android app does not have, so it was always disabled there.
+- **Send** in the bar at the bottom of the screen. It opens the "Send to board" window (USB-OTG or Bluetooth), which really uploads from Android.
+
+**After.**
+
+- **One Upload button on a phone.** The bar's button is now called **Upload** (`data-testid="phone-upload"`), and the build bar renders no Upload button wherever that bar is showing (`BuildBar`'s new `phoneUpload` prop). Nothing is hidden with CSS: the duplicate is not rendered.
+- **It does the upload that fits the platform.** In the Android app (or a browser) it opens the upload window, now titled "Upload to <board>", which uses USB-OTG, classic Bluetooth (HC-05) or Bluetooth LE. That window installs the Tariro runner over USB if needed, uploads block programs to it, and uploads `main.py` to MicroPython boards. In the Electron app shown at phone size, it runs the same toolchain upload as the desktop Upload button, and is disabled with the reason when no port is chosen or the toolchain is not ready.
+- **Phone screens without the bottom bar** (typed code) keep the build bar's Upload. In the Android app that button opens the same upload window.
+- **Desktop is unchanged.** The desktop Upload and Run on board buttons, the Ctrl+U shortcut and the "Upload" mode tab work as before.
+- The window's own wording follows: "Upload to …", "Uploading the program…", and an "Upload" button next to each device.
+- **The bottom bar now fits narrow phones.** At 360 px the Run button was cut off. The columns now shrink, the panel tab labels truncate first, and spacing is tighter below 400 px. Measured at 360 px: Workbench 6–94, Code 98–186, Upload 190–278, Run 282–354.
+
+**Verified** in a mobile browser at 390×844 and 844×390: exactly one Upload button on screen, none in the More sheet, no "Send" button, and Upload opens "Upload to Tariro Robotics (Malkon SMRS)". At 1366×768, the toolbar has its single Upload.
+
+**Not verified:** a real upload to a board over USB-OTG or Bluetooth from an Android phone (no phone or board here), and the Electron app at phone size. The protocols the upload window uses (`sendToRunner`, `flashOptiboot`, `uploadMicroPython`) have unit tests in `core/test/upload.test.ts` and `app/test/micropython.test.ts`, and those pass.
+
+---
+
+## 3. Part Creator (3D workbench)
+
+### What a learner can do
+
+Open the Part Creator from the workbench's parts list (**My parts → Part Creator**).
+
+- **Library:** your parts (put on the bench, edit, delete), New part from 9 templates, Import (`.tpart`), and Export all.
+  - The templates: blank, sensor with a housing, motor mount, wheel with a motor, chassis plate, arm link with a servo, electronics enclosure, circuit board housing, and L bracket.
+- **Editor:**
+  - **Shapes:** box, cylinder, sphere, cone, ring, wedge and tube, plus imported models (GLB, glTF, OBJ).
+  - **Changing shapes:** click a shape in the model or the list, and Shift-click to choose several. Move, turn and resize with the handles (G, R, S; snapping to 0.5 mm and 5°), or type the numbers: size (W×H×D), position, rotation and scale.
+  - **Organising:** duplicate (Ctrl+D), delete, group and ungroup (a group moves and copies as one), and undo or redo (50 steps).
+  - **Looks:** colour (12 shelf colours or any colour), material (plastic, metal, rubber, circuit board, glass, wood), texture (grid, stripes, dots, carbon fibre, circuit traces, or your own PNG or JPEG), and see-through.
+- **Part tab:** category, description, real size (measured from the model or typed), weight, your own properties (name and value), maker, licence and tags.
+- **Pins tab:** electrical terminals, each with a label, a name, a kind (power, ground, digital out or in, analog out, PWM in, I²C SDA or SCL, signal) and a position. Choose **Place on the model** and click where the pin goes. The same tab holds the mechanical attachment points (M2 or M3 screw, snap, shaft, hub, magnet), each with a position and a direction.
+- **Behaviour tab:** how the part acts in the simulator. Each choice is a part the circuit simulator already models, wired through your part's own pins:
+
+| Behaviour | Simulated as | Connected to the model |
+|---|---|---|
+| Switch or button | button, or latching switch | — |
+| Digital sensor | IR module (OUT low while it detects) | — |
+| Analog sensor | divider between VCC and GND | — |
+| Light | LED, in the chosen colour | the chosen shape glows |
+| Buzzer | buzzer | — |
+| DC motor | motor | the chosen shape spins |
+| Servo | servo | the chosen shape turns |
+
+  "Add the pins it needs" creates the missing pins.
+- **Saving:** Save keeps the part in your library. After that, Save new version moves the version on (1.0.0 to 1.1.0) and keeps the previous version in the part's history (up to 10).
+- **Export:** `.tpart`, `.glb`, `.gltf` (metres, as glTF expects) and `.obj` (millimetres).
+- **Put on bench:** the part stands on the table beside the breadboard.
+  - **Wiring:** wire its pins with the Wire tool.
+  - **Details panel:** its version and size, a control to work it while the program runs ("Hold to press", "Something in front", a reading slider), its readings and its properties.
+  - **Changing it:** **Edit part** opens it in the Part Creator, and every copy on the bench follows the new version. When your library has a newer version, a **Use version x.y.z** button appears.
+- **On a phone:** the editor takes the whole screen with a Shapes / Model / Details switch, 44 px controls and 16 px fields.
+
+### How it is built
+
+- **The part as data:** `core/src/parts/customPart.ts` (new). It holds `CustomPartSchema` (zod) and validation (`partProblems`).
+  - **Geometry and simulation are kept apart:** the geometry is `shapes`, `groups` and `assets`. The simulation side is `dimensions`, `pins`, `mounts`, `behaviour` and `properties`.
+  - **Behaviours point into the geometry** by shape id (`behaviour.shape`).
+  - **Also in this file:** `measure()` (the size from the shapes, turned and scaled), the templates, reading and writing part files, and `customCircuitParts()` (behaviour to circuit primitives).
+- **Projects:** `core/src/sim/layout.ts`.
+  - **On the bench:** a custom part is a kit (`Fixture`) of kind `custom` with a `part` id.
+  - **Its definition travels with the project:** the project keeps its own copy in `layout.customParts` (up to 16), so it opens on any computer, with or without the library.
+  - **Pins:** kit-pin connection ids accept any pin id (`fx:<part>:<pin>`).
+  - **New helpers:** `fixturePins`, `fixturePinName`, `fixtureFootprint` and `customPartOf`.
+  - **In the simulator:** `analyseLayout` turns each custom part into its circuit primitive on its pins' nets, and reports one whose definition is missing instead of failing.
+- **The model:** `bench/customPartModel.ts` (new). It builds the three.js model from a part (the same code for the editor and the bench), with procedural textures and imported GLB models, and drives glow, spin and turn from the simulator's state.
+- **The editor:** `parts/PartCreator.tsx` and `parts/partScene.ts` (new). The view uses OrbitControls, TransformControls (also for a pivot that moves groups) and raycast picking, and draws only when something changes.
+- **The library:** `parts/partLibrary.ts` (new) keeps it in IndexedDB on the device, with a localStorage fallback. It keeps each part's version history, refuses a version older than the one stored, and leaves out damaged entries instead of failing.
+- **Import and export:** `parts/modelIO.ts` (new) uses three.js's GLTFLoader, OBJLoader, GLTFExporter and OBJExporter. Imported models are stored as GLB inside the part, at most 3 MB each. A glTF that points at outside files is refused with a clear message.
+- **On the bench:** `bench/scene.ts` builds custom parts, places them, rebuilds them when their version changes, gives wires their pin positions and the hover text for their pins, and shows their activity. `bench/Workbench.tsx` holds the palette section, inserting and updating parts, and the details panel.
+- **Saving files:** the Electron save dialog (`main/index.ts`) and the web bridge know `.tpart`, `.glb`, `.gltf` and `.obj`.
+
+### Limits that keep projects safe
+
+A project file is refused above 20 MB when it is opened, so imported data is capped at 6 MB (base64) per part and the parts in one project at 12 MB. Inserting or updating a part that would pass the project cap is refused with a message.
+
+### Ready for a shared library later
+
+Every part carries what publishing to a shared library needs:
+
+- a stable `id` and a semantic `version`;
+- `author`, `license` and `tags`;
+- `publish.state` (private, submitted, approved or rejected), with `submittedAt`, `reviewedAt`, `reviewer`, `notes` and `forkedFrom`.
+
+The core functions for it:
+
+- **`publishStep()`:** the review workflow. Submit, then withdraw or approve or reject. A rejected part can be submitted again. Only a reviewer can approve or reject, and a part with errors cannot be submitted.
+- **`nextVersion()`:** a changed part goes back to private.
+- **`publishManifest()`:** the listing entry, with no geometry and a checksum.
+
+The app shows the state ("only on this device"). There is no server, so there is no Submit button. A shared library needs a service that stores parts and versions, a review queue, and an account system (see section 6).
+
+---
+
+## 4. Audit: what works, what was fixed, what still needs attention
+
+"Works" below means a test or a run in the browser showed it working (section 7). "Covered by tests" means the existing unit tests exercise that code and pass. Neither was checked by hand on real hardware.
+
+### Bugs found and fixed
+
+| # | Where | Bug | Fix |
+|---|---|---|---|
+| 1 | Web and Android project store (`platform/webBridge.ts`) | Saving a new project, or importing a `.tsp`, put it at `projects/<name>.tsp`. **A project with the same name as another one on the device overwrote it**, so data was lost. | `freePath()`: the project keeps its saved place; otherwise the name is used, or "Name (2)" and so on, and a file that belongs to the same project is reused. Verified: two "Twin" projects saved to `Twin.tsp` and `Twin (2).tsp`, and each reopened as itself. |
+| 2 | Start screen | After a restart, **"Carry on where I left off"** closed the start screen onto a new empty project instead of the last one. | It now reopens the most recent project when the app has just started on an untouched project. Verified: save, reload, Carry on, and the project came back with its custom part and wires identical. |
+| 3 | Part Creator | Imported models did not show: three.js fetched the `data:` URL and the app's Content-Security-Policy blocks that. | The GLB is decoded and parsed directly. Verified with a GLB and an OBJ: no CSP errors. |
+| 4 | Phones held sideways | The desktop layout appeared on every screen. | Sideways phones get the phone layout (section 1). Verified on the blocks screen at 844×390: the phone bar shows, and there is no sideways scroll. |
+| 5 | Phone bottom bar | Run was cut off at 360 px wide. | Shrinking columns and tighter spacing (section 2). |
+| 6 | Phones | Tooltips stayed on screen after a tap. | Taps no longer open tooltips (section 1). |
+| 7 | Drone studio on phones | Layout, framing, pilot pad, constant redrawing. | Section 1. |
+| 8 | MicroPython golden snapshot | `arm-pca9685.malkon-esp32s3.py` was stale: the last commit changed the example's poses but not this snapshot, and the test suite failed. | Snapshot updated with `-u -t arm-pca9685`. The generated code now matches the example's poses. |
+| 9 | Web build | `favicon.ico` 404 on every page load (a console error). | The page icon is now the brand pyramid (`index.html`). |
+
+### Feature status
+
+| Area | Status | Evidence |
+|---|---|---|
+| Projects: create, edit, save, reopen (web and Android store) | **Works** (after fix 1) | Browser run: a project opened from a `.tsp`, saved, the page reloaded, Carry on, and the content was identical. Same-name save test. |
+| Projects: `.tsp` format, migration of old projects, refusing newer or damaged files | **Covered by tests** | `core/test/project.test.ts`, `app/test/projects.test.ts`, `pca9685.test.ts` (old kits upgraded), and new tests in `custom-part.test.ts`: a `.tsp` round trip with a custom part, and an old project still opening. |
+| Projects: desktop (Electron) save, open, recent, history, autosave | Covered by tests, not run by hand | `app/test/projects.test.ts` and `services.test.ts`. The Electron e2e suite (`app/e2e/shell.spec.ts`, 106 tests) was **not run**: it needs a full Electron build, too heavy for this machine alongside the browser checks. |
+| Projects: delete | No delete action exists in the app (projects are files). The web store keeps them until the app's data is cleared. | Code reading. |
+| Electronics simulation (circuit solver, parts, bench) | **Works** | 700+ unit tests (solver, circuit, layout, modules, PCA9685, kits). Browser run: Blink on a bench with a custom LED part lit and went out with pin 13. |
+| Robotics simulation (servo arm, PCA9685, robot car) | Covered by tests | `pca9685.test.ts`, `kit-parts.test.ts`, `autonomy.test.ts`. Not run by hand. |
+| Drone simulation | **Works** | Section 1: a program flown on 2 phone sizes. `extensions/test/drone.test.ts`, `core/test/tello.test.ts`. |
+| Block programming and code generation (Arduino C++, MicroPython) | Covered by tests | `generator.test.ts`, `micropython*.test.ts`, the golden snapshots (all passing after fix 8). |
+| Text programming (C++, Python) | Covered by tests | `python.test.ts`, `app/test/live.test.ts`. Not run by hand. |
+| Upload to a board (desktop toolchain) | Covered by tests | `toolchain.test.ts`, `upload.test.ts`. **Not tried with a board.** |
+| Upload from a phone (USB-OTG, Bluetooth) | Button and window **work**; the transfer itself is **not verified** | Section 2. |
+| AI features (vision, ML, RL, pose, sound) | Covered by tests | `vision*.test.ts`, `ml.test.ts`, `rl.test.ts`, `sound-pose.test.ts`. They run on the device (TensorFlow.js); no cloud service or API key is involved. **Not run with a camera.** |
+| Camera and computer vision | Covered by tests | `vision-pipeline.test.ts`, `vision-yolo.test.ts`. **No camera here.** |
+| Hardware (serial monitor, Firmata live mode, Tello) | Covered by tests | `firmata.test.ts`, `live.test.ts`, `tello.test.ts` (with a fake Tello). **No real devices.** |
+| Component libraries (extensions, kits) | Covered by tests | `components.test.ts`, `pins.test.ts`. |
+| Part Creator | **Works** | Section 7. |
+| User accounts or authentication | **None exist.** The app works offline on the device with no accounts. | Code search. |
+| Mobile responsiveness | **Works** for the screens checked: drone studio, blocks, workbench, Part Creator, and the upload window, in portrait and landscape. | Section 7. Stage, Python, Vision, ML and Learn were **not checked** on a phone in this pass. |
+
+### Security and data protection (code review)
+
+- **Electron windows:** `sandbox`, `contextIsolation`, no `nodeIntegration`, `webSecurity`. Navigation is blocked, and only `https:` links open outside the app.
+- **IPC:** every channel is checked against a zod schema (`core/src/ipc.ts`), and calls from frames other than the app's own are rejected (`ipc-router.ts`).
+- **Content-Security-Policy:** `default-src 'self'`, `object-src 'none'`, `form-action 'none'`. The Part Creator works within it (fix 3).
+- **Untrusted files:**
+  - Projects: zip entries are capped at 20 MB, `project.json` is validated by its schema, and newer formats are refused.
+  - Parts: validated by their schema, references checked, and their size capped.
+  - Imported models: parsed by three.js and re-exported, capped at 3 MB.
+  - Images: only PNG or JPEG, at most 1.5 MB.
+- **No credentials:** the app stores no passwords or tokens, and has no accounts.
+
+### Performance
+
+- **Drone view:** draws only when something changes, and at most 1.5× density on phones (section 1).
+- **Part Creator:** its view draws only when something changes, and the bench keeps its own draw-on-change rendering.
+- **The bench behind the Part Creator:** it renders on request (`requestRender`) through its own mechanism. That was not measured in this pass. Under software rendering (this machine) the 3D bench is slow enough that CSS animations stall while a model draws. This was not checked on a real GPU.
+
+### Still needs attention
+
+1. **Real-hardware checks:**
+   - upload to an Uno, a Nano and an ESP32 from the desktop;
+   - USB-OTG and Bluetooth upload from an Android phone;
+   - Tello flights;
+   - the camera and vision panels with a camera.
+2. **Electron e2e suite (`npm run test:e2e`):** run it after these changes. It needs a desktop build.
+3. **Older app versions:** a project that uses a custom part is refused by an app from before this change, as "damaged", because the older schema does not know `kind: 'custom'`. Old projects open in the new app. Consider bumping `PROJECT_FORMAT_VERSION` only when `customParts` is present, so older apps say "made with a newer version" instead.
+4. **Not checked on a phone in this pass:** Stage, Python, Vision, ML, Learn and the report dialogs. The global landscape change (section 1) also applies to them.
+5. **Part Creator:**
+   - Pin placement goes on the visible surface only (no snapping to an edge or a grid).
+   - Groups cannot be nested.
+   - A custom part's pins take jumper wires on the table; it cannot plug into the breadboard.
+   - A digital sensor's output is active-low only.
+   - Mechanical attachment points are stored and shown but not yet used to fasten parts together on the bench.
+6. **Shared parts library:** it needs a backend (storage, versions, a review queue), accounts, and moderation. The part format and workflow are ready for it (section 3).
+7. **Projects have no Delete** in the web or Android app. Projects accumulate in IndexedDB until the app's data is cleared.
+
+---
+
+## 5. UI review (unslop, polish mode)
+
+The existing interface is designed, not template slop: one brand red, neutral surfaces, a single icon set, and sentence-case copy. So the pass followed the existing brand instead of inventing a direction.
+
+- **Product:** a studio where learners program boards, robots and drones, and build circuits on a 3D bench.
+- **Character:** hands-on, exact, encouraging.
+- **World:** a maker's bench (breadboards, printed parts, boards).
+- **Moment:** the 3D model of the part is the one rich thing on the Part Creator screen.
+- **Signature:** the existing red LED accent marks the selection: the selection box, the active tab underline, and the pin being placed.
+
+Applied to the screens changed in this pass:
+
+- **Spacing and controls:** spacing on the 4 px grid, with the existing tokens (`--s*`, `--r-*`, `--fs-*`). Controls are 32 px on the desktop and 44 px on phones, and fields are 16 px on phones so iOS does not zoom into them.
+- **Colour:** neutral surfaces from the existing ramp. Brand red only on the primary action (Put on bench, Make this part), the selected template, the active tab and the selection box. No gradients, glows or emoji.
+- **Typography:** sentence case, mono tabular numbers for sizes and versions, and plain labels ("Stand on the table", "Place on the model", "Add the pins it needs").
+- **Template cards:** each says what the template comes with ("3 pins, digital sensor") instead of repeating its own title.
+- **Phone editor header:** two rows: first where you are (My parts, the name, Close), then what you can do.
+- **Drone on phones:** one grid of equal buttons instead of three ragged rows, and the view pinned in sight.
+
+---
+
+## 6. Changed files
+
+**New**
+
+- `packages/core/src/parts/customPart.ts`
+- `packages/core/test/custom-part.test.ts`
+- `packages/app/src/renderer/src/parts/PartCreator.tsx`
+- `packages/app/src/renderer/src/parts/partScene.ts`
+- `packages/app/src/renderer/src/parts/partLibrary.ts`
+- `packages/app/src/renderer/src/parts/modelIO.ts`
+- `packages/app/src/renderer/src/bench/customPartModel.ts`
+- `packages/app/src/renderer/src/ui/phone.ts`
+- `packages/app/test/part-library.test.ts`
+- `docs/COMMERCIAL_READINESS_AUDIT.md`
+
+**Changed**
+
+- core: `sim/layout.ts`, `index.ts`
+- app renderer: `App.tsx`, `styles.css`, `index.html`, `bench/Workbench.tsx`, `bench/scene.ts`, `blockly/palette.ts`, `drone/DroneStudio.tsx`, `drone/droneScene.ts`, `hardware/BuildBar.tsx`, `hardware/SendToBoard.tsx`, `platform/webBridge.ts`, `ui/Tooltip.tsx`
+- app main: `main/index.ts`
+- extensions: the golden snapshot `arm-pca9685.malkon-esp32s3.py`
+
+---
+
+## 7. What was tested
+
+**Automated**
+
+- `npx vitest run packages/core packages/app packages/extensions`: all pass (71 files, 716 tests passed, 1 skipped). Before this work one test failed, the stale snapshot in fix 8.
+- Added tests:
+  - 16 in `core/test/custom-part.test.ts`: templates, measuring, the JSON round trip, refusing bad or newer files, behaviour wiring, library files, versions, the publish workflow and manifest, a custom sensor, light and analog sensor in the circuit simulator, a missing definition, `.tsp` round trips, and old projects.
+  - 5 in `app/test/part-library.test.ts`: saving, versions and history, refusing an older version, deleting, change events, damaged entries, and the phone query.
+- `npx tsc --noEmit -p packages/app/tsconfig.web.json`, `tsc -b` in core and extensions, and ESLint on every changed file: clean.
+
+**In the browser** (the web build, headless Chrome with software WebGL)
+
+| Check | Sizes |
+|---|---|
+| Drone layout, controls reachable, a program flown, no tooltip after a tap | 375×667, 390×844, 360×740, 667×375, 844×390 |
+| Drone on the desktop, compared pixel for pixel with the "before" shot | 1366×768 |
+| One Upload button; Upload opens the upload window | 390×844, 844×390 (and 1366×768 for the toolbar) |
+| Part Creator: template, add, size, material, duplicate, group, ungroup, delete, undo, behaviour tab, a pin placed by clicking the model, save, export of all four formats, put on the bench, the part in the palette | 1366×768 and 360×740 |
+| Import of a GLB and an OBJ; a `.tpart` exported, deleted from the library, imported back whole; a bad file refused with a message | 1366×768 |
+| A project with a custom lamp wired to pin 13 opened from a `.tsp`; Blink lit it and put it out; saved, reloaded, reopened identical | 1366×768 |
+| Two projects with the same name saved without overwriting each other | 1366×768 |
+| Part Creator gizmo: dragging the handle moved a shape from (0, 5, 0) to (4, 4.5, −4); Ctrl+Z put it back | 1366×768 |
+| Blocks screen held sideways | 844×390 |
+
+**Not tested:**
+
+- dragging the gizmo to turn or resize, and dragging a group (several shapes on one pivot): only moving a single shape by its handle was tried (below);
+- the Electron desktop build and its e2e suite;
+- the Android APK;
+- real boards, a Tello, cameras;
+- a real GPU (all 3D was software-rendered).

@@ -8,9 +8,10 @@
  * Blockly does by default: a category opens its blocks, and they close once a block is dragged out.
  */
 import * as Blockly from 'blockly';
+import { isPhoneLayout } from '../ui/phone';
 
-/** A phone-width screen (the layout's own breakpoint, styles.css). */
-const narrow = () => typeof window !== 'undefined' && window.matchMedia?.('(max-width: 760px)').matches === true;
+/** A phone (the layout's own breakpoint, styles.css). */
+const narrow = isPhoneLayout;
 
 export function keepPaletteOpen(workspace: Blockly.WorkspaceSvg, searching: () => boolean = () => false): () => void {
   if (narrow()) return () => {};

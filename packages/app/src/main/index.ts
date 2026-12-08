@@ -332,11 +332,13 @@ const handlers: HandlerMap = {
     const win = focusedWindow();
     const video = /\.(mp4|webm)$/i.test(fileName);
     const model = /\.(tariromodel|zip)$/i.test(fileName);
+    // A part from the Part Creator, or its 3D model for other programs.
+    const part = /\.(tpart|glb|gltf|obj)$/i.test(fileName);
     const ext = fileName.split('.').pop()!.toLowerCase();
     const opts = {
-      title: model ? 'Save the model' : video ? 'Save the video' : 'Save the photo',
-      defaultPath: join(app.getPath(model ? 'documents' : video ? 'videos' : 'pictures'), fileName.replace(/[\\/:*?"<>|]+/g, '-')),
-      filters: [{ name: ext === 'zip' ? 'Dataset (zip)' : model ? 'Tariro model' : video ? 'Video' : 'Picture', extensions: [ext] }],
+      title: part ? (ext === 'tpart' ? 'Save the part' : 'Export the 3D model') : model ? 'Save the model' : video ? 'Save the video' : 'Save the photo',
+      defaultPath: join(app.getPath(model || part ? 'documents' : video ? 'videos' : 'pictures'), fileName.replace(/[\\/:*?"<>|]+/g, '-')),
+      filters: [{ name: part ? (ext === 'tpart' ? 'Tariro part' : `3D model (${ext.toUpperCase()})`) : ext === 'zip' ? 'Dataset (zip)' : model ? 'Tariro model' : video ? 'Video' : 'Picture', extensions: [ext] }],
     };
     const r = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts);
     if (r.canceled || !r.filePath) return null;

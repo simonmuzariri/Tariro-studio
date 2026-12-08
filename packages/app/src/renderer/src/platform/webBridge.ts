@@ -54,6 +54,27 @@ const safeName = (name: string) => name.replace(/[^\p{L}\p{N} _-]+/gu, '').trim(
 const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
 const message = (e: unknown, fallback: string) => ({ error: e instanceof Error && e.message ? e.message : fallback });
 
+/**
+ * Where a project is kept on the device: its own name, or "Name (2)" and so on when another project
+ * already has that name, so saving or importing a project never overwrites a different one. The same
+ * project (same id) keeps its place.
+ */
+async function freePath(project: Project): Promise<string> {
+  const saved = await getMeta<{ path: string }>(`saved/${project.id}`);
+  if (saved?.path) return saved.path;
+  const base = safeName(project.name);
+  for (let n = 1; ; n++) {
+    const path = `projects/${n === 1 ? base : `${base} (${n})`}.tsp`;
+    const there = await getFile(path);
+    if (!there) return path;
+    try {
+      if (decodeProject(there).project.id === project.id) return path;
+    } catch {
+      /* a damaged file there: leave it, use another name */
+    }
+  }
+}
+
 async function addRecent(path: string, project: Project): Promise<void> {
   const list = (await getMeta<RecentProject[]>('recent')) ?? [];
   const next = [{ path, name: project.name, modifiedAt: project.modifiedAt }, ...list.filter((r) => r.path !== path)].slice(0, MAX_RECENT);
@@ -156,7 +177,7 @@ export const webBridge: StudioBridge = {
       if (!picked) return null;
       try {
         const { project, thumbnail } = decodeProject(picked.bytes);
-        const path = `projects/${safeName(project.name)}.tsp`;
+        const path = await freePath(project);
         await putFile(path, picked.bytes);
         await addRecent(path, project);
         return thumbnail ? { path, project, thumbnail } : { path, project };
@@ -177,7 +198,7 @@ export const webBridge: StudioBridge = {
     },
     save: async (path, project) => {
       try {
-        const p = path ?? `projects/${safeName(project.name)}.tsp`;
+        const p = path ?? (await freePath(project));
         await putFile(p, encodeProject(project));
         await putMeta(`saved/${project.id}`, { modifiedAt: project.modifiedAt, path: p });
         await addRecent(p, project);
@@ -297,7 +318,24 @@ export const webBridge: StudioBridge = {
     onState: none,
   },
   media: {
-    save: (fileName, bytes) => deliver(fileName, bytes, /\.png$/i.test(fileName) ? 'image/png' : /\.tariromodel$/i.test(fileName) ? 'application/json' : /\.zip$/i.test(fileName) ? 'application/zip' : /\.mp4$/i.test(fileName) ? 'video/mp4' : 'video/webm'),
+    save: (fileName, bytes) =>
+      deliver(
+        fileName,
+        bytes,
+        /\.png$/i.test(fileName)
+          ? 'image/png'
+          : /\.(tariromodel|tpart|gltf)$/i.test(fileName)
+            ? 'application/json'
+            : /\.glb$/i.test(fileName)
+              ? 'model/gltf-binary'
+              : /\.obj$/i.test(fileName)
+                ? 'text/plain'
+                : /\.zip$/i.test(fileName)
+                  ? 'application/zip'
+                  : /\.mp4$/i.test(fileName)
+                    ? 'video/mp4'
+                    : 'video/webm',
+      ),
   },
   serial: {
     list: async () => [],

@@ -1,0 +1,741 @@
+/**
+ * Parts the learner makes in the Part Creator: a 3D model built from simple shapes (or an imported
+ * one), and, kept apart from it but pointing into it, what the part is to the simulator: its name,
+ * category and size, its pins and where they are, where other parts fasten to it, and how it behaves
+ * in a circuit.
+ *
+ * A part is plain JSON (`.tpart`), so it can be kept in the learner's library, saved inside a project
+ * that uses it (the project then opens anywhere), exported, imported, and later published to a shared
+ * library: it carries its own id, a semantic version and a publishing state for that.
+ *
+ * Units: millimetres and degrees. The part's frame is Y up, its origin in the middle of its footprint
+ * on the table (as the bench's other kits).
+ */
+import { z } from 'zod';
+import type { LedColour, Part } from '../sim/circuit.js';
+
+export const PART_FORMAT = 'tariro-part';
+/** The version of this file format. A part saved by a newer app is refused with a clear message. */
+export const PART_SCHEMA_VERSION = 1;
+
+export const PART_CATEGORIES = ['sensor', 'actuator', 'motor-mount', 'chassis', 'wheel', 'arm', 'enclosure', 'board-housing', 'bracket', 'other'] as const;
+export type PartCategory = (typeof PART_CATEGORIES)[number];
+export const PART_CATEGORY_NAMES: Record<PartCategory, string> = {
+  sensor: 'Sensor housing',
+  actuator: 'Actuator',
+  'motor-mount': 'Motor mount',
+  chassis: 'Chassis',
+  wheel: 'Wheel',
+  arm: 'Robotic arm part',
+  enclosure: 'Electronics enclosure',
+  'board-housing': 'Circuit board housing',
+  bracket: 'Bracket',
+  other: 'Other',
+};
+
+export const SHAPE_KINDS = ['box', 'cylinder', 'sphere', 'cone', 'torus', 'wedge', 'tube', 'mesh'] as const;
+export type ShapeKind = (typeof SHAPE_KINDS)[number];
+export const SHAPE_NAMES: Record<ShapeKind, string> = { box: 'Box', cylinder: 'Cylinder', sphere: 'Sphere', cone: 'Cone', torus: 'Ring', wedge: 'Wedge', tube: 'Tube', mesh: 'Imported model' };
+
+export const MATERIALS = ['plastic', 'metal', 'rubber', 'pcb', 'glass', 'wood'] as const;
+export type MaterialKind = (typeof MATERIALS)[number];
+/** Textures drawn by the app (no image files to carry around), or one the learner imported. */
+export const TEXTURES = ['none', 'grid', 'stripes', 'dots', 'carbon', 'pcb-traces', 'image'] as const;
+export type TextureKind = (typeof TEXTURES)[number];
+
+const Id = z.string().regex(/^[a-z0-9-]{1,40}$/);
+const Num = z.number().finite();
+const Vec3 = z.tuple([Num, Num, Num]);
+const Colour = z.string().regex(/^#[0-9a-f]{6}$/i);
+/** Bigger than any bench (a 2 m part would not fit on the table). */
+const MAX_MM = 2000;
+
+export const ShapeSchema = z.object({
+  id: Id,
+  name: z.string().max(60),
+  shape: z.enum(SHAPE_KINDS),
+  /**
+   * Its size before scaling (mm): width (x), height (y) and depth (z) of its bounding box. A cylinder,
+   * cone or tube is `width` across and `height` tall; a ring is `width` across with a `depth`-thick tube.
+   */
+  size: z.tuple([z.number().positive().max(MAX_MM), z.number().positive().max(MAX_MM), z.number().positive().max(MAX_MM)]),
+  /** A tube's wall (mm). */
+  wall: z.number().positive().max(MAX_MM).optional(),
+  position: Vec3,
+  rotation: Vec3,
+  scale: z.tuple([z.number().positive().max(100), z.number().positive().max(100), z.number().positive().max(100)]),
+  colour: Colour,
+  material: z.enum(MATERIALS),
+  opacity: z.number().min(0.05).max(1),
+  texture: z.enum(TEXTURES),
+  /** The imported image for `texture: 'image'` (an id in `assets`). */
+  textureAsset: Id.optional(),
+  /** The imported model for `shape: 'mesh'` (an id in `assets`). */
+  asset: Id.optional(),
+  /** The group it belongs to: a group moves, turns, copies and deletes as one. */
+  group: Id.optional(),
+});
+export type Shape = z.infer<typeof ShapeSchema>;
+
+export const GroupSchema = z.object({ id: Id, name: z.string().max(60) });
+export type ShapeGroup = z.infer<typeof GroupSchema>;
+
+/** Files a part carries: an imported model (GLB, base64) or a texture image (PNG/JPEG data). */
+export const AssetSchema = z.object({
+  id: Id,
+  name: z.string().max(120),
+  mime: z.enum(['model/gltf-binary', 'image/png', 'image/jpeg']),
+  /** Base64, no data: prefix. About 3 MB at most once decoded. */
+  data: z.string().max(4_200_000),
+});
+export type PartAsset = z.infer<typeof AssetSchema>;
+
+export const PIN_ROLES = ['power', 'ground', 'digital-out', 'digital-in', 'analog-out', 'pwm-in', 'i2c-sda', 'i2c-scl', 'signal'] as const;
+export type PinRole = (typeof PIN_ROLES)[number];
+export const PIN_ROLE_NAMES: Record<PinRole, string> = {
+  power: 'Power (+)',
+  ground: 'Ground (−)',
+  'digital-out': 'Digital output',
+  'digital-in': 'Digital input',
+  'analog-out': 'Analog output',
+  'pwm-in': 'PWM input',
+  'i2c-sda': 'I²C SDA',
+  'i2c-scl': 'I²C SCL',
+  signal: 'Signal',
+};
+
+/** An electrical terminal: a jumper wire's end goes to `position` (mm, in the part's frame). */
+export const PinSchema = z.object({
+  id: z.string().regex(/^[A-Za-z0-9_+-]{1,12}$/),
+  name: z.string().min(1).max(40),
+  role: z.enum(PIN_ROLES),
+  position: Vec3,
+});
+export type PartPin = z.infer<typeof PinSchema>;
+
+export const MOUNT_KINDS = ['screw-m2', 'screw-m3', 'snap', 'shaft', 'hub', 'magnet'] as const;
+export const MOUNT_NAMES: Record<(typeof MOUNT_KINDS)[number], string> = { 'screw-m2': 'M2 screw hole', 'screw-m3': 'M3 screw hole', snap: 'Snap fit', shaft: 'Motor shaft', hub: 'Wheel hub', magnet: 'Magnet' };
+/** A mechanical attachment point: where a screw, shaft or another part fastens, facing `normal`. */
+export const MountSchema = z.object({
+  id: Id,
+  name: z.string().max(40),
+  kind: z.enum(MOUNT_KINDS),
+  position: Vec3,
+  normal: Vec3,
+});
+export type PartMount = z.infer<typeof MountSchema>;
+
+const PinRef = z.string().regex(/^[A-Za-z0-9_+-]{1,12}$/);
+/**
+ * How the part behaves in a circuit. Each one is a part the simulator already models, wired to the
+ * custom part's own pins, so a custom sensor reads, lights and loads the circuit as the real one would.
+ * `shape` points into the geometry: the shape that lights up, or turns.
+ */
+export const BehaviourSchema = z.discriminatedUnion('model', [
+  z.object({ model: z.literal('none') }),
+  /** Closes between `a` and `b` while pressed (a button, a limit switch, a bumper). */
+  z.object({ model: z.literal('switch'), a: PinRef, b: PinRef, latching: z.boolean().optional() }),
+  /** A module with a digital output: OUT goes LOW while it detects (as most sensor boards do). Needs VCC and GND. */
+  z.object({ model: z.literal('digital-sensor'), vcc: PinRef, gnd: PinRef, out: PinRef, what: z.string().max(40).optional() }),
+  /** A module with an analog output between GND and VCC (a light, gas or pressure sensor, a slider). */
+  z.object({ model: z.literal('analog-sensor'), vcc: PinRef, gnd: PinRef, out: PinRef, ohms: z.number().min(100).max(1_000_000).optional(), what: z.string().max(40).optional() }),
+  /** Lights between anode (+) and cathode (−), as an LED; `shape` glows with it. */
+  z.object({ model: z.literal('light'), anode: PinRef, cathode: PinRef, colour: z.enum(['red', 'yellow', 'green', 'blue', 'white']), shape: Id.optional() }),
+  /** Sounds while powered, as a buzzer. */
+  z.object({ model: z.literal('sound'), pos: PinRef, neg: PinRef }),
+  /** Turns while powered, as a DC motor; `shape` (a wheel, a fan) spins with it. */
+  z.object({ model: z.literal('motor'), pos: PinRef, neg: PinRef, shape: Id.optional() }),
+  /** Points where its signal says, as a hobby servo; `shape` turns about the part's up axis. */
+  z.object({ model: z.literal('servo'), signal: PinRef, vcc: PinRef, gnd: PinRef, shape: Id.optional() }),
+]);
+export type PartBehaviour = z.infer<typeof BehaviourSchema>;
+export type BehaviourModel = PartBehaviour['model'];
+export const BEHAVIOUR_NAMES: Record<BehaviourModel, string> = {
+  none: 'No electronics (a mechanical part)',
+  switch: 'Switch or button',
+  'digital-sensor': 'Digital sensor (OUT goes LOW when it detects)',
+  'analog-sensor': 'Analog sensor (a voltage on OUT)',
+  light: 'Light (LED)',
+  sound: 'Buzzer',
+  motor: 'DC motor',
+  servo: 'Servo',
+};
+/** The pins each behaviour is wired through, with what each one is for. */
+export const BEHAVIOUR_PINS: Record<BehaviourModel, Array<{ key: string; label: string; role: PinRole }>> = {
+  none: [],
+  switch: [
+    { key: 'a', label: 'Contact 1', role: 'signal' },
+    { key: 'b', label: 'Contact 2', role: 'signal' },
+  ],
+  'digital-sensor': [
+    { key: 'vcc', label: 'VCC', role: 'power' },
+    { key: 'gnd', label: 'GND', role: 'ground' },
+    { key: 'out', label: 'OUT', role: 'digital-out' },
+  ],
+  'analog-sensor': [
+    { key: 'vcc', label: 'VCC', role: 'power' },
+    { key: 'gnd', label: 'GND', role: 'ground' },
+    { key: 'out', label: 'OUT', role: 'analog-out' },
+  ],
+  light: [
+    { key: 'anode', label: 'Anode (+)', role: 'power' },
+    { key: 'cathode', label: 'Cathode (−)', role: 'ground' },
+  ],
+  sound: [
+    { key: 'pos', label: '+', role: 'power' },
+    { key: 'neg', label: '−', role: 'ground' },
+  ],
+  motor: [
+    { key: 'pos', label: '+', role: 'power' },
+    { key: 'neg', label: '−', role: 'ground' },
+  ],
+  servo: [
+    { key: 'signal', label: 'Signal', role: 'pwm-in' },
+    { key: 'vcc', label: 'V+', role: 'power' },
+    { key: 'gnd', label: 'GND', role: 'ground' },
+  ],
+};
+
+/** Publishing to a shared library (later): a part's review state. A new version starts private again. */
+export const PUBLISH_STATES = ['private', 'submitted', 'approved', 'rejected'] as const;
+export type PublishState = (typeof PUBLISH_STATES)[number];
+export const PublishSchema = z.object({
+  state: z.enum(PUBLISH_STATES),
+  /** The version that was sent for review (later edits make a new version). */
+  version: z.string().optional(),
+  submittedAt: z.string().optional(),
+  reviewedAt: z.string().optional(),
+  reviewer: z.string().max(80).optional(),
+  notes: z.string().max(2000).optional(),
+  /** A part copied from the shared library: the id and version it came from. */
+  forkedFrom: z.object({ id: z.string(), version: z.string() }).optional(),
+});
+
+const SemVer = z.string().regex(/^\d{1,4}\.\d{1,4}\.\d{1,4}$/);
+const PropValue = z.union([z.number().finite(), z.string().max(200), z.boolean()]);
+
+export const CustomPartSchema = z.object({
+  format: z.literal(PART_FORMAT),
+  schemaVersion: z.number().int().min(1),
+  id: Id,
+  name: z.string().min(1).max(60),
+  category: z.enum(PART_CATEGORIES),
+  version: SemVer,
+  description: z.string().max(2000).optional(),
+  author: z.string().max(80).optional(),
+  license: z.string().max(40).optional(),
+  tags: z.array(z.string().max(30)).max(12).optional(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  /** The real part's size (mm): width, height and depth. Measured from the model, or typed in. */
+  dimensions: z.tuple([z.number().positive().max(MAX_MM), z.number().positive().max(MAX_MM), z.number().positive().max(MAX_MM)]),
+  /** Grams (for a robot's weight). */
+  massGrams: z.number().positive().max(100_000).optional(),
+  shapes: z.array(ShapeSchema).min(1).max(200),
+  groups: z.array(GroupSchema).max(50).optional(),
+  assets: z.array(AssetSchema).max(8).optional(),
+  pins: z.array(PinSchema).max(32),
+  mounts: z.array(MountSchema).max(32),
+  behaviour: BehaviourSchema,
+  /** The learner's own properties (supply voltage, range, gear ratio…), shown on the bench. */
+  properties: z.record(z.string().max(40), PropValue).optional(),
+  publish: PublishSchema.optional(),
+});
+export type CustomPart = z.infer<typeof CustomPartSchema>;
+
+/** A file of several parts (a library export). */
+export const PartLibraryFileSchema = z.object({ format: z.literal('tariro-part-library'), schemaVersion: z.number().int().min(1), parts: z.array(z.unknown()).max(500) });
+
+// ───────────────────────────── making and reading parts
+
+const now = () => new Date().toISOString();
+export const slug = (s: string): string =>
+  s
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 24) || 'part';
+/** A fresh id: the name, and a random tail so two parts with one name never clash. */
+export function newPartId(name: string, random: () => number = Math.random): string {
+  return `${slug(name)}-${Math.floor(random() * 36 ** 6)
+    .toString(36)
+    .padStart(6, '0')}`;
+}
+
+export function newShape(kind: ShapeKind, id: string, at: Partial<Pick<Shape, 'position' | 'size' | 'colour' | 'material'>> = {}): Shape {
+  const size: Shape['size'] = at.size ?? (kind === 'box' ? [40, 20, 30] : kind === 'torus' ? [40, 8, 8] : kind === 'wedge' ? [30, 20, 30] : [30, 30, 30]);
+  return {
+    id,
+    name: SHAPE_NAMES[kind],
+    shape: kind,
+    size,
+    ...(kind === 'tube' ? { wall: 3 } : {}),
+    position: at.position ?? [0, size[1] / 2, 0],
+    rotation: [0, 0, 0],
+    scale: [1, 1, 1],
+    colour: at.colour ?? '#3a7bd5',
+    material: at.material ?? 'plastic',
+    opacity: 1,
+    texture: 'none',
+  };
+}
+
+export function newCustomPart(name: string, category: PartCategory, shapes?: Shape[], random?: () => number): CustomPart {
+  const t = now();
+  const s = shapes ?? [newShape('box', 'shape-1')];
+  const part: CustomPart = {
+    format: PART_FORMAT,
+    schemaVersion: PART_SCHEMA_VERSION,
+    id: newPartId(name, random),
+    name,
+    category,
+    version: '1.0.0',
+    createdAt: t,
+    updatedAt: t,
+    dimensions: [1, 1, 1],
+    shapes: s,
+    pins: [],
+    mounts: [],
+    behaviour: { model: 'none' },
+    publish: { state: 'private' },
+  };
+  part.dimensions = measure(part);
+  return part;
+}
+
+/**
+ * Read a part from JSON (a file, the library, a project). Parts from an older format are brought up to
+ * date; a part from a newer app is refused, with a message that says so.
+ */
+export function parseCustomPart(input: unknown): { ok: true; part: CustomPart } | { ok: false; message: string } {
+  let raw: unknown = input;
+  if (typeof input === 'string') {
+    try {
+      raw = JSON.parse(input);
+    } catch {
+      return { ok: false, message: 'This file is not a Tariro part (it is not JSON).' };
+    }
+  }
+  if (!raw || typeof raw !== 'object' || (raw as { format?: unknown }).format !== PART_FORMAT) return { ok: false, message: 'This file is not a Tariro part.' };
+  const version = (raw as { schemaVersion?: unknown }).schemaVersion;
+  if (typeof version === 'number' && version > PART_SCHEMA_VERSION) return { ok: false, message: 'This part was made with a newer Tariro Studio. Update the app to open it.' };
+  const r = CustomPartSchema.safeParse(migrate(raw as Record<string, unknown>));
+  if (!r.success) {
+    const issue = r.error.issues[0];
+    return { ok: false, message: `This part could not be read${issue ? ` (${issue.path.join('.') || 'part'}: ${issue.message})` : ''}.` };
+  }
+  const problems = partProblems(r.data).filter((p) => p.severity === 'error');
+  if (problems.length) return { ok: false, message: problems[0]!.message };
+  return { ok: true, part: r.data };
+}
+
+/** Older formats → this one (there is only version 1 so far: this is where upgrades go). */
+function migrate(raw: Record<string, unknown>): Record<string, unknown> {
+  return { schemaVersion: PART_SCHEMA_VERSION, ...raw };
+}
+
+/** Parts from a file: one part, or a library file of several. Bad entries are reported, not fatal. */
+export function readPartsFile(text: string): { parts: CustomPart[]; problems: string[] } {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return { parts: [], problems: ['This file is not a Tariro part (it is not JSON).'] };
+  }
+  const lib = PartLibraryFileSchema.safeParse(raw);
+  const entries = lib.success ? lib.data.parts : [raw];
+  const parts: CustomPart[] = [];
+  const problems: string[] = [];
+  for (const e of entries) {
+    const r = parseCustomPart(e);
+    if (r.ok) parts.push(r.part);
+    else problems.push(r.message);
+  }
+  return { parts, problems };
+}
+
+export function libraryFile(parts: readonly CustomPart[]): string {
+  return JSON.stringify({ format: 'tariro-part-library', schemaVersion: PART_SCHEMA_VERSION, parts }, null, 1);
+}
+
+// ───────────────────────────── checking a part
+
+export interface PartProblem {
+  message: string;
+  severity: 'error' | 'warning';
+}
+
+/** What is wrong with a part: errors stop it being saved, warnings are shown. */
+export function partProblems(p: CustomPart): PartProblem[] {
+  const out: PartProblem[] = [];
+  const dup = <T extends { id: string }>(list: readonly T[], what: string) => {
+    const seen = new Set<string>();
+    for (const x of list) {
+      if (seen.has(x.id)) out.push({ message: `Two ${what} have the id "${x.id}".`, severity: 'error' });
+      seen.add(x.id);
+    }
+  };
+  dup(p.shapes, 'shapes');
+  dup(p.pins, 'pins');
+  dup(p.mounts, 'attachment points');
+  dup(p.groups ?? [], 'groups');
+  const pinIds = new Set(p.pins.map((x) => x.id));
+  const shapeIds = new Set(p.shapes.map((x) => x.id));
+  const assetIds = new Set((p.assets ?? []).map((a) => a.id));
+  const groupIds = new Set((p.groups ?? []).map((g) => g.id));
+  for (const s of p.shapes) {
+    if (s.shape === 'mesh' && (!s.asset || !assetIds.has(s.asset))) out.push({ message: `${s.name}: its imported model is missing.`, severity: 'error' });
+    if (s.texture === 'image' && (!s.textureAsset || !assetIds.has(s.textureAsset))) out.push({ message: `${s.name}: its texture image is missing.`, severity: 'error' });
+    if (s.group && !groupIds.has(s.group)) out.push({ message: `${s.name} is in a group that does not exist.`, severity: 'error' });
+    if (s.shape === 'tube' && s.wall !== undefined && s.wall * 2 >= s.size[0]) out.push({ message: `${s.name}: its wall is too thick for its width (the tube would be solid).`, severity: 'warning' });
+  }
+  const b = p.behaviour;
+  if (b.model !== 'none') {
+    for (const { key, label } of BEHAVIOUR_PINS[b.model]) {
+      const pin = (b as Record<string, unknown>)[key] as string | undefined;
+      if (!pin || !pinIds.has(pin)) out.push({ message: `The ${BEHAVIOUR_NAMES[b.model].toLowerCase()} needs its ${label} pin: choose one of the part's pins.`, severity: 'error' });
+    }
+    const used = BEHAVIOUR_PINS[b.model].map(({ key }) => (b as Record<string, unknown>)[key]);
+    if (new Set(used).size !== used.length) out.push({ message: 'One pin is used for two jobs in the behaviour. Give each job its own pin.', severity: 'error' });
+    if ('shape' in b && b.shape && !shapeIds.has(b.shape)) out.push({ message: 'The behaviour points at a shape that is no longer in the model.', severity: 'error' });
+  }
+  const assetBytes = (p.assets ?? []).reduce((n, a) => n + a.data.length, 0);
+  if (assetBytes > MAX_PART_ASSET_CHARS) out.push({ message: `The imported models and images in this part come to ${(assetBytes * 0.75 / 1e6).toFixed(1)} MB; a part can carry ${(MAX_PART_ASSET_CHARS * 0.75 / 1e6).toFixed(1)} MB. Remove one, or import a simpler model.`, severity: 'error' });
+  if (!p.pins.length && b.model === 'none' && (p.category === 'sensor' || p.category === 'actuator')) out.push({ message: 'This part has no pins yet: add them on the Pins tab to wire it on the bench.', severity: 'warning' });
+  return out;
+}
+
+/**
+ * How much imported data (base64 characters) one part may carry, and all the parts in one project: a
+ * project file is refused above 20 MB when it is opened, so the parts stay well under that.
+ */
+export const MAX_PART_ASSET_CHARS = 6_000_000;
+export const MAX_PROJECT_PARTS_CHARS = 12_000_000;
+/** The size the parts add to a project file (characters of JSON). */
+export const partsSize = (parts: readonly CustomPart[]): number => parts.reduce((n, p) => n + JSON.stringify(p).length, 0);
+
+// ───────────────────────────── size
+
+const rad = (d: number) => (d * Math.PI) / 180;
+/** The part's size (mm) from its shapes: the box around every shape, turned and scaled as it is. */
+export function measure(p: Pick<CustomPart, 'shapes'>): [number, number, number] {
+  const lo = [Infinity, Infinity, Infinity];
+  const hi = [-Infinity, -Infinity, -Infinity];
+  for (const s of p.shapes) {
+    const half = [0, 1, 2].map((i) => (s.size[i]! * s.scale[i]!) / 2);
+    const [rx, ry, rz] = s.rotation.map(rad) as [number, number, number];
+    // Three.js's default order (XYZ): R = Rx·Ry·Rz applied to the corner.
+    for (const sx of [-1, 1])
+      for (const sy of [-1, 1])
+        for (const sz of [-1, 1]) {
+          let [x, y, z] = [sx * half[0]!, sy * half[1]!, sz * half[2]!];
+          [x, y] = [x * Math.cos(rz) - y * Math.sin(rz), x * Math.sin(rz) + y * Math.cos(rz)];
+          [x, z] = [x * Math.cos(ry) + z * Math.sin(ry), -x * Math.sin(ry) + z * Math.cos(ry)];
+          [y, z] = [y * Math.cos(rx) - z * Math.sin(rx), y * Math.sin(rx) + z * Math.cos(rx)];
+          const c = [x + s.position[0], y + s.position[1], z + s.position[2]];
+          for (let i = 0; i < 3; i++) {
+            lo[i] = Math.min(lo[i]!, c[i]!);
+            hi[i] = Math.max(hi[i]!, c[i]!);
+          }
+        }
+  }
+  return [0, 1, 2].map((i) => Math.max(0.1, Math.round((hi[i]! - lo[i]!) * 10) / 10)) as [number, number, number];
+}
+
+/** Its footprint on the table (mm), for spacing parts on the bench. */
+export const footprint = (p: CustomPart): { w: number; d: number } => ({ w: p.dimensions[0], d: p.dimensions[2] });
+
+// ───────────────────────────── versions and publishing
+
+export function bumpVersion(v: string, step: 'major' | 'minor' | 'patch'): string {
+  const [a, b, c] = v.split('.').map(Number) as [number, number, number];
+  return step === 'major' ? `${a + 1}.0.0` : step === 'minor' ? `${a}.${b + 1}.0` : `${a}.${b}.${c + 1}`;
+}
+/** −1, 0 or 1, as `a` is older than, the same as or newer than `b`. */
+export function compareVersions(a: string, b: string): number {
+  const x = a.split('.').map(Number);
+  const y = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return (x[i] ?? 0) < (y[i] ?? 0) ? -1 : 1;
+  return 0;
+}
+
+export type PublishAction = 'submit' | 'withdraw' | 'approve' | 'reject';
+const PUBLISH_FLOW: Record<PublishState, Partial<Record<PublishAction, PublishState>>> = {
+  private: { submit: 'submitted' },
+  submitted: { withdraw: 'private', approve: 'approved', reject: 'rejected' },
+  approved: {},
+  rejected: { submit: 'submitted', withdraw: 'private' },
+};
+/**
+ * The review workflow for a shared library: a learner submits a version, a reviewer approves or rejects
+ * it, a rejected part can be fixed and sent again. Approving is the reviewer's (`approve`/`reject` are
+ * refused for the author's own app; a library service calls them).
+ */
+export function publishStep(p: CustomPart, action: PublishAction, by: { reviewer?: string; notes?: string; at?: string } = {}): CustomPart {
+  const from = p.publish?.state ?? 'private';
+  const to = PUBLISH_FLOW[from][action];
+  if (!to) throw new Error(`A part that is ${from} cannot be ${action === 'submit' ? 'submitted' : `${action}d`}.`);
+  if (action === 'submit' && partProblems(p).some((x) => x.severity === 'error')) throw new Error('Fix the part’s problems before sending it for review.');
+  if ((action === 'approve' || action === 'reject') && !by.reviewer) throw new Error('Only a reviewer can approve or reject a part.');
+  const at = by.at ?? now();
+  return {
+    ...p,
+    publish: {
+      ...(p.publish?.forkedFrom ? { forkedFrom: p.publish.forkedFrom } : {}),
+      state: to,
+      version: p.version,
+      ...(action === 'submit' ? { submittedAt: at } : p.publish?.submittedAt ? { submittedAt: p.publish.submittedAt } : {}),
+      ...(action === 'approve' || action === 'reject' ? { reviewedAt: at, reviewer: by.reviewer! } : {}),
+      ...(by.notes ? { notes: by.notes } : {}),
+    },
+  };
+}
+
+/** A part changed and saved: the next version, and private again if a version of it had been published. */
+export function nextVersion(p: CustomPart, step: 'major' | 'minor' | 'patch' = 'minor'): CustomPart {
+  return {
+    ...p,
+    version: bumpVersion(p.version, step),
+    updatedAt: now(),
+    publish: { state: 'private', ...(p.publish?.forkedFrom ? { forkedFrom: p.publish.forkedFrom } : {}) },
+  };
+}
+
+/** What a shared library would list for the part (its manifest): no geometry, a checksum of the whole. */
+export function publishManifest(p: CustomPart): { id: string; version: string; name: string; category: PartCategory; author?: string; license?: string; tags: string[]; pins: number; behaviour: BehaviourModel; bytes: number; checksum: string } {
+  const text = JSON.stringify(p);
+  return {
+    id: p.id,
+    version: p.version,
+    name: p.name,
+    category: p.category,
+    ...(p.author ? { author: p.author } : {}),
+    ...(p.license ? { license: p.license } : {}),
+    tags: p.tags ?? [],
+    pins: p.pins.length,
+    behaviour: p.behaviour.model,
+    bytes: text.length,
+    checksum: fnv1a(text),
+  };
+}
+function fnv1a(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0');
+}
+
+// ───────────────────────────── in the simulator
+
+/**
+ * The circuit parts a custom part on the bench becomes: its behaviour's model, wired to the nets its
+ * pins are on (`nodeOf(pinId)`). A part with no electronics adds nothing.
+ */
+export function customCircuitParts(def: CustomPart, id: string, label: string, nodeOf: (pin: string) => string): Part[] {
+  const b = def.behaviour;
+  const n = (pin: string) => nodeOf(pin);
+  switch (b.model) {
+    case 'none':
+      return [];
+    case 'switch':
+      return [{ kind: b.latching ? 'switch' : 'button', id, label, a: n(b.a), b: n(b.b) }];
+    case 'digital-sensor':
+      // Modelled as the IR obstacle module: OUT LOW while something is detected (its input below the range).
+      return [{ kind: 'ir-obstacle', id, label, vcc: n(b.vcc), gnd: n(b.gnd), out: n(b.out), rangeCm: 30 }];
+    case 'analog-sensor':
+      // A divider between VCC and GND whose middle is the reading.
+      return [{ kind: 'potentiometer', id, label, high: n(b.vcc), wiper: n(b.out), low: n(b.gnd), ohms: b.ohms ?? 10_000 }];
+    case 'light':
+      return [{ kind: 'led', id, label, anode: n(b.anode), cathode: n(b.cathode), colour: b.colour as LedColour }];
+    case 'sound':
+      return [{ kind: 'buzzer', id, label, pos: n(b.pos), neg: n(b.neg) }];
+    case 'motor':
+      return [{ kind: 'dc-motor', id, label, pos: n(b.pos), neg: n(b.neg) }];
+    case 'servo':
+      return [{ kind: 'servo', id, label, signal: n(b.signal), pos: n(b.vcc), neg: n(b.gnd) }];
+  }
+}
+
+/** What the learner operates on the bench for this part (as for the built-in parts). */
+export function customControl(def: CustomPart): 'press' | 'toggle' | 'detect' | 'level' | undefined {
+  const b = def.behaviour;
+  return b.model === 'switch' ? (b.latching ? 'toggle' : 'press') : b.model === 'digital-sensor' ? 'detect' : b.model === 'analog-sensor' ? 'level' : undefined;
+}
+
+// ───────────────────────────── starting points
+
+type Spec = Omit<Shape, 'id' | 'name' | 'rotation' | 'scale' | 'opacity' | 'texture' | 'material' | 'colour'> & Partial<Pick<Shape, 'name' | 'rotation' | 'material' | 'colour' | 'opacity' | 'texture'>>;
+const shapes = (list: Spec[]): Shape[] =>
+  list.map((s, i) => ({
+    id: `shape-${i + 1}`,
+    name: s.name ?? SHAPE_NAMES[s.shape],
+    rotation: [0, 0, 0],
+    scale: [1, 1, 1],
+    material: 'plastic',
+    colour: '#3a7bd5',
+    opacity: 1,
+    texture: 'none',
+    ...s,
+  }));
+
+/** Templates to start from: each one a real kind of robotics part, ready to change. */
+export const PART_TEMPLATES: Record<string, { name: string; category: PartCategory; make(): Pick<CustomPart, 'shapes' | 'pins' | 'mounts' | 'behaviour'> & { properties?: CustomPart['properties']; groups?: CustomPart['groups'] } }> = {
+  blank: { name: 'Blank part', category: 'other', make: () => ({ shapes: shapes([{ shape: 'box', size: [30, 10, 30], position: [0, 5, 0], name: 'Base' }]), pins: [], mounts: [], behaviour: { model: 'none' } }) },
+  'sensor-housing': {
+    name: 'Sensor with a housing',
+    category: 'sensor',
+    make: () => ({
+      shapes: shapes([
+        { shape: 'box', name: 'Housing', size: [32, 14, 22], position: [0, 7, 0], colour: '#263238' },
+        { shape: 'cylinder', name: 'Sensor window', size: [10, 3, 10], position: [0, 15.5, 0], colour: '#90caf9', material: 'glass', opacity: 0.7 },
+        { shape: 'box', name: 'Board', size: [30, 1.6, 20], position: [0, 0.8, 0], colour: '#1b5e20', material: 'pcb', texture: 'pcb-traces' },
+      ]),
+      pins: [
+        { id: 'VCC', name: 'VCC', role: 'power', position: [-2.54, 1.6, 11] },
+        { id: 'GND', name: 'GND', role: 'ground', position: [0, 1.6, 11] },
+        { id: 'OUT', name: 'OUT', role: 'digital-out', position: [2.54, 1.6, 11] },
+      ],
+      mounts: [
+        { id: 'hole-1', name: 'Left hole', kind: 'screw-m3', position: [-13, 0, 0], normal: [0, -1, 0] },
+        { id: 'hole-2', name: 'Right hole', kind: 'screw-m3', position: [13, 0, 0], normal: [0, -1, 0] },
+      ],
+      behaviour: { model: 'digital-sensor', vcc: 'VCC', gnd: 'GND', out: 'OUT', what: 'Something in front' },
+      properties: { 'Supply (V)': 5, 'Range (cm)': 30 },
+    }),
+  },
+  'motor-mount': {
+    name: 'Motor mount',
+    category: 'motor-mount',
+    make: () => ({
+      shapes: shapes([
+        { shape: 'box', name: 'Base plate', size: [40, 3, 30], position: [0, 1.5, 0], colour: '#eceff1' },
+        { shape: 'box', name: 'Upright', size: [40, 30, 3], position: [0, 18, -13.5], colour: '#eceff1' },
+        { shape: 'tube', name: 'Motor collar', size: [26, 6, 26], wall: 2, position: [0, 18, -9], rotation: [90, 0, 0], colour: '#eceff1' },
+      ]),
+      pins: [],
+      mounts: [
+        { id: 'base-1', name: 'Base screw 1', kind: 'screw-m3', position: [-15, 0, 5], normal: [0, -1, 0] },
+        { id: 'base-2', name: 'Base screw 2', kind: 'screw-m3', position: [15, 0, 5], normal: [0, -1, 0] },
+        { id: 'shaft', name: 'Motor shaft', kind: 'shaft', position: [0, 18, -15], normal: [0, 0, -1] },
+      ],
+      behaviour: { model: 'none' },
+    }),
+  },
+  wheel: {
+    name: 'Wheel with a motor',
+    category: 'wheel',
+    make: () => ({
+      shapes: shapes([
+        { shape: 'cylinder', name: 'Tyre', size: [65, 26, 65], position: [0, 32.5, 0], rotation: [0, 0, 90], colour: '#212121', material: 'rubber', texture: 'stripes' },
+        { shape: 'cylinder', name: 'Hub', size: [30, 28, 30], position: [0, 32.5, 0], rotation: [0, 0, 90], colour: '#fdd835' },
+      ]),
+      pins: [
+        { id: 'P', name: 'Motor +', role: 'power', position: [16, 32.5, 0] },
+        { id: 'N', name: 'Motor −', role: 'ground', position: [16, 28, 0] },
+      ],
+      mounts: [{ id: 'hub', name: 'Hub', kind: 'hub', position: [14, 32.5, 0], normal: [1, 0, 0] }],
+      behaviour: { model: 'motor', pos: 'P', neg: 'N', shape: 'shape-1' },
+      properties: { 'Diameter (mm)': 65 },
+    }),
+  },
+  chassis: {
+    name: 'Chassis plate',
+    category: 'chassis',
+    make: () => ({
+      shapes: shapes([
+        { shape: 'box', name: 'Plate', size: [140, 4, 100], position: [0, 22, 0], colour: '#fafafa', material: 'plastic', texture: 'grid' },
+        { shape: 'cylinder', name: 'Front castor', size: [16, 20, 16], position: [0, 10, -38], colour: '#9e9e9e', material: 'metal' },
+        { shape: 'box', name: 'Battery bay', size: [60, 14, 30], position: [0, 31, 25], colour: '#37474f' },
+      ]),
+      pins: [],
+      mounts: [
+        { id: 'motor-l', name: 'Left motor', kind: 'screw-m3', position: [-60, 20, 20], normal: [-1, 0, 0] },
+        { id: 'motor-r', name: 'Right motor', kind: 'screw-m3', position: [60, 20, 20], normal: [1, 0, 0] },
+        { id: 'board', name: 'Board holes', kind: 'screw-m3', position: [0, 24, -10], normal: [0, 1, 0] },
+      ],
+      behaviour: { model: 'none' },
+    }),
+  },
+  'arm-link': {
+    name: 'Arm link with a servo',
+    category: 'arm',
+    make: () => ({
+      shapes: shapes([
+        { shape: 'box', name: 'Servo body', size: [23, 22, 12], position: [0, 11, 0], colour: '#1565c0' },
+        { shape: 'cylinder', name: 'Horn', size: [8, 4, 8], position: [5.5, 24, 0], colour: '#ffffff' },
+        { shape: 'box', name: 'Link', size: [60, 4, 10], position: [30, 28, 0], colour: '#ff7043' },
+      ]),
+      pins: [
+        { id: 'S', name: 'Signal', role: 'pwm-in', position: [-11.5, 4, 2.54] },
+        { id: 'V', name: 'V+', role: 'power', position: [-11.5, 4, 0] },
+        { id: 'G', name: 'GND', role: 'ground', position: [-11.5, 4, -2.54] },
+      ],
+      mounts: [{ id: 'link-end', name: 'Link end', kind: 'screw-m2', position: [58, 30, 0], normal: [0, 1, 0] }],
+      behaviour: { model: 'servo', signal: 'S', vcc: 'V', gnd: 'G', shape: 'shape-3' },
+      groups: [],
+    }),
+  },
+  enclosure: {
+    name: 'Electronics enclosure',
+    category: 'enclosure',
+    make: () => ({
+      shapes: shapes([
+        { shape: 'box', name: 'Box', size: [80, 30, 55], position: [0, 15, 0], colour: '#eeeeee', opacity: 0.6 },
+        { shape: 'box', name: 'Lid', size: [82, 3, 57], position: [0, 31.5, 0], colour: '#e53935' },
+        { shape: 'cylinder', name: 'Status light', size: [5, 3, 5], position: [30, 34.5, 20], colour: '#43a047', material: 'glass' },
+      ]),
+      pins: [
+        { id: 'A', name: 'LED +', role: 'power', position: [-40, 5, 0] },
+        { id: 'K', name: 'LED −', role: 'ground', position: [-40, 5, 2.54] },
+      ],
+      mounts: [{ id: 'lid', name: 'Lid screws', kind: 'screw-m2', position: [0, 33, 0], normal: [0, 1, 0] }],
+      behaviour: { model: 'light', anode: 'A', cathode: 'K', colour: 'green', shape: 'shape-3' },
+    }),
+  },
+  'board-housing': {
+    name: 'Circuit board housing',
+    category: 'board-housing',
+    make: () => ({
+      shapes: shapes([
+        { shape: 'box', name: 'Tray', size: [75, 6, 58], position: [0, 3, 0], colour: '#455a64' },
+        { shape: 'box', name: 'Board', size: [68.6, 1.6, 53.3], position: [0, 7, 0], colour: '#00838f', material: 'pcb', texture: 'pcb-traces' },
+      ]),
+      pins: [],
+      mounts: ['-31,-24', '31,-24', '-31,24', '31,24'].map((xy, i) => {
+        const [x, z] = xy.split(',').map(Number) as [number, number];
+        return { id: `post-${i + 1}`, name: `Post ${i + 1}`, kind: 'screw-m3' as const, position: [x, 6, z] as [number, number, number], normal: [0, 1, 0] as [number, number, number] };
+      }),
+      behaviour: { model: 'none' },
+    }),
+  },
+  bracket: {
+    name: 'L bracket',
+    category: 'bracket',
+    make: () => ({
+      shapes: shapes([
+        { shape: 'box', name: 'Foot', size: [30, 3, 20], position: [0, 1.5, 0], colour: '#b0bec5', material: 'metal' },
+        { shape: 'box', name: 'Upright', size: [30, 25, 3], position: [0, 12.5, -8.5], colour: '#b0bec5', material: 'metal' },
+        { shape: 'wedge', name: 'Gusset', size: [3, 12, 12], position: [0, 9, -1], colour: '#b0bec5', material: 'metal' },
+      ]),
+      pins: [],
+      mounts: [
+        { id: 'foot', name: 'Foot hole', kind: 'screw-m3', position: [0, 0, 3], normal: [0, -1, 0] },
+        { id: 'upright', name: 'Upright hole', kind: 'screw-m3', position: [0, 16, -10], normal: [0, 0, -1] },
+      ],
+      behaviour: { model: 'none' },
+    }),
+  },
+};
+
+/** A new part from a template. */
+export function partFromTemplate(template: keyof typeof PART_TEMPLATES | string, random?: () => number): CustomPart {
+  const t = PART_TEMPLATES[template] ?? PART_TEMPLATES['blank']!;
+  const made = t.make();
+  const p = newCustomPart(t.name, t.category, made.shapes, random);
+  const out: CustomPart = { ...p, pins: made.pins, mounts: made.mounts, behaviour: made.behaviour, ...(made.properties ? { properties: made.properties } : {}), ...(made.groups?.length ? { groups: made.groups } : {}) };
+  out.dimensions = measure(out);
+  return out;
+}

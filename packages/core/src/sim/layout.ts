@@ -23,6 +23,7 @@ import { MALKON_ESP32_OUTLINE, MALKON_ESP32_PINS } from './malkon-esp32.js';
 import { DEVBOARD_OUTLINES, DEVKITC_PINS, PICO_PINS } from './devboards.js';
 import { SMRS_PINS, type BenchPin } from './smrs.js';
 import { BOARD_OUTLINES, MEGA_PINS, NANO_PINS, UNO_PINS } from './arduino-boards.js';
+import { CustomPartSchema, customCircuitParts, footprint, type CustomPart } from '../parts/customPart.js';
 
 export const PITCH = 2.54; // mm between holes
 /** Columns of a half-size breadboard (400 holes), the default. */
@@ -38,7 +39,7 @@ export const PLACEABLE = ['led', 'resistor', 'button', 'switch', 'potentiometer'
 export type PlaceableKind = (typeof PLACEABLE)[number];
 
 /** A connection: a breadboard hole or rail hole, a board pin, or a pin of a kit on the table ("fx:pca-1:SDA"). */
-const ConnId = z.string().regex(/^(bb:[a-j]([1-9]|[1-5]\d|6[0-3])|bb:(top|bot)[+-]([1-9]|[1-5]\d|6[0-3])|pin:[A-Za-z0-9]{1,6}|fx:[a-z0-9-]{1,40}:(GND|OE|SCL|SDA|VCC|VP|TG|TV|P|N|G|V|S|[BHER][GVS]))$/);
+const ConnId = z.string().regex(/^(bb:[a-j]([1-9]|[1-5]\d|6[0-3])|bb:(top|bot)[+-]([1-9]|[1-5]\d|6[0-3])|pin:[A-Za-z0-9]{1,6}|fx:[a-z0-9-]{1,40}:[A-Za-z0-9_+-]{1,12})$/);
 export const PlacedPartSchema = z.object({
   id: z.string().regex(/^[a-z0-9-]{1,40}$/),
   kind: z.enum(PLACEABLE),
@@ -163,7 +164,9 @@ const ArmJoint = z.object({ pin: z.string().regex(/^(A?\d{1,2}|ch(\d|1[0-5])(@[a
  */
 export const FixtureSchema = z.object({
   id: z.string().regex(/^[a-z0-9-]{1,40}$/),
-  kind: z.enum(['servo-arm', 'pca9685', 'battery-pack', 'servo', 'block']),
+  kind: z.enum(['servo-arm', 'pca9685', 'battery-pack', 'servo', 'block', 'custom']),
+  /** A part the learner made (Part Creator): its id in the layout's `customParts`. */
+  part: z.string().regex(/^[a-z0-9-]{1,40}$/).optional(),
   x: z.number().min(-1500).max(1500),
   z: z.number().min(-1500).max(1500),
   turn: z.number().min(-360).max(360),
@@ -209,6 +212,8 @@ export const FIXTURE_SIZE: Record<Fixture['kind'], { w: number; d: number }> = {
   /** A 20 mm cube for the arm to pick up. */
   block: { w: 20, d: 20 },
   servo: { w: 33, d: 13 },
+  /** A learner's part: its own size (`fixtureFootprint`); this when its definition is missing. */
+  custom: { w: 40, d: 40 },
 };
 
 /**
@@ -224,7 +229,23 @@ export const FIXTURE_PINS: Record<Fixture['kind'], string[]> = {
   'servo-arm': ['BG', 'BV', 'BS', 'HG', 'HV', 'HS', 'EG', 'EV', 'ES', 'RG', 'RV', 'RS'],
   // A servo on its own: the three sockets of its plug, for jumper wires while it is not on a PCA9685.
   servo: ['G', 'V', 'S'],
+  // A learner's part: its own pins (`fixturePins`).
+  custom: [],
 };
+/** The definition of a learner's part on the bench, from the project's copy of it. */
+export const customPartOf = (layout: Pick<CircuitLayout, 'customParts'>, f: Fixture): CustomPart | undefined => (f.kind === 'custom' ? layout.customParts?.find((p) => p.id === f.part) : undefined);
+/** A kit's pins (a learner's part: the pins it was made with). */
+export const fixturePins = (layout: Pick<CircuitLayout, 'customParts'>, f: Fixture): string[] => (f.kind === 'custom' ? (customPartOf(layout, f)?.pins.map((p) => p.id) ?? []) : FIXTURE_PINS[f.kind]);
+/** A kit pin's name, as the learner reads it. */
+export function fixturePinName(layout: Pick<CircuitLayout, 'customParts'>, f: Fixture | undefined, pin: string): string {
+  if (f?.kind === 'custom') return customPartOf(layout, f)?.pins.find((p) => p.id === pin)?.name ?? pin;
+  return FIXTURE_PIN_NAMES[pin] ?? pin;
+}
+/** A kit's footprint on the table (mm, before it is turned). */
+export function fixtureFootprint(layout: Pick<CircuitLayout, 'customParts'>, f: Fixture): { w: number; d: number } {
+  const def = customPartOf(layout, f);
+  return def ? footprint(def) : FIXTURE_SIZE[f.kind];
+}
 export const FIXTURE_PIN_NAMES: Record<string, string> = {
   GND: 'GND',
   OE: 'OE',
@@ -296,7 +317,7 @@ export function kitLeads(f: Fixture): LeadName[] {
 export const fixtureConn = (fixtureId: string, pin: string): string => `fx:${fixtureId}:${pin}`;
 /** A kit pin's connection id, split: the kit and the pin. */
 export function parseFixtureConn(id: string): { fixtureId: string; pin: string } | undefined {
-  const m = /^fx:([a-z0-9-]{1,40}):([A-Z+]{1,3})$/.exec(id);
+  const m = /^fx:([a-z0-9-]{1,40}):([A-Za-z0-9_+-]{1,12})$/.exec(id);
   return m ? { fixtureId: m[1]!, pin: m[2]! } : undefined;
 }
 /** Four fresh alkaline AA cells in a holder: about 6.4 V with no load, about 0.6 Ω inside. */
@@ -323,8 +344,13 @@ export const CircuitLayoutSchema = z.object({
   wires: z.array(WireSchema).max(400),
   /** Obstacles on the table for robot cars. Missing: a car with an ultrasonic sensor gets a wall 50 cm in front of it. */
   obstacles: z.array(ObstacleSchema).max(20).optional(),
-  /** Kits standing on the table: the Servo Mini Arm and PCA9685 servo driver boards. */
-  fixtures: z.array(FixtureSchema).max(8).optional(),
+  /** Kits standing on the table: the Servo Mini Arm, PCA9685 servo driver boards, and the learner's own parts. */
+  fixtures: z.array(FixtureSchema).max(24).optional(),
+  /**
+   * The learner's own parts this project uses (Part Creator), copied in whole so the project opens on
+   * any computer, with or without the learner's library.
+   */
+  customParts: z.array(CustomPartSchema).max(16).optional(),
 });
 export type PlacedPart = z.infer<typeof PlacedPartSchema>;
 export type Wire = z.infer<typeof WireSchema>;
@@ -859,7 +885,7 @@ export function analyseLayout(layout: CircuitLayout, board: BoardDefinition): La
   // the same copper as its screw terminal's. A wire to a kit that is not on the bench joins nothing.
   const kitIds = new Set((layout.fixtures ?? []).map((f) => f.id));
   for (const f of layout.fixtures ?? []) {
-    for (const pin of FIXTURE_PINS[f.kind]) used.add(fixtureConn(f.id, pin));
+    for (const pin of fixturePins(layout, f)) used.add(fixtureConn(f.id, pin));
     if (f.kind === 'pca9685') {
       uf.union(fixtureConn(f.id, 'GND'), fixtureConn(f.id, 'TG'));
       uf.union(fixtureConn(f.id, 'VP'), fixtureConn(f.id, 'TV'));
@@ -1008,6 +1034,19 @@ export function analyseLayout(layout: CircuitLayout, board: BoardDefinition): La
       pos: pca ? kitNode(fixtureConn(pca.id, 'VP')) : kitNode(fixtureConn(f.id, 'V')),
       neg: pca ? kitNode(fixtureConn(pca.id, 'GND')) : kitNode(fixtureConn(f.id, 'G')),
     });
+  }
+  // The learner's own parts: each behaves as the simulator's part its behaviour names, on its own pins' nets.
+  const customCounts = new Map<string, number>();
+  for (const f of layout.fixtures ?? []) {
+    if (f.kind !== 'custom') continue;
+    const def = customPartOf(layout, f);
+    if (!def) {
+      problems.push({ id: f.id, message: 'A part on the bench was made in the Part Creator, but this project does not have it any more. Remove it, or insert it again from your library.', severity: 'warning' });
+      continue;
+    }
+    const n = (customCounts.get(def.id) ?? 0) + 1;
+    customCounts.set(def.id, n);
+    parts.push(...customCircuitParts(def, f.id, n > 1 ? `${def.name} ${n}` : def.name, (pin) => kitNode(fixtureConn(f.id, pin))));
   }
   // The servo arms: each servo's lead in a board pin or a channel of the first PCA9685 (its power then from V+).
   for (const f of layout.fixtures ?? []) {

@@ -42,7 +42,16 @@ export function TooltipLayer() {
         setTip({ text, ...(keys ? { keys } : {}), x: r.left + r.width / 2, y: above ? r.top - 8 : r.bottom + 8, above });
       }, delay);
     };
+    // A finger has no hover: a tap's emulated mouseover, and the focus it gives a button, show no tooltip
+    // (on a phone it stayed over the controls until something else took the focus).
+    let touchedAt = -Infinity;
+    const touched = (e: PointerEvent) => {
+      if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
+      touchedAt = performance.now();
+      hide();
+    };
     const over = (e: Event) => {
+      if (performance.now() - touchedAt < 1000) return;
       const el = (e.target as Element | null)?.closest?.('[data-tip]');
       if (el) show(el, e.type === 'focusin' ? 0 : 450);
       else hide();
@@ -52,6 +61,7 @@ export function TooltipLayer() {
       // React may also reuse the same element with a different tooltip (Run becomes Stop).
       if (current && (!current.isConnected || current.getAttribute('data-tip') !== shownText)) hide();
     }, 250);
+    document.addEventListener('pointerdown', touched, true);
     document.addEventListener('mouseover', over);
     document.addEventListener('focusin', over);
     document.addEventListener('focusout', hide);
@@ -61,6 +71,7 @@ export function TooltipLayer() {
     return () => {
       clearTimeout(timer);
       clearInterval(check);
+      document.removeEventListener('pointerdown', touched, true);
       document.removeEventListener('mouseover', over);
       document.removeEventListener('focusin', over);
       document.removeEventListener('focusout', hide);

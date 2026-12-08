@@ -70,6 +70,7 @@ import { DiagnoseDialog } from './debug/Diagnose';
 import { debug } from './debug/debugger';
 import { t } from './i18n';
 import { useProject } from './project/useProject';
+import { onMobilePlatform, usePhoneLayout } from './ui/phone';
 import { ExtensionLibrary } from './project/ExtensionLibrary';
 
 const EMPTY_WORKSPACE = {};
@@ -207,6 +208,11 @@ export function App() {
   const centre: 'blocks' | 'bench' | 'python' | 'creative' | 'drone' = mode === 'stage' ? 'creative' : mode === 'python' ? 'python' : mode === 'drone' ? 'drone' : bench && (!codeMode || (project.language !== 'micropython' && runsOnAvrSim(getBoard(project.board).fqbn))) ? 'bench' : 'blocks';
   /** Modes that fill the editor themselves (no code panel beside them). */
   const fullWidth = centre === 'python' || centre === 'creative' || centre === 'drone';
+  /** The phone layout, and its bar along the bottom (Blocks, Code, Upload, Run) when this screen has it. */
+  const phoneLayout = usePhoneLayout();
+  const phoneTabs = !(fullWidth || (codeMode && centre !== 'bench'));
+  /** The Android app (or a browser): a program goes to the board over a USB-OTG cable or Bluetooth. */
+  const mobilePlatform = onMobilePlatform();
   /** Compiler diagnostics and the exact code they belong to (stale once the blocks change). */
   const [built, setBuilt] = useState<{ code: string; diagnostics: Diagnostic[] } | null>(null);
   const blocks = useRef<BlockWorkspaceHandle>(null);
@@ -448,6 +454,8 @@ export function App() {
     setRevealLine(p.line ?? null);
   }, []);
 
+  /** On a computer in the phone layout, the bar's Upload does what the toolbar's does, when it can. */
+  const phoneCanUpload = !!port && (language === 'micropython' || toolchain.status?.ready === true) && toolchain.busy === false && live.phase === 'idle' && !pythonBusy;
   const build = async (kind: 'verify' | 'upload') => {
     setTab('output');
     const r =
@@ -628,6 +636,14 @@ export function App() {
           portOnly={mode !== 'upload'}
           onVerify={() => void build('verify')}
           onUpload={() => void build('upload')}
+          phoneUpload={
+            // One Upload on a screen: on a phone it is the one in the bar along the bottom.
+            phoneLayout && phoneTabs
+              ? 'hidden'
+              : mobilePlatform
+                ? { onClick: () => setSendOpen(true), tip: `Upload the program to ${board.name} over a USB-OTG cable or Bluetooth` }
+                : undefined
+          }
           onCancel={() => void toolchain.cancel()}
           onInstallPlatform={() => {
             setTab('output');
@@ -837,18 +853,27 @@ export function App() {
         </div>
       </main>
       {/* Phones only (hidden by CSS on wider screens): switch between the main view and the code. */}
-      <nav className="phone-tabs" aria-label="Panels" hidden={fullWidth || (codeMode && centre !== 'bench')}>
+      <nav className="phone-tabs" aria-label="Panels" hidden={!phoneTabs}>
         <button type="button" className={phonePane === 'main' ? 'on' : ''} aria-pressed={phonePane === 'main'} onClick={() => setPhonePane('main')} data-testid="phone-main">
           {centre === 'bench' ? <Box className="icon" aria-hidden="true" /> : centre === 'creative' ? <Palette className="icon" aria-hidden="true" /> : centre === 'drone' ? <Drone className="icon" aria-hidden="true" /> : <Blocks className="icon" aria-hidden="true" />}
-          {centre === 'bench' ? 'Workbench' : centre === 'creative' ? 'Stage' : centre === 'drone' ? 'Drone' : codeMode ? 'Program' : 'Blocks'}
+          <span className="phone-tab-label">{centre === 'bench' ? 'Workbench' : centre === 'creative' ? 'Stage' : centre === 'drone' ? 'Drone' : codeMode ? 'Program' : 'Blocks'}</span>
         </button>
         <button type="button" className={phonePane === 'side' ? 'on' : ''} aria-pressed={phonePane === 'side'} onClick={() => setPhonePane('side')} data-testid="phone-side">
           <Code className="icon" aria-hidden="true" />
-          {codeMode ? 'Output' : 'Code'}
+          <span className="phone-tab-label">{codeMode ? 'Output' : 'Code'}</span>
         </button>
-        <button type="button" className="phone-send" onClick={() => setSendOpen(true)} aria-label={`Send the program to ${board.name}`} data-testid="phone-send">
+        {/* Upload: from the Android app over a USB-OTG cable or Bluetooth; in Tariro Studio on a computer, with its toolchain. */}
+        <button
+          type="button"
+          className="phone-send"
+          onClick={() => (mobilePlatform ? setSendOpen(true) : void build('upload'))}
+          disabled={!mobilePlatform && !phoneCanUpload}
+          aria-label={`Upload the program to ${board.name}`}
+          data-tip={mobilePlatform || phoneCanUpload ? `Upload the program to ${board.name}` : port ? (toolchain.status?.problem ?? 'Checking the Arduino toolchain…') : 'Connect a board and choose its port (More → Connect)'}
+          data-testid="phone-upload"
+        >
           <Upload className="icon" aria-hidden="true" />
-          Send
+          {toolchain.busy === 'upload' ? 'Uploading…' : 'Upload'}
         </button>
         {/* The one action, under the thumb: run the program on the simulator. */}
         <button
@@ -863,7 +888,7 @@ export function App() {
           {simulation.running ? 'Stop' : 'Run'}
         </button>
       </nav>
-      {/* Phones: send the program to a board over a USB-OTG cable or Bluetooth. (Loaded with the app: as
+      {/* Phones: upload the program to a board over a USB-OTG cable or Bluetooth. (Loaded with the app: as
           a separate chunk it changed how the shared code was bundled and the Stage's AI window froze.) */}
       {sendOpen && <SendToBoard board={board} workspace={workspace} micropython={language === 'micropython' ? code : null} typedCpp={codeMode && language !== 'micropython'} onClose={() => setSendOpen(false)} />}
       <footer className="statusbar">
@@ -1000,8 +1025,11 @@ export function App() {
           onChoose={chooseStart}
           fromHome={homeOpen}
           onContinue={() => {
+            // Just opened, on a fresh untouched project: carry on with the project worked on last.
+            const last = !homeOpen && project.id === startProjectId && !proj.path && !proj.dirty ? proj.recent[0] : undefined;
             setShowStart(false);
             setHomeOpen(false);
+            if (last) proj.actions.openPath(last.path);
           }}
           onOpen={() => {
             setShowStart(false);

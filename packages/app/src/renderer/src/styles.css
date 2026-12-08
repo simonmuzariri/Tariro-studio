@@ -920,7 +920,7 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 .vision-table th, .vision-table td { padding: 3px 5px; text-align: left; border-bottom: 1px solid var(--border); white-space: nowrap; }
 .vision-cal { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: var(--fs-sm); }
 .vision-cal li { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   .vision-body { grid-template-columns: 1fr; overflow: auto; }
   .vision-canvas { flex: none; }
 }
@@ -940,10 +940,10 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 .phone-view video.phone-own { transform: none; }
 .phone-wait { position: absolute; top: 40%; left: 0; right: 0; margin: 0; text-align: center; color: #ddd; font-size: var(--fs-sm); }
 .phone-as-camera { display: flex; gap: 6px; align-items: center; font-size: var(--fs-sm); font-weight: 600; }
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   .phone-body, .phone-sender { grid-template-columns: 1fr; }
 }
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   .rl-body { grid-template-columns: 1fr; overflow: auto; }
   .ml-body { grid-template-columns: 1fr; overflow: auto; }
   .ml-models, .ml-edit { overflow: visible; }
@@ -982,8 +982,9 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 .drone-side { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-left: 1px solid var(--border); background: var(--surface-1); }
 .drone-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: var(--s2) var(--s3); border-bottom: 1px solid var(--border); }
 .drone-follow { margin-left: auto; font-size: var(--fs-sm); }
-.drone-view { position: relative; flex: 1 1 auto; min-height: 180px; }
-.drone-canvas { display: block; }
+.drone-view { position: relative; flex: 1 1 auto; min-height: 180px; overflow: hidden; touch-action: none; }
+/* The canvas fills the view and never sizes it: the view can shrink (a window made smaller, a phone turned). */
+.drone-canvas { display: block; position: absolute; inset: 0; width: 100%; height: 100%; }
 .drone-message { display: flex; align-items: center; gap: 6px; margin: 0; padding: 6px var(--s3); border-top: 1px solid var(--border); font-size: var(--fs-sm); color: var(--text-2); }
 .drone-message.bad { color: var(--danger); font-weight: 600; }
 .drone-panel { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s3); align-items: start; padding: var(--s2) var(--s3) var(--s3); border-top: 1px solid var(--border); font-size: var(--fs-sm); }
@@ -1302,7 +1303,7 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
  * Phones (under 760 px), from the unslop pass: one panel at a time; a slim top bar (Home, the
  * project, More); the toolbar as a sheet that More opens; and one red action under the thumb (Run).
  */
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   :root { --titlebar-h: 44px; --gap: 6px; --toolbox-w: 68px; }
   .shell { grid-template-rows: var(--titlebar-h) minmax(0, 1fr) auto; }
   .statusbar { display: none; }
@@ -1333,10 +1334,11 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
   .editor[data-pane='side'] > :not(.code-column) { display: none !important; }
   .code-column { grid-template-rows: minmax(0, 1fr) var(--gap) minmax(160px, 42%); }
   /* The bottom bar: the two panels, and Run in Tariro red. */
-  .phone-tabs:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr auto auto; align-items: center; gap: 6px; padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); background: var(--surface-0); border-top: 1px solid var(--border); }
+  .phone-tabs:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto; align-items: center; gap: 6px; padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); background: var(--surface-0); border-top: 1px solid var(--border); }
   .phone-tabs button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 38px; padding: 0 10px; font-size: var(--fs-sm); border: 0; border-radius: var(--r-md); background: transparent; color: var(--text-2); font: inherit; font-weight: 600; cursor: pointer; transition: background-color var(--t-fast), color var(--t-fast); }
   .phone-tabs button.on { background: var(--surface-3); color: var(--text); }
   .phone-tabs .phone-send { padding: 0 12px; color: var(--text); box-shadow: inset 0 0 0 1px var(--border-strong); }
+  .phone-tabs .phone-send:disabled { opacity: 0.45; cursor: default; }
   .phone-tabs .phone-run { min-width: 84px; padding: 0 16px; background: var(--brand); color: var(--on-brand); }
   .phone-tabs .phone-run.running { background: var(--text); color: var(--surface-0); }
   .phone-tabs .phone-run:disabled { opacity: 0.45; }
@@ -1429,7 +1431,7 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 
 /* Stage on a phone: the code or the stage, one at a time, with the flag always at hand. */
 .cs-phone-switch { display: none; }
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   .cs { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 6px; }
   .cs-phone-switch { display: flex; align-items: center; gap: 4px; padding: 3px; border-radius: var(--r-md); background: var(--surface-3); }
   .cs-phone-switch button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: 1; height: 32px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-2); font: inherit; font-size: var(--fs-sm); font-weight: 600; cursor: pointer; transition: background-color var(--t-fast), color var(--t-fast); }
@@ -1476,7 +1478,7 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
   .bench:has(.bench-props:not([hidden])) :is(.bench-view-tools, .bench-obstacles, .bench-hint) { display: none; }
 }
 /* A phone has Run under the thumb (the bar at the bottom): the bench does not show a second one. */
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   .shell:has(.phone-tabs:not([hidden])) :is(.bench-run, .bench-run-sep) { display: none; }
 }
 
@@ -1525,7 +1527,7 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 /* ───────── Phones: Apple's Human Interface Guidelines ─────────
    Every control is at least 44 × 44 pt, text fields are 16 px (iPhone Safari zooms into smaller ones
    on tap), and nothing sits under a notch, a rounded corner or the home indicator. */
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   .shell { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
   .titlebar { padding-top: env(safe-area-inset-top); }
   :root[data-platform='mobile'] { --titlebar-h: calc(48px + env(safe-area-inset-top)); }
@@ -1534,6 +1536,10 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
   .btn.icon-only, .btn.small.icon-only, .toolbar .btn.icon-only, .tb-btn.icon-only { width: 44px; min-width: 44px; }
   .phone-tabs:not([hidden]) { gap: 8px; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); }
   .phone-tabs button { height: 44px; padding: 0 12px; }
+  /* The two panel tabs give way first (their words shorten); Upload and Run always fit, down to a 320 px phone. */
+  .phone-tabs button { min-width: 0; }
+  .phone-tab-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .phone-tabs .icon { flex: none; }
   .menu-item { min-height: 44px; padding: 10px 12px; }
   .menu { left: calc(8px + env(safe-area-inset-left)); right: calc(8px + env(safe-area-inset-right)); }
   input:not([type='checkbox']):not([type='radio']):not([type='range']), select, textarea { font-size: 16px; }
@@ -1551,30 +1557,83 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
   .cs-phone-switch { padding: 2px; }
 }
 
-/* Drone Studio on a phone: the blocks or the flight, one at a time, with Fly always at hand. */
+/*
+ * Drone Studio on a phone: the blocks or the flight, one at a time, with Fly always at hand.
+ * The flight keeps the 3D view in sight (it stays at the top while the controls scroll beneath it, or
+ * on the left when the phone is held sideways), and every control is a finger wide.
+ */
 .drone-phone-switch { display: none; }
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   .drone-studio { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 6px; padding: 6px; }
   .drone-phone-switch { display: flex; align-items: center; gap: 4px; padding: 2px; border-radius: var(--r-md); background: var(--surface-3); }
-  .drone-phone-switch button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: 1; height: 40px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-2); font: inherit; font-size: var(--fs-sm); font-weight: 600; cursor: pointer; }
+  .drone-phone-switch button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: 1; height: 40px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-2); font: inherit; font-size: var(--fs-sm); font-weight: 600; cursor: pointer; touch-action: manipulation; }
   .drone-phone-switch button.on { background: var(--surface-0); color: var(--text); box-shadow: var(--shadow-1); }
   .drone-phone-switch .drone-phone-go { flex: 0 0 52px; color: #fff; background: var(--go); }
   .drone-phone-switch .drone-phone-go.stop { background: var(--danger); }
   .drone-phone-switch .drone-phone-go:disabled { opacity: 0.5; }
   .drone-studio[data-view='code'] > .drone-side, .drone-studio[data-view='flight'] > .drone-blocks { display: none; }
   .drone-blocks { border-radius: var(--r-md); overflow: hidden; }
-  .drone-side { border-left: 0; border-radius: var(--r-md); overflow-y: auto; }
-  .drone-view-wrap { flex: 0 0 auto; height: 46vh; min-height: 240px; }
-  .drone-bar { padding: 6px 8px; }
-  .drone-bar .btn { min-height: 44px; }
-  .drone-target .segmented button { min-height: 40px; }
-  .drone-follow { margin-left: 0; }
-  .drone-panel { grid-template-columns: minmax(0, 1fr); }
-  .drone-telemetry { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .drone-limits input { width: 96px; }
-  .drone-pilot-grid { grid-template-columns: repeat(3, 48px); }
-  .drone-pilot-grid .btn, .drone-pilot-row .btn { min-height: 44px; }
-  .drone-flights { width: calc(100% - 16px); }
+
+  /* The flight: one scrolling column, the view pinned at its top. */
+  .drone-side { container-type: size; border-left: 0; border-radius: var(--r-md); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+  .drone-side .btn { touch-action: manipulation; }
+  .drone-view-wrap { order: -1; position: sticky; top: 0; z-index: 3; flex: none; height: clamp(200px, 56cqh, 560px); min-height: 0; background: var(--surface-0); border-bottom: 1px solid var(--border); }
+  .drone-message { order: -1; border-top: 0; border-bottom: 1px solid var(--border); padding: 8px 12px; line-height: 1.35; }
+  .drone-target { order: 1; border-bottom: 0; border-top: 1px solid var(--border); }
+  .drone-bar { padding: 8px; gap: 6px; }
+  .drone-bar .btn, .drone-target .segmented button { min-height: 44px; }
+  /* Fly, Land now, Emergency stop; then Reset, Follow, View: a row of three each. */
+  .drone-actions, .drone-tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .drone-actions .btn, .drone-tools .btn { justify-content: center; padding: 0 6px; white-space: normal; text-align: center; line-height: 1.15; }
+  .drone-actions .tb-sep { display: none; }
+  .drone-follow { justify-content: center; min-height: 44px; margin: 0; border-radius: var(--r-sm); background: var(--surface-2, var(--surface-1)); }
+  .drone-rec { grid-column: 1 / -1; margin: 0; text-align: center; }
+  .drone-target .segmented { height: 52px; }
+  .drone-target .drone-link { flex: 1 1 100%; }
+  .drone-panel { grid-template-columns: minmax(0, 1fr); padding: 10px 12px 12px; }
+  .drone-telemetry { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px 12px; }
+  .drone-limits label { white-space: normal; }
+  .drone-limits input { width: 96px; min-height: 44px; }
+
+  /* The pilot pad: a controller under the view (turns and moves in the middle), the drone still in sight above it. */
+  .drone-view-wrap:has(.drone-pilot) { flex-direction: column; height: clamp(320px, 80cqh, 640px); }
+  .drone-view-wrap:has(.drone-pilot) > .drone-view { min-height: 140px; }
+  .drone-pilot { position: static; flex: none; margin: 6px; justify-content: center; box-shadow: none; backdrop-filter: none; grid-template-columns: minmax(64px, 1fr) repeat(3, 44px) minmax(64px, 1fr);
+    grid-template-areas: 'up ccw fw cw to' 'dn left back right la' 'step step . turn turn'; gap: 4px; padding: 6px; }
+  .drone-pilot-row, .drone-pilot-grid { display: contents; }
+  .drone-pilot .btn { min-height: 44px; padding: 0 6px; justify-content: center; }
+  .drone-pilot select { min-height: 40px; min-width: 0; }
+  .drone-pilot [data-testid='pilot-takeoff'] { grid-area: to; }
+  .drone-pilot [data-testid='pilot-land'] { grid-area: la; }
+  .drone-pilot [data-testid='pilot-ccw'] { grid-area: ccw; }
+  .drone-pilot [data-testid='pilot-forward'] { grid-area: fw; }
+  .drone-pilot [data-testid='pilot-cw'] { grid-area: cw; }
+  .drone-pilot [data-testid='pilot-left'] { grid-area: left; }
+  .drone-pilot [data-testid='pilot-back'] { grid-area: back; }
+  .drone-pilot [data-testid='pilot-right'] { grid-area: right; }
+  .drone-pilot [data-testid='pilot-up'] { grid-area: up; }
+  .drone-pilot [data-testid='pilot-down'] { grid-area: dn; }
+  .drone-pilot [data-testid='pilot-step'] { grid-area: step; }
+  .drone-pilot [data-testid='pilot-turn-step'] { grid-area: turn; }
+  .drone-flights { left: 8px; right: 8px; width: auto; }
+  .drone-replay { flex-wrap: wrap; }
+  .drone-replay .btn { min-height: 40px; }
+  .drone-replay-name { display: none; }
+  .drone-camera { width: min(280px, calc(100% - 16px)); max-height: calc(100% - 16px); overflow-y: auto; }
+  .drone-camera header .btn { width: 40px; min-width: 40px; min-height: 40px; }
+}
+/* Held sideways: the view on the left, the controls in a column of their own on the right. */
+@media (max-width: 760px) and (orientation: landscape), (max-height: 500px) and (pointer: coarse) and (orientation: landscape) {
+  .drone-studio { gap: 4px; padding: 4px 6px; }
+  .drone-phone-switch button { height: 36px; }
+  .drone-side { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(250px, 1fr); grid-template-rows: repeat(5, auto) 1fr; align-content: start; }
+  .drone-view-wrap { grid-column: 1; grid-row: 1 / span 6; align-self: start; height: 100cqh; border-bottom: 0; border-right: 1px solid var(--border); }
+  .drone-side > :not(.drone-view-wrap) { grid-column: 2; }
+  /* Sideways the view is short: the pad goes back over it, top right, the take-off pad and the drone below it in sight. */
+  .drone-view-wrap:has(.drone-pilot) { height: 100cqh; }
+  .drone-pilot { position: absolute; top: 6px; left: auto; right: 6px; bottom: auto; margin: 0; gap: 3px; padding: 4px; grid-template-columns: 60px repeat(3, 42px) 60px; box-shadow: var(--shadow-2); }
+  .drone-pilot .btn { min-height: 40px; }
+  .drone-camera { width: min(220px, calc(100% - 16px)); }
 }
 
 /* ───────── the AI robot car: guided setup and live view ───────── */
@@ -1605,9 +1664,155 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 .car-view dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; font-size: var(--fs-sm); }
 .car-view dt { color: var(--text-2); font-weight: 500; }
 .car-view dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   .car-task { min-height: 44px; }
   .car-step-body .btn, .car-setup .ai-helper-actions .btn { min-height: 44px; }
   .car-view { grid-template-columns: 120px 1fr; }
   .car-view canvas { width: 120px; }
+}
+
+/* ───────── Part Creator (parts/PartCreator.tsx): the part is the one rich thing, the chrome stays quiet ───────── */
+.modal.pc { width: min(1280px, calc(100vw - 24px)); height: min(820px, calc(100vh - 24px)); max-width: none; display: grid; grid-template-rows: auto minmax(0, 1fr); padding: 0; overflow: hidden; }
+.pc-head { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.pc-head h2 { margin: 0; font-size: var(--fs-lg); font-weight: 600; }
+.pc-head-gap { flex: 1; }
+.pc-crumb { color: var(--muted); }
+.pc-name { min-width: 0; width: 24ch; height: 32px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--text); font: 600 var(--fs-lg) var(--font-ui); }
+.pc-name:hover { border-color: var(--border); }
+.pc-name:focus { outline: none; border-color: var(--border-strong); background: var(--surface-0); }
+.pc-version { color: var(--muted); font: 500 var(--fs-sm) var(--font-mono); font-variant-numeric: tabular-nums; }
+.pc-export { height: 32px; }
+.pc-phone-switch { display: none; }
+.pc-muted { margin: 0; color: var(--muted); font-size: var(--fs-sm); line-height: 1.45; }
+.pc-count { color: var(--muted); font: 500 var(--fs-xs) var(--font-mono); }
+.pc-note { margin: 0; padding: 8px 12px; border-radius: var(--r-sm); background: var(--surface-3); color: var(--text-2); font-size: var(--fs-sm); line-height: 1.4; }
+.pc-note.bad { background: color-mix(in srgb, var(--danger) 10%, var(--surface-0)); color: var(--danger); }
+
+/* The library */
+.pc-library { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); min-height: 0; overflow: auto; }
+.pc-new, .pc-mine { display: flex; flex-direction: column; gap: 12px; min-height: 0; padding: 20px 24px; }
+.pc-new { border-right: 1px solid var(--border); background: var(--surface-1); }
+.pc-library h3 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
+.pc-new > p { margin: 0; color: var(--text-2); font-size: var(--fs-sm); }
+.pc-new > .btn { align-self: flex-start; }
+.pc-templates { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.pc-template { display: grid; gap: 2px; padding: 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-0); color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: border-color var(--t-fast), box-shadow var(--t-fast); }
+.pc-template b { font-size: var(--fs-sm); font-weight: 600; }
+.pc-template small { color: var(--muted); font-size: var(--fs-xs); }
+.pc-template:hover { border-color: var(--border-strong); }
+.pc-template.on { border-color: var(--brand); box-shadow: inset 0 0 0 1px var(--brand); }
+.pc-list { list-style: none; display: grid; gap: 8px; margin: 0; padding: 0; }
+.pc-item { display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 12px; border: 1px solid var(--border); border-radius: var(--r-md); }
+.pc-item-text { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.pc-item-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-md); font-weight: 600; }
+.pc-item-text small { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.pc-item-actions { display: flex; gap: 4px; flex: none; }
+
+/* The editor: shapes on the left, the part in the middle, its details on the right */
+.pc-body { display: grid; grid-template-columns: 232px minmax(0, 1fr) 320px; min-height: 0; }
+.pc-left, .pc-right { display: flex; flex-direction: column; min-height: 0; background: var(--surface-1); }
+.pc-left { gap: 8px; padding: 12px; overflow-y: auto; border-right: 1px solid var(--border); }
+.pc-left h3 { margin: 4px 0 0; font-size: var(--fs-sm); font-weight: 600; color: var(--text-2); }
+.pc-add { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.pc-add-btn { display: grid; justify-items: center; gap: 4px; padding: 8px 2px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-0); color: var(--text-2); font: 600 var(--fs-xs) var(--font-ui); cursor: pointer; transition: border-color var(--t-fast), color var(--t-fast); }
+.pc-add-btn:hover { border-color: var(--border-strong); color: var(--text); }
+.pc-add-btn .icon { width: 20px; height: 20px; }
+.pc-import { justify-content: flex-start; }
+.pc-shape-tools { display: flex; gap: 4px; }
+.pc-shapes, .pc-shapes ul { list-style: none; display: grid; gap: 2px; margin: 0; padding: 0; }
+.pc-shapes ul { padding-left: 12px; border-left: 1px solid var(--border); margin-left: 8px; }
+.pc-shape, .pc-group-head { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 0 8px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text); font: 500 var(--fs-sm) var(--font-ui); text-align: left; cursor: pointer; }
+.pc-shape:hover, .pc-group-head:hover { background: var(--surface-3); }
+.pc-shape.on, .pc-group-head.on { background: var(--surface-0); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.pc-shape i { flex: none; width: 10px; height: 10px; border-radius: 3px; box-shadow: inset 0 0 0 1px #0000002e; }
+.pc-shape span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pc-shape small, .pc-group-head small { color: var(--muted); font-size: var(--fs-xs); }
+.pc-group-head { font-weight: 600; justify-content: space-between; }
+
+.pc-view-wrap { position: relative; min-width: 0; min-height: 0; }
+.pc-view { position: absolute; inset: 0; overflow: hidden; touch-action: none; }
+.pc-canvas { display: block; position: absolute; inset: 0; width: 100%; height: 100%; }
+.pc-view-tools { position: absolute; top: 12px; left: 50%; translate: -50% 0; display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: var(--r-md); background: var(--surface-0); box-shadow: var(--shadow-2); }
+.pc-tool { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-2); font: 600 var(--fs-sm) var(--font-ui); cursor: pointer; transition: background-color var(--t-fast), color var(--t-fast); }
+.pc-tool:hover { background: var(--surface-3); color: var(--text); }
+.pc-tool.on { background: var(--surface-3); color: var(--text); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.pc-tool-sep { width: 1px; height: 20px; margin: 0 4px; background: var(--border); }
+.pc-placing { position: absolute; left: 50%; bottom: 44px; translate: -50% 0; display: flex; align-items: center; gap: 8px; margin: 0; padding: 4px 4px 4px 12px; border-radius: var(--r-md); background: var(--text); color: var(--surface-0); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
+.pc-placing .btn { color: var(--surface-0); }
+.pc-size { position: absolute; left: 12px; bottom: 12px; margin: 0; padding: 2px 8px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--surface-0) 85%, transparent); color: var(--text-2); font: 500 var(--fs-xs) var(--font-mono); font-variant-numeric: tabular-nums; }
+
+.pc-right { border-left: 1px solid var(--border); }
+.pc-tabs { display: flex; gap: 2px; padding: 8px 8px 0; border-bottom: 1px solid var(--border); }
+.pc-tabs button { flex: 1; height: 32px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font: 600 var(--fs-sm) var(--font-ui); cursor: pointer; }
+.pc-tabs button:hover { color: var(--text); }
+.pc-tabs button.on { color: var(--text); border-bottom-color: var(--brand); }
+.pc-panel { display: flex; flex-direction: column; gap: 12px; min-height: 0; padding: 12px 16px 16px; overflow-y: auto; }
+.pc-form { display: flex; flex-direction: column; gap: 12px; }
+.pc-form h4 { margin: 8px 0 0; font-size: var(--fs-sm); font-weight: 600; }
+.pc-field { display: grid; gap: 4px; min-width: 0; font-size: var(--fs-xs); font-weight: 600; color: var(--text-2); }
+.pc-field.narrow { flex: 0 0 88px; }
+.pc-field input:not([type='range']):not([type='color']), .pc-field select, .pc-field textarea, .pc-triple input, .pc-props input { width: 100%; min-width: 0; height: 32px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--surface-0); color: var(--text); font: 500 var(--fs-sm) var(--font-ui); }
+.pc-field textarea { height: auto; padding: 6px 8px; resize: vertical; line-height: 1.4; }
+.pc-triple input { font-family: var(--font-mono); font-variant-numeric: tabular-nums; padding: 0 4px; }
+.pc-row { display: flex; gap: 8px; }
+.pc-row > .pc-field { flex: 1; }
+.pc-triple { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.pc-triple legend { padding: 0 0 4px; font-size: var(--fs-xs); font-weight: 600; color: var(--text-2); }
+.pc-triple label { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.pc-triple label span { flex: none; width: 12px; color: var(--muted); font: 600 var(--fs-xs) var(--font-mono); }
+.pc-table { align-self: flex-start; }
+.pc-swatches { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.pc-swatch { width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; box-shadow: inset 0 0 0 1px #00000026; cursor: pointer; }
+.pc-swatch.on { box-shadow: 0 0 0 2px var(--surface-1), 0 0 0 4px var(--text); }
+.pc-swatches input[type='color'] { width: 32px; height: 24px; padding: 0; border: 1px solid var(--border-strong); border-radius: 6px; background: none; cursor: pointer; }
+.pc-check { white-space: normal; font-size: var(--fs-sm); }
+.pc-props { list-style: none; display: grid; gap: 4px; margin: 0; padding: 0; }
+.pc-props li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 32px; gap: 4px; }
+.pc-pins { list-style: none; display: grid; gap: 8px; margin: 0; padding: 0; }
+.pc-pins > li { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-0); }
+.pc-pins > li.placing { border-color: var(--brand); }
+.pc-row-actions { display: flex; justify-content: space-between; gap: 8px; }
+.pc-form > .btn { align-self: flex-start; }
+.pc-meta { margin: 0; color: var(--muted); font: 500 var(--fs-xs) var(--font-mono); }
+.pc-problems { list-style: none; display: grid; gap: 4px; margin: 0; padding: 8px 12px; border-radius: var(--r-sm); background: var(--surface-3); font-size: var(--fs-sm); }
+.pc-problems .error { color: var(--danger); }
+.pc-problems .warning { color: var(--text-2); }
+
+/* The Part Creator on a phone: the whole screen, one panel at a time (Shapes, Model, Details). */
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  .modal.pc { width: 100vw; height: 100%; max-height: 100%; border-radius: 0; grid-template-rows: auto auto minmax(0, 1fr); }
+  /* Two rows: where you are (My parts, the name, close), then what you can do (undo, redo, export, save, put on bench). */
+  .pc-head { flex-wrap: wrap; row-gap: 4px; padding: calc(6px + env(safe-area-inset-top)) 8px 6px; }
+  .pc-head > * { order: 3; }
+  .pc-head > :is(.btn:first-child, .pc-name, .pc-version, h2, .icon:first-child) { order: 0; }
+  .pc-head > [data-testid='pc-close'] { order: 1; margin-left: auto; }
+  .pc-head-gap { order: 2 !important; flex-basis: 100%; height: 0; }
+  .pc-crumb { display: none; }
+  .pc-name { flex: 1 1 0; width: auto; }
+  .pc-head { column-gap: 4px; }
+  .pc-head .pc-export { flex: 1 1 0; min-width: 0; }
+  .pc-head .btn { min-height: 40px; }
+  .pc-head .btn.icon-only { width: 40px; min-width: 40px; }
+  .pc-phone-switch { display: flex; gap: 4px; margin: 6px 8px 0; padding: 2px; border-radius: var(--r-md); background: var(--surface-3); }
+  .pc-phone-switch button { flex: 1; height: 40px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-2); font: 600 var(--fs-sm) var(--font-ui); }
+  .pc-phone-switch button.on { background: var(--surface-0); color: var(--text); box-shadow: var(--shadow-1); }
+  .pc-body { grid-template-columns: minmax(0, 1fr); padding-bottom: env(safe-area-inset-bottom); }
+  .pc-body[data-pane='model'] > :not(.pc-view-wrap), .pc-body[data-pane='shapes'] > :not(.pc-left), .pc-body[data-pane='details'] > :not(.pc-right) { display: none; }
+  .pc-left, .pc-right { border: 0; }
+  .pc-add { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .pc-add-btn, .pc-shape, .pc-group-head, .pc-tool, .pc-tabs button { min-height: 44px; }
+  .pc-field input:not([type='range']):not([type='color']), .pc-field select, .pc-triple input, .pc-props input { height: 44px; font-size: 16px; }
+  .pc-view-tools { top: 8px; }
+  .pc-library { grid-template-columns: minmax(0, 1fr); }
+  .pc-new { border-right: 0; border-bottom: 1px solid var(--border); padding: 16px; }
+  .pc-mine { padding: 16px; }
+  .pc-item { flex-wrap: wrap; }
+  .pc-item-actions { width: 100%; justify-content: flex-end; }
+}
+
+@media (max-width: 400px) {
+  .phone-tabs:not([hidden]) { gap: 4px; padding-left: 6px; padding-right: 6px; }
+  .phone-tabs button { padding: 0 8px; gap: 4px; }
+  .phone-tabs .phone-send { padding: 0 10px; }
+  .phone-tabs .phone-run { min-width: 72px; padding: 0 12px; }
 }

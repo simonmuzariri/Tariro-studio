@@ -22,12 +22,14 @@ import {
   kitLeads,
   type Fixture,
   DEFAULT_ARM_JOINTS,
-  FIXTURE_SIZE,
+  customPartOf,
+  fixtureFootprint,
+  fixturePinName,
+  fixturePins,
   JOINT_SERVO,
   armParts,
   parseFixtureConn,
   ARM_PLUG_LETTER,
-  FIXTURE_PINS,
   FIXTURE_PIN_NAMES,
   fixtureConn,
   type ArmPart,
@@ -89,6 +91,7 @@ import { buildBoardModel } from './boardModels';
 import { buildArduinoBoard } from './arduinoModel';
 import { buildSmrsBoard } from './smrsModel';
 import { armPartOf, BLOCK_GRIP_DEG, BLOCK_SIZE, buildFixture, KIT_PINS, PCA_GEOMETRY, type FixtureView } from './fixtureModels';
+import { buildPartObject, type PartObject } from './customPartModel';
 import { buildWorkbench } from './workbenchModel';
 
 export type BenchMode = { kind: 'select' } | { kind: 'place'; part: PlaceableKind } | { kind: 'wire'; colour: string } | { kind: 'probe' } | { kind: 'plug'; armId: string; joint: LeadName };
@@ -271,7 +274,9 @@ export class BenchScene {
   /** Obstacles on the table (walls, boxes, cones) and their models: the car's ultrasonic sensor sees them and the car stops against them. */
   private obstacles: Array<{ o: Obstacle; mesh: THREE.Object3D }> = [];
   /** Kits standing on the table (the servo arm, PCA9685 boards), kept across layout changes so their models do not reload. */
-  private fixtures = new Map<string, { f: Fixture; view: FixtureView }>();
+  private fixtures = new Map<string, { f: Fixture; view: FixtureView; custom?: { key: string; part: PartObject } }>();
+  /** When the learner's parts last showed what the simulator says (for a spinning motor's pace). */
+  private customShownAt = 0;
   private readonly fixturesRoot = new THREE.Group();
   /** The PCA9685's jumper wires to the board and the arm's servo cables. */
   private readonly fixtureWires = new THREE.Group();
@@ -573,14 +578,39 @@ export class BenchScene {
   /** The kits on the table: new ones built, gone ones removed, every one moved to where it is now. */
   private syncFixtures(): void {
     const list = this.layout.fixtures ?? [];
+    // A learner's part is built from its definition, and built again when that changes (a new version).
+    const customKey = (f: Fixture) => {
+      const def = customPartOf(this.layout, f);
+      return def ? `${def.id}@${def.version}@${def.updatedAt}` : 'missing';
+    };
     for (const [id, x] of this.fixtures)
-      if (!list.some((f) => f.id === id && f.kind === x.f.kind)) {
-        this.disposeGroup(x.view.group);
+      if (!list.some((f) => f.id === id && f.kind === x.f.kind && (f.kind !== 'custom' || customKey(f) === x.custom?.key))) {
+        if (x.custom) x.custom.part.dispose();
+        else this.disposeGroup(x.view.group);
         x.view.group.removeFromParent();
         this.fixtures.delete(id);
       }
     for (const f of list) {
       let x = this.fixtures.get(f.id);
+      if (!x && f.kind === 'custom') {
+        const def = customPartOf(this.layout, f);
+        const group = new THREE.Group();
+        group.userData['fixtureId'] = f.id;
+        let custom: { key: string; part: PartObject } | undefined;
+        if (def) {
+          const part = buildPartObject(def, { pinRadius: 1.3 });
+          group.add(part.group);
+          void part.ready.then(() => this.requestRender());
+          custom = { key: customKey(f), part };
+        } else {
+          // Its definition is gone from the project: a grey box where it stood, to remove.
+          group.add(new THREE.Mesh(new THREE.BoxGeometry(40, 20, 40).translate(0, 10, 0), new THREE.MeshStandardMaterial({ color: 0x9aa3ad, transparent: true, opacity: 0.5 })));
+          custom = { key: 'missing', part: { group: new THREE.Group(), shapes: new Map(), pins: new Map(), mounts: new Map(), setActivity: () => {}, ready: Promise.resolve(), dispose: () => this.disposeGroup(group) } };
+        }
+        this.fixturesRoot.add(group);
+        x = { f, view: { group }, custom };
+        this.fixtures.set(f.id, x);
+      }
       if (!x) {
         const view = buildFixture(
           f.kind,
@@ -1007,6 +1037,22 @@ export class BenchScene {
       this.reportSonar();
     }
     this.updateParts();
+    this.showCustomParts();
+  }
+
+  /** The learner's parts show what the simulator says they do: a light lights, a motor spins, a servo turns. */
+  private showCustomParts(): void {
+    const now = performance.now();
+    const dt = Math.min((now - (this.customShownAt || now)) / 1000, 0.25);
+    this.customShownAt = now;
+    let any = false;
+    for (const { f, custom } of this.fixtures.values()) {
+      if (!custom) continue;
+      const st = this.running ? this.state?.parts[f.id] : undefined;
+      custom.part.setActivity({ level: st?.level ?? 0, angle: st?.angle }, dt);
+      any = true;
+    }
+    if (any) this.requestRender();
   }
 
   resetView(): void {
@@ -1018,7 +1064,7 @@ export class BenchScene {
     const half = (w: number, d: number) => Math.max(w, d) / 2;
     const obstacles = [
       ...(car ? this.obstacleList().map((o) => ({ x: o.x, z: o.z, r: half(OBSTACLE_SIZE[o.kind].w, OBSTACLE_SIZE[o.kind].d) })) : []),
-      ...(this.layout.fixtures ?? []).map((f) => ({ x: f.x, z: f.z, r: half(FIXTURE_SIZE[f.kind].w, FIXTURE_SIZE[f.kind].d) })),
+      ...(this.layout.fixtures ?? []).map((f) => ({ x: f.x, z: f.z, r: half(fixtureFootprint(this.layout, f).w, fixtureFootprint(this.layout, f).d) })),
     ];
     if (obstacles.length) {
       // The robot car (or the breadboard), the obstacles and the kits around it, all in view: the middle of them all, from far enough back.
@@ -1101,6 +1147,7 @@ export class BenchScene {
     const kit = parseFixtureConn(conn);
     if (kit) {
       const f = this.fixtures.get(kit.fixtureId)?.f;
+      if (f?.kind === 'custom') return `${customPartOf(this.layout, f)?.name ?? 'Part'} ${fixturePinName(this.layout, f, kit.pin)}`;
       const kitName = f?.kind === 'battery-pack' ? 'Battery pack' : f?.kind === 'servo' ? 'Servo plug' : f?.kind === 'servo-arm' ? 'Arm' : 'PCA9685';
       return `${kitName} ${FIXTURE_PIN_NAMES[kit.pin] ?? kit.pin}`;
     }
@@ -1120,7 +1167,7 @@ export class BenchScene {
       const p = kit.view.group.localToWorld(new THREE.Vector3(ARM_PLUG_LANES[joint] + (ARM_SOCKETS[at.pin[1]!] ?? 0), 2.6, ARM_PLUG_Z + 7.2));
       return { x: p.x, y: p.y, z: p.z };
     }
-    const local = kit && KIT_PINS[kit.f.kind]?.[at.pin];
+    const local = kit && (kit.f.kind === 'custom' ? customPartOf(this.layout, kit.f)?.pins.find((p) => p.id === at.pin)?.position : KIT_PINS[kit.f.kind]?.[at.pin]);
     if (!kit || !local) return undefined;
     kit.view.group.updateWorldMatrix(true, false);
     const p = kit.view.group.localToWorld(new THREE.Vector3(...local));
@@ -2335,7 +2382,7 @@ export class BenchScene {
       let best: string | undefined;
       let bestD = KIT_PIN_REACH_PX;
       for (const { f } of this.fixtures.values())
-        for (const pin of FIXTURE_PINS[f.kind]) {
+        for (const pin of fixturePins(this.layout, f)) {
           const id = fixtureConn(f.id, pin);
           const p = this.kitPinPos(id);
           if (!p) continue;

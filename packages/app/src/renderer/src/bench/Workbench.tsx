@@ -42,6 +42,7 @@ import {
   LocateFixed,
   Maximize,
   Minimize,
+  Component,
 } from '../ui/icons';
 import {
   type Obstacle,
@@ -57,8 +58,17 @@ import {
   armParts,
   canFitArmPart,
   canRemoveArmPart,
-  FIXTURE_PINS,
   FIXTURE_PIN_NAMES,
+  customControl,
+  customPartOf,
+  fixturePinName,
+  fixturePins,
+  PART_CATEGORY_NAMES,
+  BEHAVIOUR_NAMES,
+  compareVersions,
+  MAX_PROJECT_PARTS_CHARS,
+  partsSize,
+  type CustomPart,
   fixtureConn,
   parseFixtureConn,
   leadPin,
@@ -118,7 +128,10 @@ import type { Simulation } from '../sim/useSimulation';
 import type { ThemeName } from '../ui/theme';
 import { BenchScene, BOARD_ID, BREADBOARD_ID, type BenchMode, type BenchQuality, type Probe, type ViewPreset, obstaclesOf } from './scene';
 import { Instruments, type ProbeSlot } from './Instruments';
+import { isPhoneLayout } from '../ui/phone';
 import { GRIPPER_CLOSED_DEG, GRIPPER_OPEN_DEG } from './fixtureModels';
+import PartCreator from '../parts/PartCreator';
+import { listParts, onLibraryChange, type LibraryEntry } from '../parts/partLibrary';
 
 interface Props {
   board: BoardDefinition;
@@ -193,6 +206,7 @@ const KIT_TIPS: Record<Fixture['kind'], string> = {
   'battery-pack': 'Add a 4 × AA battery pack (6 V), to wire to the PCA9685’s V+ screw terminal',
   servo: 'Add a servo (MG90S): drag its plug onto a PCA9685, or wire its plug to the board',
   block: 'Add a 20 mm block: the servo arm can pick it up with its gripper and put it down',
+  custom: 'A part you made in the Part Creator',
 };
 /** A servo arm with nothing plugged in yet, every joint at 90°. */
 const UNPLUGGED: NonNullable<Fixture['joints']> = { base: { pin: '', angle: 90 }, shoulder: { pin: '', angle: 90 }, elbow: { pin: '', angle: 90 }, gripper: { pin: '', angle: 90 } };
@@ -486,6 +500,8 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
         obstacles: () => scene.current?.obstacleList(),
         screenOfObstacle: (id: string) => scene.current?.screenOfObstacle(id),
         fixtures: () => scene.current?.fixtureList(),
+        /** What the simulator says a part is doing (a learner's part included). */
+        simPart: (id: string) => live.current.sim.state.parts[id],
         screenOfFixture: (id: string) => scene.current?.screenOfFixture(id),
         armPose: (id: string) => scene.current?.armPose(id),
         screenOfChannel: (ch: number) => scene.current?.screenOfChannel(ch),
@@ -663,7 +679,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
   const fixtures = layout.fixtures ?? [];
   const fixture = fixtures.find((f) => f.id === selected);
   const addFixture = (kind: Fixture['kind'], parts?: ArmPart[]) => {
-    if (fixtures.length >= 8) return setNotice('There are 8 kits on the bench already. Remove one first.');
+    if (fixtures.filter((f) => f.kind !== 'custom').length >= 8) return setNotice('There are 8 kits on the bench already. Remove one first.');
     const prefix = kind === 'servo-arm' ? 'arm' : kind === 'pca9685' ? 'pca' : kind === 'servo' ? 'servo' : 'bat';
     let n = 1;
     while (fixtures.some((f) => f.id === `${prefix}-${n}`)) n++;
@@ -807,21 +823,72 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
     ));
   /** Wires that end on a kit's pin, as "SDA → pin A4". */
   const kitWiring = (f: Fixture) =>
-    FIXTURE_PINS[f.kind].map((pin) => {
+    fixturePins(layout, f).map((pin) => {
       const id = fixtureConn(f.id, pin);
       const ends = layout.wires.filter((w) => w.from === id || w.to === id).map((w) => (w.from === id ? w.to : w.from));
       const name = (end: string) => {
         const kit = parseFixtureConn(end);
-        if (kit) return `${fixtures.find((x) => x.id === kit.fixtureId)?.kind === 'battery-pack' ? 'battery' : 'PCA9685'} ${FIXTURE_PIN_NAMES[kit.pin]}`;
+        const other = kit && fixtures.find((x) => x.id === kit.fixtureId);
+        if (kit && other?.kind === 'custom') return `${customPartOf(layout, other)?.name ?? 'part'} ${fixturePinName(layout, other, kit.pin)}`;
+        if (kit) return `${other?.kind === 'battery-pack' ? 'battery' : 'PCA9685'} ${FIXTURE_PIN_NAMES[kit.pin]}`;
         return end.startsWith('pin:') ? `pin ${canonicalPin(end.slice(4))}` : `hole ${end.slice(3)}`;
       };
-      return { pin, label: FIXTURE_PIN_NAMES[pin]!, to: ends.map(name) };
+      return { pin, label: fixturePinName(layout, f, pin), to: ends.map(name) };
     });
   const removeFixture = (id: string) => {
     // Its wires come off with it.
     const l = live.current.layout;
-    update({ ...l, fixtures: (l.fixtures ?? []).filter((f) => f.id !== id), wires: l.wires.filter((w) => !w.from.startsWith(`fx:${id}:`) && !w.to.startsWith(`fx:${id}:`)) });
+    const left = (l.fixtures ?? []).filter((f) => f.id !== id);
+    // A part of the learner's that nothing on the bench uses any more leaves the project (it stays in their library).
+    const defs = (l.customParts ?? []).filter((d) => left.some((f) => f.kind === 'custom' && f.part === d.id));
+    const rest = { ...l };
+    delete rest.customParts;
+    update({ ...rest, ...(defs.length ? { customParts: defs } : {}), fixtures: left, wires: l.wires.filter((w) => !w.from.startsWith(`fx:${id}:`) && !w.to.startsWith(`fx:${id}:`)) });
     setSelected(null);
+  };
+
+  // The learner's own parts (Part Creator): their library, and the window to make and change them.
+  const [library, setLibrary] = useState<LibraryEntry[]>([]);
+  useEffect(() => {
+    const load = () => void listParts().then(setLibrary).catch(() => setLibrary([]));
+    load();
+    return onLibraryChange(load);
+  }, []);
+  const [creator, setCreator] = useState<{ initial?: CustomPart; editing?: boolean } | null>(null);
+  /** The project's copy of a part: added, or replaced by the version given (every copy on the bench follows it). */
+  const withDefinition = (l: CircuitLayout, def: CustomPart): CircuitLayout => ({ ...l, customParts: [...(l.customParts ?? []).filter((d) => d.id !== def.id), def] });
+  const insertCustom = (def: CustomPart) => {
+    const l = live.current.layout;
+    const all = l.fixtures ?? [];
+    if (all.length >= 24) return setNotice('The bench is full (24 kits and parts). Remove one first.');
+    if (!(l.customParts ?? []).some((d) => d.id === def.id) && (l.customParts?.length ?? 0) >= 16) return setNotice('A project can use 16 different parts of your own. Remove one first.');
+    if (partsSize(withDefinition(l, def).customParts ?? []) > MAX_PROJECT_PARTS_CHARS) return setNotice('Your parts in this project would make it too big to open again (their imported models are large). Remove a part, or use one with a simpler model.');
+    let n = 1;
+    while (all.some((f) => f.id === `part-${n}`)) n++;
+    const id = `part-${n}`;
+    const mine = all.filter((f) => f.kind === 'custom').length;
+    // In front of the breadboard, left to right.
+    const at = { x: -150 + (mine % 6) * 60, z: 150 + Math.floor(mine / 6) * 60 };
+    update({ ...withDefinition(l, def), fixtures: [...all, { id, kind: 'custom', part: def.id, ...at, turn: 0 }] });
+    setSelected(id);
+    setCreator(null);
+    requestAnimationFrame(() => scene.current?.resetView());
+    setNotice(def.pins.length ? `${def.name} is on the bench. Wire its pins with the Wire tool (W): ${def.pins.map((p) => p.id).join(', ')}.` : `${def.name} is on the bench.`);
+  };
+  /** A part changed in the Part Creator: the project takes the new version. */
+  const updateCustom = (def: CustomPart) => {
+    const l = live.current.layout;
+    if (partsSize(withDefinition(l, def).customParts ?? []) > MAX_PROJECT_PARTS_CHARS) return setNotice('This version of the part would make the project too big to open again (its imported models are large). Use a simpler model.');
+    // Wires to pins the new version no longer has come off.
+    const pinsNow = new Set(def.pins.map((p) => p.id));
+    const users = new Set((l.fixtures ?? []).filter((f) => f.kind === 'custom' && f.part === def.id).map((f) => f.id));
+    const wires = l.wires.filter((w) => [w.from, w.to].every((end) => {
+      const kit = parseFixtureConn(end);
+      return !kit || !users.has(kit.fixtureId) || pinsNow.has(kit.pin);
+    }));
+    update({ ...withDefinition(l, def), wires });
+    setCreator(null);
+    setNotice(`${def.name} on the bench is now version ${def.version}.${wires.length < l.wires.length ? ' Wires to pins it no longer has came off.' : ''}`);
   };
   const addPart = (kind: PlaceableKind, sensors = false) => {
     if (kind === 'chassis') {
@@ -1126,6 +1193,17 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
             </button>
           );
         })}
+        <span className="bench-heading">My parts</span>
+        <button type="button" className="bench-tool" onClick={() => setCreator({})} disabled={sim.running} data-tip="Make your own part: a sensor, a motor mount, a wheel, an enclosure…" data-testid="bench-part-creator">
+          <Component className="icon" aria-hidden="true" />
+          <span>Part Creator</span>
+        </button>
+        {library.map(({ part: def }) => (
+          <button key={def.id} type="button" className="bench-tool" onClick={() => insertCustom(def)} disabled={sim.running} data-tip={`${PART_CATEGORY_NAMES[def.category]}, version ${def.version}: put it on the bench`} data-testid="bench-add-custom">
+            <Box className="icon" aria-hidden="true" />
+            <span>{def.name}</span>
+          </button>
+        ))}
         <span className="bench-heading">Tools</span>
         <button
           type="button"
@@ -1517,9 +1595,11 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
           </>
         ) : fixture ? (
           <>
-            <h3>{KIT_NAMES[fixture.kind]}</h3>
+            <h3>{fixture.kind === 'custom' ? (customPartOf(layout, fixture)?.name ?? 'Missing part') : KIT_NAMES[fixture.kind]}</h3>
             <p className="bench-muted" data-testid="bench-kit-help">
-              {fixture.kind === 'servo-arm'
+              {fixture.kind === 'custom'
+                ? customHelp(customPartOf(layout, fixture))
+                : fixture.kind === 'servo-arm'
                 ? 'Four servos: base, shoulder, elbow and gripper. Drag a servo onto the blue PCA9685 board to plug its cable into the nearest channel; drag the cable off the board to unplug it. While your program runs each servo follows its channel.'
                 : fixture.kind === 'pca9685'
                   ? `16-channel servo driver at I²C address 0x40. Wire GND to GND, VCC to 5V, SDA and SCL to ${boardName}'s SDA and SCL${board.pins.i2c ? ` (pins ${board.pins.i2c.sda} and ${board.pins.i2c.scl})` : ''}. The servos take their power from the V+ screw terminal: wire a battery pack there.`
@@ -1564,7 +1644,17 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
                 </label>
               </fieldset>
             )}
-            {fixture.kind !== 'servo-arm' && !(fixture.kind === 'servo' && fixture.lead) && (
+            {fixture.kind === 'custom' && customPartOf(layout, fixture) && (
+              <CustomPartPanel
+                def={customPartOf(layout, fixture)!}
+                id={fixture.id}
+                sim={sim}
+                onEdit={() => setCreator({ initial: customPartOf(layout, fixture)!, editing: true })}
+                newer={library.find((e) => e.part.id === fixture.part && compareVersions(e.part.version, customPartOf(layout, fixture)!.version) > 0)?.part}
+                onUpdate={updateCustom}
+              />
+            )}
+            {fixture.kind !== 'servo-arm' && !(fixture.kind === 'servo' && fixture.lead) && fixturePins(layout, fixture).length > 0 && (
               <fieldset className="bench-joint" data-testid="bench-kit-pins">
                 <legend>Wiring</legend>
                 <ul className="bench-arm-parts">
@@ -1911,12 +2001,95 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
                 ? 'Drag with one finger to look around; pinch to zoom, two fingers to slide.'
                 : 'Drag with the left button to look around, right button to slide, wheel to zoom.')}
       </p>
+      {creator && (
+        <PartCreator
+          theme={theme}
+          initial={creator.initial}
+          onInsert={creator.editing ? updateCustom : insertCustom}
+          insertLabel={creator.editing ? 'Update on bench' : 'Put on bench'}
+          onClose={() => setCreator(null)}
+        />
+      )}
     </div>
   );
 }
 
+/** What a learner's part is, for the details panel. */
+function customHelp(def: CustomPart | undefined): string {
+  if (!def) return 'This part was made in the Part Creator, but the project no longer has it. Remove it, or put it on the bench again from your library.';
+  const what = def.description?.trim() || `${PART_CATEGORY_NAMES[def.category]}, made in the Part Creator`;
+  return `${what}. ${def.behaviour.model === 'none' ? 'It has no electronics.' : `In the simulator it works as a ${BEHAVIOUR_NAMES[def.behaviour.model].toLowerCase()}.`}`;
+}
+
+/** A learner's part on the bench: work its input while the program runs, its readings, its properties, and editing it. */
+function CustomPartPanel({ def, id, sim, onEdit, newer, onUpdate }: { def: CustomPart; id: string; sim: Simulation; onEdit(): void; newer: CustomPart | undefined; onUpdate(def: CustomPart): void }) {
+  const control = customControl(def);
+  const input = sim.state.parts[id]?.input ?? (control === 'detect' ? 1 : control === 'level' ? 0.5 : 0);
+  const what = 'what' in def.behaviour && def.behaviour.what ? def.behaviour.what : undefined;
+  const props = Object.entries(def.properties ?? {});
+  return (
+    <fieldset className="bench-joint" data-testid="bench-custom">
+      <legend>
+        Version {def.version} · {def.dimensions.map((d) => Math.round(d)).join(' × ')} mm
+      </legend>
+      {control && (
+        <div className="bench-field" data-testid="bench-custom-control">
+          {control === 'press' ? (
+            <button
+              type="button"
+              className={`btn small ${input >= 0.5 ? 'primary' : ''}`}
+              onPointerDown={() => sim.sim.setInput(id, 1)}
+              onPointerUp={() => sim.sim.setInput(id, 0)}
+              onPointerLeave={() => sim.sim.setInput(id, 0)}
+              disabled={!sim.running}
+              data-testid="bench-custom-press"
+            >
+              Hold to press
+            </button>
+          ) : control === 'toggle' ? (
+            <label className="check">
+              <input type="checkbox" checked={input >= 0.5} disabled={!sim.running} onChange={(e) => sim.sim.setInput(id, e.target.checked ? 1 : 0)} data-testid="bench-custom-toggle" /> on
+            </label>
+          ) : control === 'detect' ? (
+            <label className="check">
+              <input type="checkbox" checked={input < 0.5} disabled={!sim.running} onChange={(e) => sim.sim.setInput(id, e.target.checked ? 0 : 1)} data-testid="bench-custom-detect" /> {what ?? 'It detects something'}
+            </label>
+          ) : (
+            <label className="bench-field inline">
+              {what ?? 'Reading'}
+              <input type="range" min={0} max={100} value={Math.round(input * 100)} disabled={!sim.running} onChange={(e) => sim.sim.setInput(id, Number(e.target.value) / 100)} aria-label={what ?? 'Reading'} data-testid="bench-custom-level" />
+            </label>
+          )}
+          {!sim.running && <span className="bench-muted">Run the program to work it.</span>}
+        </div>
+      )}
+      {sim.running && def.behaviour.model !== 'none' && <Readings id={id} sim={sim} />}
+      {props.length > 0 && (
+        <ul className="bench-arm-parts">
+          {props.map(([k, v]) => (
+            <li key={k}>
+              <span>{k}</span>
+              <span>{String(v)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="bench-actions">
+        <button type="button" className="btn small" onClick={onEdit} disabled={sim.running} data-tip="Change it in the Part Creator: every copy on this bench follows" data-testid="bench-custom-edit">
+          Edit part
+        </button>
+        {newer && (
+          <button type="button" className="btn small" onClick={() => onUpdate(newer)} disabled={sim.running} data-tip={`Your library has version ${newer.version}`} data-testid="bench-custom-update">
+            Use version {newer.version}
+          </button>
+        )}
+      </div>
+    </fieldset>
+  );
+}
+
 /** A phone-width screen: the bench's side panels would cover the whole 3D view there. */
-const narrowScreen = () => window.matchMedia?.('(max-width: 760px)').matches === true;
+const narrowScreen = isPhoneLayout;
 /** A touch screen without a mouse. */
 const touchScreen = () => window.matchMedia?.('(pointer: coarse)').matches === true;
 

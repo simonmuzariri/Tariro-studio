@@ -65,14 +65,14 @@ function targetFor(p: Props): Target {
   }
   if (p.board.family === 'esp32' || p.board.family === 'rp2040') {
     if (p.micropython) return { kind: 'micropython', code: p.micropython };
-    return { kind: 'none', why: `Choose MicroPython as the language (More → Language) to send programs to ${p.board.name} from a phone.` };
+    return { kind: 'none', why: `Choose MicroPython as the language (More → Language) to upload programs to ${p.board.name} from a phone.` };
   }
   return { kind: 'none', why: `${p.board.name} cannot take programs from a phone yet. Upload from a computer.` };
 }
 
 type Device = { kind: LinkKind; id: string; name: string; detail?: string };
 
-/** Send the program to a board over a USB-OTG cable, classic Bluetooth (HC-05) or Bluetooth LE (HM-10, ESP32). */
+/** Upload the program to a board over a USB-OTG cable, classic Bluetooth (HC-05) or Bluetooth LE (HM-10, ESP32). */
 export function SendToBoard(props: Props) {
   const { board, onClose } = props;
   const target = targetFor(props);
@@ -148,16 +148,16 @@ export function SendToBoard(props: Props) {
         }
         if (!info) {
           if (l.kind === 'usb') setOfferRunner(d);
-          setResult({ ok: false, text: l.kind === 'usb' ? 'The Tariro runner is not on this board yet. Install it once (about 20 seconds); after that programs go to the board in a second or two, by cable or Bluetooth.' : 'The board did not answer. The Tariro runner must be installed once over a USB cable, and the module must be on the board’s RX and TX pins.' });
+          setResult({ ok: false, text: l.kind === 'usb' ? 'The Tariro runner is not on this board yet. Install it once (about 20 seconds); after that programs upload in a second or two, by cable or Bluetooth.' : 'The board did not answer. The Tariro runner must be installed once over a USB cable, and the module must be on the board’s RX and TX pins.' });
           return;
         }
-        setBusy('Sending the program…');
+        setBusy('Uploading the program…');
         await sendToRunner(l.link, l.received, target.bytes, sleep, setProgress);
         setResult({ ok: true, text: `The program is on ${board.name} and running. It stays there, and runs again whenever the board is switched on.` });
       } else {
         setBusy('Connecting…');
         const l = await open(d, 115_200);
-        setBusy('Sending main.py…');
+        setBusy('Uploading main.py…');
         await uploadMicroPython(l.link, l.received, target.code, { sleep, ...(l.maxWrite ? { maxWrite: l.maxWrite } : {}), onProgress: setProgress });
         setResult({ ok: true, text: `main.py is on ${board.name}; the board restarted and is running it.` });
       }
@@ -205,7 +205,7 @@ export function SendToBoard(props: Props) {
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
       <section className="modal send-board" role="dialog" aria-modal="true" aria-labelledby="send-title" data-testid="send-board">
         <header className="picker-head">
-          <h2 id="send-title">Send to {board.name}</h2>
+          <h2 id="send-title">Upload to {board.name}</h2>
           <button type="button" className="picker-close" onClick={onClose} disabled={!!busy} aria-label="Close">
             <X className="icon" />
           </button>
@@ -216,7 +216,7 @@ export function SendToBoard(props: Props) {
               {target.why}
             </p>
           ) : !linksAvailable() ? (
-            <p className="send-note">Sending to a board works in the Tariro Studio app on Android, with a USB-OTG cable or Bluetooth.</p>
+            <p className="send-note">Uploading from here works in the Tariro Studio app on Android, with a USB-OTG cable or Bluetooth. On a computer, use Tariro Studio for the desktop.</p>
           ) : (
             <>
               <p className="send-lead">{target.kind === 'runner' ? `Your blocks become a ${target.bytes.length}-byte program for the Tariro runner on the board.` : 'Your program goes to the board as main.py, and runs when it starts.'}</p>
@@ -245,7 +245,7 @@ export function SendToBoard(props: Props) {
                           <b>{d.name}</b>
                           {d.detail && <small>{d.detail}</small>}
                         </span>
-                        <span className="send-go">Send</span>
+                        <span className="send-go">Upload</span>
                       </button>
                       {target.kind === 'micropython' && d.kind === 'usb' && (
                         <button type="button" className="btn ghost small" onClick={() => void setUpBluetooth(d)} disabled={!!busy}>

@@ -17,6 +17,12 @@ interface Props {
   portOnly?: boolean;
   onVerify(): void;
   onUpload(): void;
+  /**
+   * Phones: 'hidden' when the bar at the bottom of the screen has the Upload button (one Upload on a
+   * screen), or the way a program goes to a board from this device (the Android app: a USB-OTG cable or
+   * Bluetooth, with no compiler and no computer's USB ports). Absent on a computer.
+   */
+  phoneUpload?: 'hidden' | { onClick(): void; tip: string } | undefined;
   onCancel(): void;
   /** Download the missing board support named by `status.missingPlatform`. */
   onInstallPlatform(): void;
@@ -106,6 +112,12 @@ function BuildActions(
               Verify
             </button>
           )}
+          {p.phoneUpload === 'hidden' ? null : p.phoneUpload ? (
+            <button type="button" className="btn primary" onClick={p.phoneUpload.onClick} data-tip={p.phoneUpload.tip} data-testid="upload">
+              <Upload className="icon" />
+              Upload
+            </button>
+          ) : (
           <button
             type="button"
             className="btn primary"
@@ -118,6 +130,7 @@ function BuildActions(
             {python ? <Play className="icon" fill="currentColor" /> : <Upload className="icon" />}
             {python ? 'Run on board' : 'Upload'}
           </button>
+          )}
           {p.live && (
             <button
               type="button"
