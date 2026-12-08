@@ -24,7 +24,8 @@
     "src/renderer/src/vision/pipeline.ts",
     "src/renderer/src/vision/loadOpenCv.ts",
     "src/renderer/src/vision/yolo.ts",
-    "src/renderer/src/i18n"
+    "src/renderer/src/i18n",
+    "src/renderer/src/bench/fasten.ts"
   ],
   "references": [
     {

@@ -51,6 +51,7 @@ import type { ThemeName } from '../ui/theme';
 import { PartScene, type GizmoMode, type PlaceSnap } from './partScene';
 import { deletePart, listParts, onLibraryChange, savePart, type LibraryEntry } from './partLibrary';
 import { exportModel, importImage, importModel, pickFile, type ExportFormat } from './modelIO';
+import { ShareSection, SharedLibrary } from './SharedLibrary';
 
 interface Props {
   theme: ThemeName;
@@ -147,6 +148,8 @@ export default function PartCreator({ theme, initial, onInsert, insertLabel = 'P
 function Library({ onOpen, onInsert, onClose, note, setNote }: { onOpen(p: CustomPart, inLibrary: boolean): void; onInsert: Props['onInsert']; onClose(): void; note: { text: string; bad?: boolean } | null; setNote(n: { text: string; bad?: boolean } | null): void }) {
   const [entries, setEntries] = useState<LibraryEntry[] | null>(null);
   const [template, setTemplate] = useState('sensor-housing');
+  /** Your own parts, or the shared library (a server your school or club runs). */
+  const [where, setWhere] = useState<'mine' | 'shared'>('mine');
   const load = useCallback(() => void listParts().then(setEntries).catch((e: unknown) => setNote({ text: e instanceof Error ? e.message : String(e), bad: true })), [setNote]);
   useEffect(() => {
     load();
@@ -178,8 +181,17 @@ function Library({ onOpen, onInsert, onClose, note, setNote }: { onOpen(p: Custo
     <>
       <header className="pc-head">
         <Component className="icon" aria-hidden="true" />
-        <h2>My parts</h2>
+        <div className="segmented small pc-where" role="tablist" aria-label="Parts">
+          <button type="button" role="tab" aria-selected={where === 'mine'} className={where === 'mine' ? 'on' : ''} onClick={() => setWhere('mine')} data-testid="pc-where-mine">
+            My parts
+          </button>
+          <button type="button" role="tab" aria-selected={where === 'shared'} className={where === 'shared' ? 'on' : ''} onClick={() => setWhere('shared')} data-testid="pc-where-shared">
+            Shared library
+          </button>
+        </div>
         <span className="pc-head-gap" />
+        {where === 'mine' && (
+        <>
         <button type="button" className="btn ghost small" onClick={() => void importParts()} data-tip="Add parts from a .tpart file" data-testid="pc-import-part">
           <Upload className="icon sm" aria-hidden="true" />
           Import
@@ -188,10 +200,17 @@ function Library({ onOpen, onInsert, onClose, note, setNote }: { onOpen(p: Custo
           <Download className="icon sm" aria-hidden="true" />
           Export all
         </button>
+        </>
+        )}
         <button type="button" className="btn ghost icon-only small" onClick={onClose} aria-label="Close the Part Creator" data-testid="pc-close">
           <X className="icon" />
         </button>
       </header>
+      {where === 'shared' ? (
+        <div className="pc-library pc-shared">
+          <SharedLibrary />
+        </div>
+      ) : (
       <div className="pc-library">
         <section className="pc-new" aria-label="New part">
           <h3>New part</h3>
@@ -262,6 +281,7 @@ function Library({ onOpen, onInsert, onClose, note, setNote }: { onOpen(p: Custo
           )}
         </section>
       </div>
+      )}
     </>
   );
 }
@@ -716,6 +736,7 @@ function Editor({ theme, initial, savedVersion, onSaved, onBack, onInsert, inser
             )}
             {tab === 'shape' && <ShapePanel part={part} shapes={shapes} one={one} patch={patchShapes} onTexture={() => void importTexture()} />}
             {tab === 'part' && <PartPanel part={part} change={change} autoSize={autoSize} setAutoSize={setAutoSize} />}
+            {tab === 'part' && <ShareSection part={part} saved={saved && !dirty} />}
             {tab === 'pins' && <PinsPanel part={part} change={change} placing={placing} snap={snap} setSnap={setSnap} setPlacing={(p) => { setPlacing(p); if (p) setPane('model'); }} />}
             {tab === 'behaviour' && <BehaviourPanel part={part} change={change} />}
             {problems.length > 0 && (
@@ -1039,12 +1060,23 @@ function PinsPanel({ part, change, placing, setPlacing, snap, setSnap }: { part:
         </label>
         {part.plug && (
           <>
-            <p className="pc-muted">Legs: {part.plug.pins.join(', ')}. On the bench, choose the row and column for the first leg.</p>
+            <label className="check pc-check">
+              <input
+                type="checkbox"
+                checked={!!part.plug.straddle}
+                onChange={(e) => change({ ...part, plug: e.target.checked ? { ...part.plug!, straddle: true } : { pins: part.plug!.pins } })}
+                data-testid="pc-plug-straddle"
+              />
+              Across the centre channel, as a chip: the first half of the legs along one side, the rest back along the other
+            </label>
+            <p className="pc-muted">
+              Legs: {part.plug.pins.join(', ')}. {part.plug.straddle ? 'On the bench, choose the column for the first leg (rows e and f).' : 'On the bench, choose the row and column for the first leg.'}
+            </p>
             <button
               type="button"
               className="btn small"
               onClick={() => {
-                const at = legPositions(part.plug!.pins.length);
+                const at = legPositions(part.plug!.pins.length, !!part.plug!.straddle);
                 change({ ...part, pins: part.pins.map((p) => { const i = part.plug!.pins.indexOf(p.id); return i < 0 ? p : { ...p, position: at[i]! }; }) });
               }}
               data-tip="Put the legs in a row along the part's width, at its base, so they line up with the breadboard's holes"

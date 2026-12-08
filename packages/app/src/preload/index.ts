@@ -91,6 +91,9 @@ const api: StudioBridge = {
     onFrame: on('camlink:frame'),
     onState: on('camlink:state'),
   },
+  library: {
+    request: (base, method, path, body, token) => invoke('library:request', base, method, path, body, token),
+  },
   media: {
     save: (fileName, bytes) => invoke('media:save', fileName, bytes),
   },

@@ -69,6 +69,7 @@ import {
   MAX_PROJECT_PARTS_CHARS,
   occupiedHoles,
   plugHoles,
+  CAR_MOUNTS,
   partsSize,
   type CustomPart,
   fixtureConn,
@@ -851,6 +852,9 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
     setSelected(null);
   };
 
+  const removeFixtureRef = useRef(removeFixture);
+  removeFixtureRef.current = removeFixture;
+
   // The learner's own parts (Part Creator): their library, and the window to make and change them.
   const [library, setLibrary] = useState<LibraryEntry[]>([]);
   useEffect(() => {
@@ -893,7 +897,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
     const rest = { ...f, holes };
     delete rest.attachedTo;
     update({ ...l, breadboard: true, fixtures: (l.fixtures ?? []).map((x) => (x.id === id ? rest : x)) });
-    setNotice(`${def.name} is in the breadboard: ${def.plug.pins.map((p, i) => `${p} in ${holes[i]!.slice(3)}`).join(', ')}. Wire to those columns.`);
+    setNotice(`${def.name} is in the breadboard${def.plug.straddle ? ', across the centre channel' : ''}: ${def.plug.pins.map((p, i) => `${p} in ${holes[i]!.slice(3)}`).join(', ')}. Wire to those columns.`);
   };
   /** The other parts (and their attachment points) a part can be fastened to: not itself, and not one fastened to it. */
   const fastenTargets = (id: string) => {
@@ -903,9 +907,14 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
       for (let at = all.find((x) => x.id === from), n = 0; at?.attachedTo && n < 30; at = all.find((x) => x.id === at!.attachedTo!.fixture), n++) if (at.attachedTo.fixture === to) return true;
       return false;
     };
-    return all
-      .filter((f) => f.kind === 'custom' && f.id !== id && !leadsTo(f.id, id))
-      .flatMap((f) => (customPartOf(l, f)?.mounts ?? []).map((m) => ({ fixture: f.id, mount: m.id, label: `${customPartOf(l, f)!.name} (${f.id}): ${m.name}` })));
+    // The robot car's own points: a part fastened there drives with the car.
+    const car = l.parts.find((p) => p.kind === 'chassis');
+    return [
+      ...(car ? CAR_MOUNTS.map((m) => ({ fixture: car.id, mount: m.id, label: `Robot car: ${m.name}` })) : []),
+      ...all
+        .filter((f) => f.kind === 'custom' && f.id !== id && !leadsTo(f.id, id))
+        .flatMap((f) => (customPartOf(l, f)?.mounts ?? []).map((m) => ({ fixture: f.id, mount: m.id, label: `${customPartOf(l, f)!.name} (${f.id}): ${m.name}` }))),
+    ];
   };
   /** Take a part out of the breadboard, or unfasten it: it stays where it is shown. */
   const dropFixtureField = (id: string, field: 'holes' | 'attachedTo') => {
@@ -924,7 +933,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
   const fastenCustom = (id: string, to: { fixture: string; mount: string; own: string }) => {
     const l = live.current.layout;
     update({ ...l, fixtures: (l.fixtures ?? []).map((x) => (x.id === id ? (({ holes: _h, ...rest }) => ({ ...rest, attachedTo: to }))(x) : x)) });
-    setNotice('Fastened. It moves with the part it is fastened to; drag it away to take it off.');
+    setNotice(l.parts.some((p) => p.kind === 'chassis' && p.id === to.fixture) ? 'Fastened to the robot car: it drives with the car. Drag it away to take it off.' : 'Fastened. It moves with the part it is fastened to; drag it away to take it off.');
   };
   /** A part changed in the Part Creator: the project takes the new version. */
   const updateCustom = (def: CustomPart) => {
@@ -938,7 +947,8 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
       return !kit || !users.has(kit.fixtureId) || pinsNow.has(kit.pin);
     }));
     // Legs and attachment points the new version no longer has: pulled out, unfastened.
-    const mountsOf = (fid: string) => {
+    const mountsOf = (fid: string): ReadonlyArray<{ id: string }> => {
+      if (l.parts.some((p) => p.kind === 'chassis' && p.id === fid)) return CAR_MOUNTS;
       const x = (l.fixtures ?? []).find((q) => q.id === fid);
       return x?.part === def.id ? def.mounts : x && x.kind === 'custom' ? (customPartOf(l, x)?.mounts ?? []) : [];
     };
@@ -1018,8 +1028,16 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
     if (!selected) return;
     const obstacles = obstaclesOf(l);
     if (obstacles.some((o) => o.id === selected)) update({ ...l, obstacles: obstacles.filter((o) => o.id !== selected) });
-    else if (l.fixtures?.some((f) => f.id === selected)) update({ ...l, fixtures: l.fixtures.filter((f) => f.id !== selected) });
-    else update({ ...l, parts: l.parts.filter((p) => p.id !== selected), wires: l.wires.filter((w) => w.id !== selected) });
+    // A kit's wires come off with it, and parts fastened to it are unfastened (as with its Remove button).
+    else if (l.fixtures?.some((f) => f.id === selected)) removeFixtureRef.current(selected);
+    else
+      update({
+        ...l,
+        parts: l.parts.filter((p) => p.id !== selected),
+        wires: l.wires.filter((w) => w.id !== selected),
+        // Parts fastened to the robot car stay where they were when the car goes.
+        ...(l.fixtures ? { fixtures: l.fixtures.map((f) => (f.attachedTo?.fixture === selected ? (({ attachedTo: _a, ...rest }) => ({ ...rest, ...(scene.current?.fixtureShownAt(f.id) ?? {}) }))(f) : f)) } : {}),
+      });
     setSelected(null);
   }, [selected, update]);
   /** Turn a part (or the robot car) to face another way; a part needs room for its legs there. */
@@ -2409,10 +2427,10 @@ function PlugControl({ def, plug, disabled }: { def: CustomPart; plug: PlugProps
   return (
     <div className="bench-field" data-testid="bench-custom-plug">
       <span>
-        {legs} leg{legs === 1 ? '' : 's'} for the breadboard ({def.plug!.pins.join(', ')})
+        {legs} leg{legs === 1 ? '' : 's'} for the breadboard{def.plug?.straddle ? ', across the centre channel (rows e and f)' : ''} ({def.plug!.pins.join(', ')})
       </span>
       <div className="bench-plug-row">
-        <label>
+        <label hidden={!!def.plug?.straddle}>
           Row
           <select value={row} onChange={(e) => setRow(e.target.value)} disabled={disabled} data-testid="bench-custom-plug-row">
             {'abcdefghij'.split('').map((r) => (
@@ -2424,7 +2442,7 @@ function PlugControl({ def, plug, disabled }: { def: CustomPart; plug: PlugProps
         </label>
         <label>
           Column
-          <input type="number" min={1} max={Math.max(1, plug.cols - legs + 1)} value={col} onChange={(e) => Number.isFinite(e.target.valueAsNumber) && setCol(Math.round(e.target.valueAsNumber))} disabled={disabled} data-testid="bench-custom-plug-col" />
+          <input type="number" min={1} max={Math.max(1, plug.cols - (def.plug?.straddle ? legs / 2 : legs) + 1)} value={col} onChange={(e) => Number.isFinite(e.target.valueAsNumber) && setCol(Math.round(e.target.valueAsNumber))} disabled={disabled} data-testid="bench-custom-plug-col" />
         </label>
         <button type="button" className="btn small" onClick={() => plug.onPlug(`bb:${row}${col}`)} disabled={disabled} data-tip={plug.breadboard ? 'Push its legs into the breadboard there' : 'Puts the breadboard on the bench too'} data-testid="bench-custom-plug-in">
           Push in

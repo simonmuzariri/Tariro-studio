@@ -24,6 +24,7 @@ import {
   DEFAULT_ARM_JOINTS,
   customPartOf,
   fixtureFootprint,
+  CAR_MOUNTS,
   fixturePinName,
   fixturePins,
   JOINT_SERVO,
@@ -92,6 +93,7 @@ import { buildArduinoBoard } from './arduinoModel';
 import { buildSmrsBoard } from './smrsModel';
 import { armPartOf, BLOCK_GRIP_DEG, BLOCK_SIZE, buildFixture, KIT_PINS, PCA_GEOMETRY, type FixtureView } from './fixtureModels';
 import { buildPartObject, type PartObject } from './customPartModel';
+import { fastenRotation } from './fasten';
 import { buildWorkbench } from './workbenchModel';
 
 export type BenchMode = { kind: 'select' } | { kind: 'place'; part: PlaceableKind } | { kind: 'wire'; colour: string } | { kind: 'probe' } | { kind: 'plug'; armId: string; joint: LeadName };
@@ -645,15 +647,21 @@ export class BenchScene {
 
   private placeFixtures(): void {
     for (const { f, view } of this.fixtures.values()) {
+      // A part no longer fastened to the robot car comes back onto the table.
+      if (!f.attachedTo && view.group.parent !== this.fixturesRoot) this.fixturesRoot.add(view.group);
       if (f.kind === 'block' && this.running && this.blockAt.has(f.id)) view.group.position.copy(this.blockAt.get(f.id)!);
       else view.group.position.set(f.x, 0, f.z);
       view.group.rotation.y = (f.turn * Math.PI) / 180;
       // A learner's part pushed into the breadboard: on the breadboard's top, along the row its legs are in.
-      const a = f.holes?.length ? this.hole(f.holes[0]!) : undefined;
-      const b = f.holes?.length ? this.hole(f.holes.at(-1)!) : undefined;
-      if (a && b) {
-        view.group.position.set((a.x + b.x) / 2, BB_H, (a.z + b.z) / 2);
-        view.group.rotation.y = f.holes!.length > 1 ? Math.atan2(-(b.z - a.z), b.x - a.x) : (this.bb.turn * Math.PI) / 2;
+      // Across the centre channel (as a chip), its first half of legs lies along row e.
+      const straddle = f.holes?.length ? !!customPartOf(this.layout, f)?.plug?.straddle : false;
+      const along = f.holes?.length ? (straddle ? f.holes.slice(0, f.holes.length / 2) : f.holes) : [];
+      const a = along.length ? this.hole(along[0]!) : undefined;
+      const b = along.length ? this.hole(along.at(-1)!) : undefined;
+      const all = (f.holes ?? []).map((h) => this.hole(h)).filter((p): p is { x: number; z: number } => !!p);
+      if (a && b && all.length) {
+        view.group.position.set(all.reduce((n, p) => n + p.x, 0) / all.length, BB_H, all.reduce((n, p) => n + p.z, 0) / all.length);
+        view.group.rotation.set(0, along.length > 1 ? Math.atan2(-(b.z - a.z), b.x - a.x) : (this.bb.turn * Math.PI) / 2, 0);
       }
     }
     this.fastenParts();
@@ -662,35 +670,50 @@ export class BenchScene {
   }
 
   /**
-   * Parts fastened to another by their attachment points: each sits where its own point meets the
-   * other's, turned so the two points face each other when both face sideways (otherwise it keeps the
-   * other part's heading plus its own turn), and stays upright. Chains of parts follow in order.
+   * Parts fastened to another by their attachment points (or to the robot car): each is turned so its
+   * point faces the other's (at any angle: a part with a sideways point on an upward one tips onto its
+   * side), as upright as that allows, plus its own turn about the joint; and moved so the two points
+   * meet. A part fastened to the car (or to a part on it) hangs from the car's pivot, so it drives with
+   * the car. Chains of parts follow in order.
    */
   private fastenParts(): void {
-    const yawOf = (v: THREE.Vector3) => Math.atan2(-v.z, v.x);
     const done = new Set<string>();
-    for (let pass = 0; pass < 6; pass++) {
+    const car = this.layout.parts.find((p) => p.kind === 'chassis');
+    for (let pass = 0; pass < 8; pass++) {
       let moved = false;
       for (const { f, view } of this.fixtures.values()) {
         const at = f.attachedTo;
         if (!at || done.has(f.id)) continue;
-        const target = this.fixtures.get(at.fixture);
-        // Wait until the part it is fastened to has been placed (it may be fastened to a third).
-        if (!target || (target.f.attachedTo && !done.has(target.f.id))) continue;
-        const mount = customPartOf(this.layout, target.f)?.mounts.find((m) => m.id === at.mount);
         const own = customPartOf(this.layout, f)?.mounts.find((m) => m.id === at.own);
+        // The part it is fastened to: the car, or another part (placed first, if it is fastened too).
+        let container: THREE.Object3D;
+        let mount: { position: readonly number[]; normal: readonly number[] } | undefined;
+        let base = new THREE.Quaternion();
+        let origin = new THREE.Vector3();
+        if (car && at.fixture === car.id) {
+          container = this.carPivot;
+          mount = CAR_MOUNTS.find((m) => m.id === at.mount);
+        } else {
+          const target = this.fixtures.get(at.fixture);
+          if (target?.f.attachedTo && !done.has(target.f.id)) continue;
+          if (!target) {
+            done.add(f.id);
+            continue;
+          }
+          container = target.view.group.parent ?? this.fixturesRoot;
+          mount = customPartOf(this.layout, target.f)?.mounts.find((m) => m.id === at.mount);
+          base = target.view.group.quaternion.clone();
+          origin = target.view.group.position.clone();
+        }
         done.add(f.id);
         moved = true;
         if (!mount || !own) continue;
-        target.view.group.updateMatrixWorld(true);
-        const point = target.view.group.localToWorld(new THREE.Vector3(...mount.position));
-        const normal = new THREE.Vector3(...mount.normal).applyQuaternion(target.view.group.quaternion);
-        const ownNormal = new THREE.Vector3(...own.normal);
-        const sideways = (v: THREE.Vector3) => v.lengthSq() > 0 && Math.abs(v.clone().normalize().y) < 0.7;
-        const yaw = sideways(normal) && sideways(ownNormal) ? yawOf(normal.clone().negate()) - yawOf(ownNormal) : target.view.group.rotation.y + (f.turn * Math.PI) / 180;
-        view.group.rotation.set(0, yaw, 0);
-        const offset = new THREE.Vector3(...own.position).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
-        view.group.position.copy(point.sub(offset));
+        if (view.group.parent !== container) container.add(view.group);
+        const point = new THREE.Vector3(...(mount.position as [number, number, number])).applyQuaternion(base).add(origin);
+        const towards = new THREE.Vector3(...(mount.normal as [number, number, number])).applyQuaternion(base).normalize().negate();
+        const q = fastenRotation(new THREE.Vector3(...own.normal), towards, base, (f.turn * Math.PI) / 180);
+        view.group.quaternion.copy(q);
+        view.group.position.copy(point.sub(new THREE.Vector3(...own.position).applyQuaternion(q)));
       }
       if (!moved) break;
     }
@@ -1029,13 +1052,19 @@ export class BenchScene {
   /** Where a kit is shown on the table now (a part in the breadboard, or fastened to another, is not at its own x and z). */
   fixtureShownAt(id: string): { x: number; z: number } | undefined {
     const g = this.fixtures.get(id)?.view.group;
-    return g ? { x: Math.round(g.position.x), z: Math.round(g.position.z) } : undefined;
+    const p = g?.getWorldPosition(new THREE.Vector3());
+    return p ? { x: Math.round(p.x), z: Math.round(p.z) } : undefined;
   }
 
   /** For tests: a kit's position (mm) and heading (degrees) as shown. */
-  fixtureWorld(id: string): { x: number; y: number; z: number; yaw: number } | undefined {
+  fixtureWorld(id: string): { x: number; y: number; z: number; yaw: number; tilt: number } | undefined {
     const g = this.fixtures.get(id)?.view.group;
-    return g ? { x: Math.round(g.position.x * 10) / 10, y: Math.round(g.position.y * 10) / 10, z: Math.round(g.position.z * 10) / 10, yaw: Math.round((g.rotation.y * 180) / Math.PI) } : undefined;
+    if (!g) return undefined;
+    g.updateWorldMatrix(true, false);
+    const p = g.getWorldPosition(new THREE.Vector3());
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(g.getWorldQuaternion(new THREE.Quaternion()));
+    const e = new THREE.Euler().setFromQuaternion(g.getWorldQuaternion(new THREE.Quaternion()), 'YXZ');
+    return { x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10, z: Math.round(p.z * 10) / 10, yaw: Math.round((e.y * 180) / Math.PI), tilt: Math.round((Math.acos(Math.min(1, Math.max(-1, up.y))) * 180) / Math.PI) };
   }
 
   fixtureList(): Fixture[] {
@@ -2478,7 +2507,8 @@ export class BenchScene {
     this.raycaster.setFromCamera(this.ndc(e), this.camera);
     // Only what is drawn: the arm carries hidden pieces (the other servo version, its own leads, parts not fitted yet).
     const shown = (o: THREE.Object3D | null): boolean => !o || (o.visible && shown(o.parent));
-    const hit = this.raycaster.intersectObjects([...this.obstacles.map((x) => x.mesh), this.fixturesRoot], true).find((h) => shown(h.object));
+    const onCar = [...this.fixtures.values()].filter((x) => x.view.group.parent === this.carPivot).map((x) => x.view.group);
+    const hit = this.raycaster.intersectObjects([...this.obstacles.map((x) => x.mesh), this.fixturesRoot, ...onCar], true).find((h) => shown(h.object));
     let o: THREE.Object3D | null = hit?.object ?? null;
     while (o) {
       if (o.userData['obstacleId']) return { what: 'obstacle', id: o.userData['obstacleId'] as string };
@@ -2780,7 +2810,7 @@ export class BenchScene {
       const p = this.tablePoint(e);
       if (now && p) {
         // A part in the breadboard or fastened to another stands somewhere other than its own x and z: grab it where it is.
-        const shownAt = at.what === 'fixture' ? this.fixtures.get(at.id)?.view.group.position : undefined;
+        const shownAt = at.what === 'fixture' ? this.fixtures.get(at.id)?.view.group.getWorldPosition(new THREE.Vector3()) : undefined;
         const from = shownAt ?? now;
         this.obDrag = { what: at.what, id: at.id, part: at.part, startX: e.clientX, startY: e.clientY, moved: false, grab: { dx: p.x - from.x, dz: p.z - from.z } };
         this.controls.enabled = false;
@@ -2929,8 +2959,8 @@ export class BenchScene {
         const kit = now as Fixture;
         if (kit.holes || kit.attachedTo) {
           // Where it was shown is where the drag carries it from.
-          const shown = this.fixtures.get(d.id)?.view.group.position;
-          if (shown) [kit.x, kit.z] = [Math.round(shown.x), Math.round(shown.z)];
+          const shown = this.fixtureShownAt(d.id);
+          if (shown) [kit.x, kit.z] = [shown.x, shown.z];
           delete kit.holes;
           delete kit.attachedTo;
         }
@@ -3098,6 +3128,8 @@ export class BenchScene {
         this.reportSonar();
         this.events.obstacles(this.obstacles.map((x) => ({ ...x.o })));
       } else this.events.fixtures(this.fixtureList());
+      // What was moved is what the learner is working with: its details show (to turn or remove it).
+      this.events.select(d.id);
       this.requestRender();
       return;
     }

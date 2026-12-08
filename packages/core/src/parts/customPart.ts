@@ -242,7 +242,16 @@ export const CustomPartSchema = z.object({
    * Legs that push into a breadboard: these pins, in this order, in one row 2.54 mm apart (as a module's
    * header). Missing: the part stands on the table and takes jumper wires.
    */
-  plug: z.object({ pins: z.array(PinRef).min(1).max(30) }).optional(),
+  plug: z
+    .object({
+      pins: z.array(PinRef).min(1).max(30),
+      /**
+       * Across the breadboard's centre channel, as a chip: the first half of the pins along row e (left
+       * to right), the second half along row f (right to left, as a DIP chip numbers them).
+       */
+      straddle: z.boolean().optional(),
+    })
+    .optional(),
   mounts: z.array(MountSchema).max(32),
   behaviour: BehaviourSchema,
   /** The learner's own properties (supply voltage, range, gear ratio…), shown on the bench. */
@@ -408,6 +417,7 @@ export function partProblems(p: CustomPart): PartProblem[] {
     const missing = p.plug.pins.filter((id) => !pinIds.has(id));
     if (missing.length) out.push({ message: `The breadboard legs name pins the part does not have (${missing.join(', ')}).`, severity: 'error' });
     if (new Set(p.plug.pins).size !== p.plug.pins.length) out.push({ message: 'A pin is a breadboard leg twice.', severity: 'error' });
+    if (p.plug.straddle && (p.plug.pins.length < 2 || p.plug.pins.length % 2)) out.push({ message: 'A part across the centre channel has the same number of legs on each side: give it an even number.', severity: 'error' });
   }
   const b = p.behaviour;
   if (b.model !== 'none') {
@@ -503,9 +513,17 @@ export function dissolveGroup<T extends Pick<CustomPart, 'groups' | 'shapes'>>(p
 
 // ───────────────────────────── breadboard legs
 
-/** Where a part's legs go when it plugs into a breadboard: a row along x, 2.54 mm apart, centred, at its base. */
-export function legPositions(n: number): Array<[number, number, number]> {
-  return Array.from({ length: n }, (_, i) => [Math.round((i - (n - 1) / 2) * 2.54 * 1000) / 1000, 0, 0]);
+/** Rows e and f, either side of the breadboard's centre channel, are 0.3" (7.62 mm) apart. */
+export const CHANNEL_MM = 7.62;
+const r3 = (v: number) => Math.round(v * 1000) / 1000;
+/**
+ * Where a part's legs go when it plugs into a breadboard, at its base, centred: a row along x, 2.54 mm
+ * apart; or, across the centre channel, half along x at −z (row e) and half back along +z (row f).
+ */
+export function legPositions(n: number, straddle = false): Array<[number, number, number]> {
+  if (!straddle) return Array.from({ length: n }, (_, i) => [r3((i - (n - 1) / 2) * 2.54), 0, 0]);
+  const half = n / 2;
+  return Array.from({ length: n }, (_, i) => (i < half ? [r3((i - (half - 1) / 2) * 2.54), 0, -CHANNEL_MM / 2] : [r3((n - 1 - i - (half - 1) / 2) * 2.54), 0, CHANNEL_MM / 2]));
 }
 
 // ───────────────────────────── size

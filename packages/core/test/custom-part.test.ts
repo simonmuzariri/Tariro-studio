@@ -29,6 +29,7 @@ import {
   groupPath,
   groupShapeIds,
   legPositions,
+  CAR_MOUNTS,
   makeGroup,
   occupiedHoles,
   plugHoles,
@@ -298,6 +299,30 @@ describe('Part Creator: breadboard legs, fastening, active-high sensors', () => 
     const sim = new CircuitSimulator(analyseLayout(layout, uno).circuit, uno);
     await sim.digitalWrite(13, true);
     expect(sim.getState().parts['part-1']!.level).toBeGreaterThan(0);
+  });
+
+  it('a chip-like part straddles the centre channel: half its legs in row e, the rest back along row f', async () => {
+    const p = newCustomPart('Two-sided LED', 'actuator', [newShape('box', 'body')], fixed);
+    const legs = legPositions(4, true);
+    expect(legs).toEqual([[-1.27, 0, -3.81], [1.27, 0, -3.81], [1.27, 0, 3.81], [-1.27, 0, 3.81]]);
+    const def = { ...p, pins: ['A', 'X', 'Y', 'K'].map((id, i) => ({ id, name: id, role: 'signal' as const, position: legs[i]! })), plug: { pins: ['A', 'X', 'Y', 'K'], straddle: true }, behaviour: { model: 'light' as const, anode: 'A', cathode: 'K', colour: 'green' as const } };
+    expect(parseCustomPart(def).ok).toBe(true);
+    const holes = plugHoles(def, 'bb:c10', 30)!;
+    expect(holes).toEqual(['bb:e10', 'bb:e11', 'bb:f11', 'bb:f10']);
+    expect(plugHoles(def, 'bb:e30', 30)).toBeUndefined();
+    expect(partProblems({ ...def, plug: { pins: ['A', 'X', 'Y'], straddle: true } }).some((x) => /even number/.test(x.message))).toBe(true);
+    // A on e10 and K on f10 are on different sides of the channel: wired to a10 (pin 13) and j10 (GND) it lights.
+    const layout: CircuitLayout = { version: 1, board: true, breadboard: true, parts: [], wires: [W('w1', 'pin:13', 'bb:a10'), W('w2', 'pin:GND', 'bb:j10')], fixtures: [{ id: 'part-1', kind: 'custom', part: def.id, x: 0, z: 0, turn: 0, holes }], customParts: [def] };
+    const sim = new CircuitSimulator(analyseLayout(layout, uno).circuit, uno);
+    await sim.digitalWrite(13, true);
+    expect(sim.getState().parts['part-1']!.level).toBeGreaterThan(0);
+  });
+
+  it('the robot car has attachment points a part can be fastened to', () => {
+    expect(CAR_MOUNTS.map((m) => m.id)).toEqual(['deck-front', 'deck-rear', 'bumper', 'left', 'right']);
+    const def = partFromTemplate('sensor-housing', fixed);
+    const layout: CircuitLayout = { version: 1, parts: [{ id: 'car-1', kind: 'chassis', row: 0, col: 1, rotation: 0 }], wires: [], fixtures: [{ id: 'part-1', kind: 'custom', part: def.id, x: 0, z: 0, turn: 0, attachedTo: { fixture: 'car-1', mount: 'bumper', own: 'hole-1' } }], customParts: [def] };
+    expect(CircuitLayoutSchema.safeParse(layout).success).toBe(true);
   });
 
   it('a resistor in a hole a part already uses is reported', () => {

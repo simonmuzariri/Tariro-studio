@@ -370,6 +370,22 @@ export const webBridge: StudioBridge = {
     onFrame: none,
     onState: none,
   },
+  library: {
+    // The phone app's page may talk to http(s) hosts itself (vite.web.config.ts widens its CSP for the phone camera too).
+    request: async (base, method, path, body, token) => {
+      try {
+        const r = await fetch(new URL(path, base.endsWith('/') ? base : `${base}/`), {
+          method,
+          headers: { Accept: 'application/json', ...(body !== null ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+          ...(body !== null ? { body } : {}),
+          signal: AbortSignal.timeout(20_000),
+        });
+        return { status: r.status, body: await r.text() };
+      } catch (e) {
+        return { status: 0, body: JSON.stringify({ error: `The library could not be reached (${e instanceof Error ? e.message : String(e)}).` }) };
+      }
+    },
+  },
   media: {
     save: (fileName, bytes) =>
       deliver(

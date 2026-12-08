@@ -2,13 +2,14 @@
   "name": "tariro-studio-monorepo",
   "private": true,
   "version": "0.1.0",
-  "description": "Tariro Studio — visual programming IDE for the Tariro robotics, electronics and IoT kits (Omorfo Tech Labs)",
+  "description": "Tariro Studio \u2014 visual programming IDE for the Tariro robotics, electronics and IoT kits (Omorfo Tech Labs)",
   "license": "UNLICENSED",
   "type": "module",
   "workspaces": [
     "packages/core",
     "packages/extensions",
-    "packages/app"
+    "packages/app",
+    "packages/parts-server"
   ],
   "engines": {
     "node": ">=22"

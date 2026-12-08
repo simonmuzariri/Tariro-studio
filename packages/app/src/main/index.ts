@@ -328,6 +328,24 @@ const handlers: HandlerMap = {
   'camlink:relay': (url, code) => camlink.relay(url, code),
   'camlink:stop': () => camlink.stop(),
   'camlink:answer': (id, sdp) => camlink.answer(id, sdp),
+  'library:request': async (base, method, path, body, token) => {
+    // To the library the learner chose; no cookies, nothing else of the app's goes with it.
+    const url = new URL(path, base.endsWith('/') ? base : `${base}/`);
+    if (!/^https?:$/.test(url.protocol) || !url.pathname.startsWith('/api/')) return { status: 400, body: JSON.stringify({ error: 'Not a library address.' }) };
+    try {
+      const r = await fetch(url, {
+        method,
+        headers: { Accept: 'application/json', ...(body !== null ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        ...(body !== null ? { body } : {}),
+        redirect: 'error',
+        signal: AbortSignal.timeout(20_000),
+      });
+      const text = await r.text();
+      return { status: r.status, body: text.length > 12 * 1024 * 1024 ? JSON.stringify({ error: 'The answer was too big.' }) : text };
+    } catch (e) {
+      return { status: 0, body: JSON.stringify({ error: `The library could not be reached (${e instanceof Error ? e.message : String(e)}).` }) };
+    }
+  },
   'media:save': async (fileName, bytes) => {
     const win = focusedWindow();
     const video = /\.(mp4|webm)$/i.test(fileName);

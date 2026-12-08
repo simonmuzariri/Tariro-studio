@@ -219,6 +219,21 @@ export const ipcContract = {
   'camlink:relay': { args: z.tuple([z.string().url().max(300), z.string().regex(/^[A-HJ-NP-Z2-9]{6}$/)]), result: z.object({ ok: z.boolean(), message: z.string() }) },
   'camlink:stop': { args: z.tuple([]), result: z.boolean() },
   /** Save a photo (PNG) or a video (MP4/WebM) the learner made, where they choose. Null = cancelled. */
+  /**
+   * The shared parts library: one JSON request to the library server the learner chose (Settings),
+   * made by the main process (the window's content security policy keeps the page to its own origin).
+   * Only http(s) addresses, and only the library's /api/ paths.
+   */
+  'library:request': {
+    args: z.tuple([
+      z.string().max(300).regex(/^https?:\/\/[^\s/]+(\/[^\s]*)?$/),
+      z.enum(['GET', 'POST', 'DELETE']),
+      z.string().max(300).regex(/^\/api\/[A-Za-z0-9_./?=&%-]*$/),
+      z.string().max(9 * 1024 * 1024).nullable(),
+      z.string().max(200).nullable(),
+    ]),
+    result: z.object({ status: z.number().int(), body: z.string().max(12 * 1024 * 1024) }),
+  },
   'media:save': { args: z.tuple([z.string().min(1).max(120), z.custom<Uint8Array>((v) => v instanceof Uint8Array && v.byteLength <= 500_000_000, 'expected bytes (at most 500 MB)')]), result: OrFailure(z.object({ path: z.string() })).nullable() },
   'serial:list': { args: z.tuple([]), result: z.array(PortInfoSchema) },
   'serial:open': { args: z.tuple([z.string().min(1).max(256), Baud]), result: SerialStateSchema },
@@ -416,6 +431,10 @@ export interface StudioBridge {
     stop(): Promise<boolean>;
     onFrame(cb: Listener<'camlink:frame'>): Unsubscribe;
     onState(cb: Listener<'camlink:state'>): Unsubscribe;
+  };
+  library: {
+    /** One request to the shared parts library at `base` (its answer's status and JSON text; status 0: it could not be reached). */
+    request(base: string, method: 'GET' | 'POST' | 'DELETE', path: string, body: string | null, token: string | null): Promise<{ status: number; body: string }>;
   };
   media: {
     /** A photo or video the learner made (drone camera, phone camera), saved where they choose. */

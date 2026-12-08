@@ -203,16 +203,13 @@ The app shows the state ("only on this device"). There is no server, so there is
    - USB-OTG and Bluetooth upload from an Android phone;
    - Tello flights;
    - the camera and vision panels with a camera.
-2. **Electron e2e suite (`npm run test:e2e`):** run it after these changes. It needs a desktop build.
-3. **Shared parts library:** it needs a backend (storage, versions, a review queue), accounts, and moderation. The part format and workflow are ready for it (section 3).
-4. **Part Creator, still open after section 8:**
-   - Fastening turns a part about the vertical axis only. Two points that face up and down, or two that face sideways, line up exactly. A sideways point fastened to an upward one keeps the other part's heading instead of tipping over.
-   - A part in the breadboard lies along a row; it cannot stand across the centre channel as a chip does.
-   - Fastened parts are joined in the picture only: the robot car's physics does not carry them.
-5. **Blockly's own search field** is 36 px tall on phones (Blockly draws it).
-6. **Type-checking the e2e suite:** `tsc -p packages/app/tsconfig.node.json` reports 2 errors in `app/e2e/shell.spec.ts`, a file this work did not change. ESLint also reports one `react-hooks/refs` error in `creative/CreativeStudio.tsx` (not changed either).
+2. **Shared parts library hosting:** the server is built and tested on this machine only. Where it runs, its address, who its admins and moderators are, and the legal side are decisions for you (section 9, "Decisions for you"). Nothing has been deployed.
+3. **Part Creator, still open after section 9:**
+   - Fastened parts drive with the robot car, but they do not collide or add weight in its physics.
+   - Wires from the bench to a part on a moving car are redrawn when the bench changes, not on every frame of the drive.
+4. **The two Electron e2e tests that were stale** have been updated (section 9). The rest of the suite passes.
 
-Items 3 to 7 of the earlier version of this list were done in the second round (section 8).
+Earlier items on this list were done in the second round (section 8) and the third round (section 9).
 
 ---
 
@@ -358,7 +355,7 @@ A script flagged controls outside the window or under 40 px, and I looked at eve
 - **Changed:**
   - core: `project.ts`, `ipc.ts`, `parts/customPart.ts`, `sim/layout.ts`, `sim/circuit.ts`
   - app renderer: `App.tsx`, `styles.css`, `i18n/en.ts`, `project/FileMenu.tsx`, `platform/webBridge.ts`, `parts/PartCreator.tsx`, `parts/partScene.ts`, `bench/Workbench.tsx`, `bench/scene.ts`
-- **Tests:** `core/test/custom-part.test.ts` (16 tests before this round, 30 now), `core/test/project.test.ts` (the newer-version test), and `app/test/part-library.test.ts`, which now loads the renderer modules by path so the Node type check does not take in DOM code.
+- **Tests:** `core/test/custom-part.test.ts` (16 tests before this round, 27 after it), `core/test/project.test.ts` (the newer-version test), and `app/test/part-library.test.ts`, which now loads the renderer modules by path so the Node type check does not take in DOM code.
 
 ### Tests in this round
 
@@ -371,3 +368,121 @@ A script flagged controls outside the window or under 40 px, and I looked at eve
   - the phone survey above.
 - **Not run:** the Electron e2e suite; real devices.
 
+
+---
+
+## 9. Third round (8 December 2026)
+
+### The Electron e2e suite
+
+- **How it was run:** `npm run build`, then `npx playwright test` in `packages/app`, with the Vite dev server stopped to keep memory free.
+- **First run:** 102 tests: 94 passed, 3 failed, 5 skipped. Every skip is decided by the test itself: a missing tool or device, or the platform.
+- **The failures:**
+  - **Nano / Pico / DevKitC breadboard test:** it failed once on timing and passes when re-run.
+  - **The other two were stale, and failed the same way at commit `06ec1c8`, before this work.** I checked that by building and running that commit in a separate worktree.
+    - **OBSTACLES** expected 3 obstacles back after undo. Commit `729d125` added a fourth (a can dropped in while the car drives) but kept the old count. The app restores all four, which is correct. The test now checks the four by kind, which is stricter than the old count.
+    - **KITS** ended by removing the arm from its details panel. The arm had just been dragged, and a drag never selected anything. **The app changed:** what you drag on the bench is now selected, so its details (Turn, Remove) show, as in any editor. The test is unchanged.
+- **Also fixed:**
+  - the 2 type errors in `e2e/shell.spec.ts`: `window` inside a page function is now `globalThis`, and `app` is non-null where the test has launched it;
+  - the `react-hooks/refs` lint error in `creative/CreativeStudio.tsx`: the car view now gets the run's command log from state, not by reading a ref during render.
+- **The final full run** after every change in this round is reported under "Tests in this round".
+
+### Part Creator physics
+
+- **Fastening at any angle** (`bench/fasten.ts`).
+  - **How it turns the part:** it turns so that its attachment point faces straight into the other part's point. It is then twisted about that joint to stand as upright as the joint allows, plus the learner's own turn.
+  - **A vertical joint** (a foot on a deck) keeps the other part's heading, as before.
+  - **A sideways point on an upward one** tips the part over: a sensor whose screw hole faces down, fastened to the car's forward-facing bumper, lies on its side (tilt 90°).
+  - **Tests:** 5 unit tests in `app/test/fasten.test.ts` cover the upright, tipped, sideways, tilted and twisted cases.
+- **Across the centre channel** (`plug.straddle`).
+  - **The layout:** a part with an even number of legs plugs in as a chip does. The first half go along row e, left to right, and the rest come back along row f, as a DIP chip is numbered. "Line the legs up" places them 7.62 mm apart across the channel.
+  - **On the bench:** the learner chooses only the column, and the netlist joins each leg to its own strip.
+  - **Tests:** a unit test lights a four-legged lamp wired across the channel. In the browser, a part pushed in at column 10 took e10, e11, f11 and f10.
+- **Fastened to the robot car**, so it drives with it.
+  - **Where:** the car has five attachment points (`CAR_MOUNTS`): front and back of the deck, the bumper, and both sides.
+  - **How it follows the car:** a part fastened to the car, or to a part on the car, hangs from the car's pivot, which its physics moves.
+  - **Checked in the browser:** while the car drove 1000 mm, the fastened sensor moved exactly 1000 mm with it.
+- **Cleanup:**
+  - dragging a fastened part off unfastens it;
+  - removing the car leaves its parts where they were, unfastened;
+  - a new version of a part keeps its fastenings to the car.
+
+### Block search on phones
+
+The block search above the toolbox is 44 px tall on phones, with 16 px text (iOS does not zoom into it), a 32 px clear button, and a width capped to the screen. Measured: 44 px on a 390-px phone, and still 36 px on the desktop.
+
+### The shared parts library (`packages/parts-server`)
+
+A self-hosted server, in this repository, with **no dependencies** beyond Node (22.13 or newer) and the project's own `@tariro-studio/core`.
+
+| Need | How it is met |
+|---|---|
+| Storage | One SQLite file (Node's built-in `node:sqlite`) in `TARIRO_PARTS_DATA`. Back it up by copying that folder. |
+| Versions | Every submitted version is kept. A version must be newer than any before it, and only the account that first published a part can publish its next versions. Others fork it as a new part. |
+| Review queue | A new version is **submitted** and only its maker and moderators see it. A moderator **approves** it (everyone sees it) or **returns** it with a reason the maker reads. A moderator cannot approve their own part; an admin can, for a one-person library. The part's own `publish` state records each step (`publishStep`). |
+| Accounts | Names of 3–32 characters, passwords of at least 10. Passwords are hashed with **scrypt** (N 2^15, r 8, p 1, random 16-byte salt) and compared in constant time. A wrong name takes as long to refuse as a wrong password. |
+| Sessions | A random 32-byte bearer token, kept only as its SHA-256 hash, expiring after 30 days. Signing out ends it; a password reset or a suspension ends all of an account's sessions. There are no cookies, so other websites cannot act for a signed-in learner. |
+| Abuse limits | 5 failed sign-ins per name and address in 15 minutes, then a wait. Requests are capped at 9 MB. Every part is validated with the same rules as the app, and stored parts are never run, only parsed. |
+| Moderation | Members report approved parts. Moderators take a part down (with a reason) and can restore it, dismiss reports, and suspend members. An admin also suspends moderators and gives roles; no one can suspend an admin. Every review and moderation action goes into an audit log (`GET /api/audit`). |
+| Running it | `tariro-parts-server serve` (PORT, HOST, TARIRO_PARTS_DATA, TARIRO_PARTS_OPEN_SIGNUP), `add-account NAME [ROLE]`, `set-role NAME ROLE`, `set-password NAME`. Passwords come from a prompt or `TARIRO_PARTS_PASSWORD`, never from the command line. It listens on 127.0.0.1:8787 by default. |
+
+**In the app.** The Part Creator now has a **Shared library** tab next to My parts.
+- **Off by default:** the shared library is off until the learner enters an address. Nothing leaves the device before then, and an address that is not a parts library is refused and not kept.
+- **What a learner can do:** make an account or sign in, browse and search approved parts, add one to My parts (and update it to a newer version), report a part, and see what they sent and what reviewers said.
+- **What a moderator can do:** approve or return waiting parts, and take reported parts down.
+- **Sending a part:** the editor's Part tab has **Send for review** for the saved version.
+- **How requests travel:** on the desktop they go through the main process (new IPC channel `library:request`, validated by schema: only http(s) addresses and `/api/` paths), so the window's content security policy stays as strict as it was. On a phone the page makes the request itself.
+
+**Tested.**
+- **13 integration tests** in `packages/parts-server/test/server.test.ts` run against a real instance on a random port. They cover hashing, accounts, sessions, the sign-in limit, publishing rules, ownership and versions, the review queue, visibility before approval, search, reports, take-down and restore, suspension, roles, the audit log, sign-out, closed sign-up and password resets.
+- **In the browser**, against a local instance on 127.0.0.1, at 1366×768 and 390×844: make an account, publish a part, see it waiting, sign in as a moderator, approve it, browse and find it. From a fresh device: install it, put it on the bench (it carries its approved state and reviewer), and have a wrong address refused.
+
+**Not done, and why:**
+- nothing was deployed and no outside service was used: the server ran only on this machine, at 127.0.0.1;
+- there is no email: no address is collected, so password resets are the admin's (`set-password`);
+- the app keeps the session token in the device's local storage.
+
+### Decisions for you (hosting the shared library)
+
+Nothing leaves this machine until you decide these.
+
+1. **Where it runs.**
+
+| Option | What you get | What it needs | What it costs |
+|---|---|---|---|
+| A computer at the school or club (a Raspberry Pi 4 or an old PC), on the local network only | Simplest, with no internet exposure. Learners connect at `http://<its address>:8787` on that network. | Someone to keep it on and back it up. On plain http, passwords travel unencrypted on the local network; a local HTTPS certificate (for example Caddy's internal CA) fixes that, but each device must trust it. | The hardware only. |
+| A small virtual server (Hetzner, DigitalOcean, OVH, Linode…) | Reachable from anywhere, with HTTPS from Caddy or nginx and Let's Encrypt. | A cloud account (yours or Omorfo's), a domain or subdomain, updates, backups, and someone watching it. | About $4–6 a month. |
+| A platform with a persistent disk (Fly.io volumes, Render disks, Railway) | Less server care; HTTPS is included. | An account on that platform. Because it uses SQLite, it must run as a single instance with a persistent disk. | Free tiers change often; a small paid plan is about $5–10 a month. |
+| One central library run by Omorfo Tech Labs for every school | One place for every school's parts. | Everything in the rows above, plus moderation staff, terms of use, a privacy notice, and data-protection obligations for children's accounts (for example Zimbabwe's Cyber and Data Protection Act, South Africa's POPIA, GDPR for EU users, and COPPA if under-13s in the US sign up). | Hosting, plus people's time. |
+
+2. **The address.** A domain or subdomain (for example `parts.<your-domain>`), and whether the app should ship with it filled in or leave it blank, as now.
+3. **Who can make accounts.** Open sign-up (anyone with the address), or accounts made only by an admin or teacher (`TARIRO_PARTS_OPEN_SIGNUP=0` and `add-account`). For children, admin-made accounts avoid collecting anything about them.
+4. **Who moderates.** The first admin, and the moderators: teachers, club leaders, or Omorfo staff for a central library.
+5. **Rules for shared parts.** Allowed content, the licences offered (CC BY 4.0 and others are in the Part Creator), and what happens to a part when its maker's account is suspended.
+6. **Keeping data.** Backups (copying the data folder), how long reports and the audit log are kept, and deleting an account on request (not built yet: needed before a central library).
+
+### Files in this round
+
+- **New:**
+  - `packages/parts-server/` (the server: `src/store.ts`, `src/server.ts`, `src/cli.ts`, and its tests);
+  - `packages/app/src/renderer/src/parts/SharedLibrary.tsx` and `libraryClient.ts`;
+  - `bench/fasten.ts`;
+  - `app/test/fasten.test.ts`.
+- **Changed:**
+  - core: `ipc.ts`, `parts/customPart.ts`, `sim/layout.ts`
+  - app: `main/index.ts`, `preload/index.ts`, `platform/webBridge.ts`, `bench/Workbench.tsx`, `bench/scene.ts`, `parts/PartCreator.tsx`, `creative/CreativeStudio.tsx`, `styles.css`, `e2e/shell.spec.ts`, `tsconfig.node.json`
+  - workspace: `package.json`, `package-lock.json`, `tsconfig.json`
+
+### Tests in this round
+
+- **Unit tests** (`npx vitest run packages/core packages/app packages/extensions packages/parts-server`): 73 files, 747 tests passed, 1 skipped.
+- **Electron e2e** (`npm run build`, then `npx playwright test`): 102 tests, 97 passed, 5 skipped, **0 failed** (17.6 minutes).
+- **Type checks:** `tsc -b` in core, extensions and parts-server, and `tsc --noEmit` for the app's web and node configurations (the e2e suite included). All clean.
+- **ESLint:** `eslint packages` is clean.
+- **Browser** (web build, headless Chrome, software WebGL):
+  - a part fastened to the car's bumper tips and drives with the car;
+  - a part straddling the channel;
+  - the shared library flow, at desktop and phone sizes;
+  - installing from a fresh device;
+  - the block search size.
+- **Not run:** real devices; any hosted instance of the library (none exists).

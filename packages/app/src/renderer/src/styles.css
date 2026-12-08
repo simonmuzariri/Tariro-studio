@@ -1856,7 +1856,35 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
   .cs-remove { width: 24px; height: 24px; }
   .cs-remove::before { content: ''; position: absolute; inset: -10px; }
   .project-name input { min-height: 40px; }
+  /* The block search above the toolbox: a finger's height, its clear button a finger's target, never wider than the screen. */
+  .block-search input { height: 44px; font-size: 16px; }
+  .block-search:focus-within, .block-search.has-query { width: min(280px, calc(100vw - 24px)); }
+  .block-search .clear { width: 32px; height: 32px; right: 6px; }
   /* A checkbox's words wrap under each other in a narrow window, instead of running off its edge. */
   .modal .check { white-space: normal; align-items: flex-start; line-height: 1.35; }
   .modal .check input { flex: none; margin-top: 1px; }
+}
+
+/* ───────── The shared parts library (parts/SharedLibrary.tsx) ───────── */
+.pc-where { margin-left: 4px; }
+.pc-library.pc-shared { display: block; }
+.sl { display: flex; flex-direction: column; gap: 16px; max-width: 880px; padding: 20px 24px; }
+.sl h3 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
+.sl-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sl-where { color: var(--text-2); font: 500 var(--fs-sm) var(--font-mono); overflow-wrap: anywhere; }
+.sl-who { font-size: var(--fs-sm); font-weight: 600; }
+.sl-row { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; }
+.sl-grow { flex: 1 1 200px; }
+.sl-account, .sl-block { display: grid; gap: 8px; }
+.sl-account { padding: 16px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-1); }
+.sl-status { font-weight: 600; }
+.sl-status.approved { color: var(--ok, #2e9d4a); }
+.sl-status.rejected, .sl-status.removed { color: var(--danger); }
+.sl-share { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border); }
+.sl-share h4 { margin: 0; font-size: var(--fs-sm); font-weight: 600; }
+.sl-share .btn { justify-self: start; }
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  .sl { padding: 16px; }
+  .pc-where { height: auto; }
+  .pc-where button { min-height: 40px; }
 }

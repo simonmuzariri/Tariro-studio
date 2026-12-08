@@ -1155,9 +1155,27 @@ export function plugHoles(def: Pick<CustomPart, 'plug'>, first: string, cols: nu
   const n = def.plug?.pins.length ?? 0;
   if (!m || !n) return undefined;
   const col = Number(m[2]);
+  // Across the centre channel: the first half in row e from `first`'s column, the rest back along row f.
+  if (def.plug?.straddle) {
+    const half = n / 2;
+    if (n % 2 || col < 1 || col + half - 1 > cols) return undefined;
+    return Array.from({ length: n }, (_, i) => (i < half ? `bb:e${col + i}` : `bb:f${col + (n - 1 - i)}`));
+  }
   if (col < 1 || col + n - 1 > cols) return undefined;
   return Array.from({ length: n }, (_, i) => `bb:${m[1]}${col + i}`);
 }
+
+/**
+ * Where the learner's parts fasten to the robot car (in the car's own frame, mm: its centre on the
+ * table, the front towards −z, the deck's top at CHASSIS.deckHeight), as a part's attachment points.
+ */
+export const CAR_MOUNTS: ReadonlyArray<{ id: string; name: string; position: [number, number, number]; normal: [number, number, number] }> = [
+  { id: 'deck-front', name: 'Deck, front', position: [0, CHASSIS.deckHeight, -55], normal: [0, 1, 0] },
+  { id: 'deck-rear', name: 'Deck, back', position: [0, CHASSIS.deckHeight, 60], normal: [0, 1, 0] },
+  { id: 'bumper', name: 'Front bumper', position: [0, 30, -100], normal: [0, 0, -1] },
+  { id: 'left', name: 'Left side', position: [-72, 38, 20], normal: [-1, 0, 0] },
+  { id: 'right', name: 'Right side', position: [72, 38, 20], normal: [1, 0, 0] },
+];
 
 /** Can a part go here without hanging off the board or sharing a hole? */
 export function canPlace(layout: CircuitLayout, p: Pick<PlacedPart, 'kind' | 'row' | 'col' | 'rotation'>, except?: string): boolean {

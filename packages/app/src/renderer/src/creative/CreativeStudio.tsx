@@ -111,6 +111,8 @@ export default function CreativeStudio({ stage, onChange, theme, board, extensio
   const [carSetup, setCarSetup] = useState(false);
   const [carRun, setCarRun] = useState(false);
   const commandLog = useRef(new CommandLog());
+  /** The run's command log, for the car view (state, so the view is not read from a ref while rendering). */
+  const [runLog, setRunLog] = useState<CommandLog | null>(null);
   /** Phones show the code or the stage, one at a time (the green flag goes to the stage). */
   const [phoneView, setPhoneView] = useState<'code' | 'stage'>('code');
   const showPhoneView = (v: 'code' | 'stage') => {
@@ -297,6 +299,7 @@ export default function CreativeStudio({ stage, onChange, theme, board, extensio
     const boardHandlers = stageBoardHandlers(l, b);
     const motors = { run: boardHandlers['tariro_motor_run'], stop: boardHandlers['tariro_motor_stop'] };
     commandLog.current = new CommandLog();
+    setRunLog(commandLog.current);
     const handlers = logCommands({ ...boardHandlers, ...aiStageHandlers(() => aiSession.current, motors), ...visionStageHandlers(motors) }, commandLog.current);
     const withVision = usesVision(st.sprites.map((sp) => sp.workspace));
     // An AI car: the camera's AI decides and the board moves (show what it sees and what it sends).
@@ -651,7 +654,7 @@ export default function CreativeStudio({ stage, onChange, theme, board, extensio
           aria-label="Stage"
           data-testid="cs-stage"
         />
-        {running && carRun && <CarView log={commandLog.current} session={carSession} />}
+        {running && carRun && runLog && <CarView log={runLog} session={carSession} />}
         {boardNote && (
           <p className={`cs-board-note${boardNote.ok ? ' ok' : ''}`} data-testid="cs-board-note">
             {boardNote.message}

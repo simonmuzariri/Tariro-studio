@@ -370,9 +370,9 @@ test('OBSTACLES: the learner drags the wall closer, turns it, adds a box and a c
   await page.getByTestId('bench-clear-obstacles').click();
   expect(await obstacles()).toEqual([]);
   await expect.poll(sonar).toBeUndefined();
-  // Undo brings them back.
+  // Undo brings them all back (the wall, the box, and the cone and can added while the car drove).
   await page.getByTestId('bench-undo').click();
-  await expect.poll(async () => (await obstacles()).length).toBe(3);
+  await expect.poll(async () => (await obstacles()).map((o) => o.kind)).toEqual(['wall', 'box', 'cone', 'can']);
 });
 
 test('SMART CAR: "park 10 cm from the wall" measures with the ultrasonic sensor and drives straight with the encoders (real arduino-cli)', async () => {
@@ -1727,7 +1727,7 @@ test('BENCH: a Nano, a Pico and an ESP32 DevKitC plug into the breadboard across
   await expect(page.getByTestId('board-button')).toHaveAttribute('data-board', 'arduino-nano');
   if (!(await page.getByTestId('bench-canvas').isVisible())) await page.getByTestId('bench-toggle').click();
   await expect(page.getByTestId('bench-canvas')).toBeVisible({ timeout: 20_000 });
-  await page.waitForFunction(() => !!(window as unknown as { __tariroBench?: unknown }).__tariroBench);
+  await page.waitForFunction(() => !!(globalThis as unknown as { __tariroBench?: unknown }).__tariroBench);
   await page.getByTestId('bench-build').click();
   await expect(page.getByTestId('bench-hint')).toContainText('Built 2 parts');
   await expect(page.getByTestId('bench-breadboard-size')).toHaveValue('full');
@@ -2626,7 +2626,7 @@ test('DRONE PHONE: on a phone, Drone Studio shows the blocks or the flight, and 
   test.setTimeout(90_000);
   await goTo('drone');
   await expect(page.getByTestId('drone-studio')).toBeVisible({ timeout: 20_000 });
-  await app.evaluate(({ BrowserWindow }) =>
+  await app!.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()[0]!.webContents.enableDeviceEmulation({ screenPosition: 'mobile', screenSize: { width: 390, height: 844 }, viewSize: { width: 390, height: 844 }, viewPosition: { x: 0, y: 0 }, deviceScaleFactor: 2, scale: 1 }),
   );
   await expect.poll(() => page.evaluate('innerWidth')).toBe(390);
