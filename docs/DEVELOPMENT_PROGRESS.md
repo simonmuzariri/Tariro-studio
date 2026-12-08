@@ -495,3 +495,18 @@ Arranged after the layout the user pointed to (PictoBlox), in Tariro's own colou
 - **Block palette**: the chosen category's blocks stay showing beside the category list (the first category to begin with) in the Blocks, Stage and Drone editors, instead of closing after each block; search still shows its own results.
 - **Stage tabs**: Blocks | Costumes | Sounds above the Stage editor: the selected sprite's costumes to pick from, and the sounds to listen to.
 - Tests: the start-page test also checks Blocks shows only Stage and Upload, and Drones none; end-to-end tests switch environments through Home. Screenshots: `UI_start_page.png`, `UI_blocks_editor.png`, `UI_select_board.png`, `UI_extension_gallery.png`, `UI_stage_editor.png`, `UI_stage_costumes.png`.
+
+## 2026-12-08: Phase 10, integration (software)
+
+- **Regression:** 749 unit tests and 97 Electron e2e tests pass. The 4 e2e tests that need the real Arduino toolchain pass with the bundled arduino-cli. Type checks and lint are clean.
+- **Safety:** reviewed the safety layer, live mode, the Tello guard and the drone simulator's limits, and added contract tests for the shared parts library channel.
+- **REA pass:** `scripts/phase10-tour.mjs` takes the built desktop app through all 13 environments at 1366×768. All fit the window, with no errors. Screenshots are in `docs/REA_SCREENSHOTS/PHASE10_*`.
+- **REA static checks on the packaged app:** the fuses are hardened as configured, and the release-exposure audit finds no high or medium findings.
+- **Installers:** the desktop packages no longer carry the 156 MB web build: `.deb` 377 → 273 MB, AppImage 448 → 337 MB. Both were rebuilt offline, and the packaged app was smoke-tested.
+- **Acceptance criteria:** re-checked, each with its evidence: 10 verified, 5 waiting for hardware, 2 partly met.
+- **Still to do:**
+  - the hardware matrix;
+  - the Windows package (needs the Windows toolchain downloaded again, Wine and disk space);
+  - code signing;
+  - licence metadata.
+- Details: `docs/PHASE10_INTEGRATION.md`.

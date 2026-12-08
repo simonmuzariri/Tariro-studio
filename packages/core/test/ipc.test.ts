@@ -46,3 +46,21 @@ describe('ipc contract', () => {
     await expect(dispatch('app:version', () => '', [])).rejects.toBeInstanceOf(IpcValidationError);
   });
 });
+
+describe('the shared parts library channel (the main process fetches for the page)', () => {
+  const args = ipcContract['library:request'].args;
+  const ok = (a: unknown[]) => args.safeParse(a).success;
+  it('takes http(s) library addresses and the library’s /api/ paths', () => {
+    expect(ok(['http://127.0.0.1:8787', 'GET', '/api/parts?q=wheel&category=', null, null])).toBe(true);
+    expect(ok(['https://parts.example.org', 'POST', '/api/sessions', '{"name":"a"}', 'token'])).toBe(true);
+  });
+  it('refuses other schemes, other paths, other methods and oversized bodies', () => {
+    expect(ok(['file:///etc', 'GET', '/api/health', null, null])).toBe(false);
+    expect(ok(['javascript:alert(1)', 'GET', '/api/health', null, null])).toBe(false);
+    expect(ok(['http://127.0.0.1:8787', 'GET', '/admin', null, null])).toBe(false);
+    expect(ok(['http://127.0.0.1:8787', 'GET', '//evil.example/api/x', null, null])).toBe(false);
+    expect(ok(['http://127.0.0.1:8787', 'GET', '/api/x\nHost: evil', null, null])).toBe(false);
+    expect(ok(['http://127.0.0.1:8787', 'PUT', '/api/parts', null, null])).toBe(false);
+    expect(ok(['http://127.0.0.1:8787', 'POST', '/api/parts', 'x'.repeat(9 * 1024 * 1024 + 1), null])).toBe(false);
+  });
+});

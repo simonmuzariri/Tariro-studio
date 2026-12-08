@@ -1,7 +1,7 @@
 # Tariro Studio platform expansion: Phase 1 assessment and plan
 
 Date: 2026-11-17. Source brief: "Master platform expansion and engineering development prompt" (Omorfo Tech Labs).
-Status (2026-11-21): **Phases 1–9 built. Phase 2 slices 2a–2e built and compile-verified (2f not started). Phase 3 (environments), Phase 4 (AI and vision, 4a–4f), Phase 5 (AI robotics; 5d the AI assistant left out until a provider is chosen), Phase 6 (Drone Studio) and Phase 8 (circuit check, diagram, debugger, diagnosis) and Phase 9 (lessons, progress, achievements, PDF report, project history, live-board mirror) built. Simulation Lab (Phase 7) built: 7a–7i. Phase 10 not started. On real hardware only the Tariro's basics, its onboard motors and image training with a laptop webcam are verified; everything else has run on simulators, pretend boards and the compiler.**
+Status (2026-12-08): **Phases 1–9 built; Phase 10 (integration) done in software: regression pass, safety tests, an REA pass over every environment, the Linux installers, and the 17 acceptance criteria re-checked with evidence. See `PHASE10_INTEGRATION.md`. Its exit check waits for the hardware matrix there (§5). Still open: slice 2f, 5d (the AI assistant, pending a provider), the Windows package and signing.** The table in §9 below is the record from 2026-11-22; `PHASE10_INTEGRATION.md` §6 replaces it.
 
 This document is the implementation checklist the brief asks for. Each later phase updates the status tables at the end.
 

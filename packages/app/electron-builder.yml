@@ -7,6 +7,8 @@ directories:
   buildResources: build
 files:
   - out/**
+  # The web build (out/web) is for the Android app and browsers; the desktop app never loads it.
+  - '!out/web{,/**/*}'
   - package.json
   # serialport ships ready-made builds for every platform (N-API, prebuilds/); a local build/ from
   # an earlier rebuild is for one OS only and would be loaded first.
