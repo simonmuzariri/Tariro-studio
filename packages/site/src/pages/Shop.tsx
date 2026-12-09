@@ -5,10 +5,10 @@ import { Link, Pin } from '../ui';
 import { KitArt } from './KitArt';
 
 const boardName = (id: string) => boards.find((b) => b.id === id)?.name ?? id;
-const GROUPS: Array<[Product['kind'], string, string]> = [
-  ['kit', 'D1', 'Kits'],
-  ['board', 'D2', 'Boards'],
-  ['add-on', 'D3', 'Add-ons'],
+const GROUPS: Array<[Product['kind'], string]> = [
+  ['kit', 'Kits'],
+  ['board', 'Boards'],
+  ['add-on', 'Add-ons'],
 ];
 
 function Qty({ value, onChange, label }: { value: number; onChange: (n: number) => void; label: string }) {
@@ -36,10 +36,10 @@ export function Shop() {
         <h1>Tariro kits and boards</h1>
         <p>Everything here has its parts in Tariro Studio already, so a class can build and test on screen before the boxes arrive. Ordering opens soon: for now, the cart keeps what you choose.</p>
       </div>
-      {GROUPS.map(([kind, code, title]) => (
-        <section key={kind} style={{ padding: '24px 0 48px' }} aria-labelledby={`shop-${kind}`}>
-          <h2 id={`shop-${kind}`} style={{ fontSize: 22, marginBottom: 16 }}>
-            <Pin code={code}>{title}</Pin>
+      {GROUPS.map(([kind, title]) => (
+        <section key={kind} className="shop-group" aria-labelledby={`shop-${kind}`}>
+          <h2 id={`shop-${kind}`} className="group-title">
+            {title}
           </h2>
           <div className="grid-3">
             {PRODUCTS.filter((p) => p.kind === kind).map((p) => (

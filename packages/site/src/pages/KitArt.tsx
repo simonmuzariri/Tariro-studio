@@ -51,6 +51,8 @@ export function KitArt({ product, large = false }: { product: Product; large?: b
   const padY = 42;
   const cw = (W - padX * 2) / cols;
   const ch = Math.min(64, (H - padY * 2) / Math.max(rows, 1));
+  // Kits are green boards, boards are blue like most microcontroller boards, add-ons are matte black.
+  const [fill, hole] = product.kind === 'board' ? ['#1b4f86', '#123a63'] : product.kind === 'add-on' ? ['#24272c', '#16181b'] : ['#135c3b', '#0d3f29'];
   return (
     <div className="kit-art" aria-hidden="true">
       <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid slice">
@@ -59,7 +61,7 @@ export function KitArt({ product, large = false }: { product: Product; large?: b
             <circle cx="5" cy="5" r="0.8" fill="rgb(242 245 239 / 0.12)" />
           </pattern>
         </defs>
-        <rect width={W} height={H} fill="#135c3b" />
+        <rect width={W} height={H} fill={fill} />
         <rect width={W} height={H} fill={`url(#grid-${product.id})`} />
         {/* Board edge and mounting holes */}
         <rect x="12" y="12" width={W - 24} height={H - 24} rx="10" fill="none" stroke="rgb(242 245 239 / 0.5)" strokeWidth="1.2" />
@@ -69,7 +71,7 @@ export function KitArt({ product, large = false }: { product: Product; large?: b
           [24, H - 24],
           [W - 24, H - 24],
         ].map(([x, y]) => (
-          <circle key={`${x}-${y}`} cx={x} cy={y} r="5" fill="#0d3f29" stroke="#d6b25e" strokeWidth="2" />
+          <circle key={`${x}-${y}`} cx={x} cy={y} r="5" fill={hole} stroke="#d6b25e" strokeWidth="2" />
         ))}
         {/* Traces */}
         <path d={`M${padX} ${H - 30} H${W - padX - 40} l14 -14 H${W - padX}`} fill="none" stroke="rgb(214 178 94 / 0.55)" strokeWidth="2" />

@@ -10,13 +10,9 @@ export function Link({ to, children, className, ...rest }: { to: string; childre
 }
 
 /** A section label printed like a circuit board's silkscreen: the signature. */
-export function Pin({ code, children }: { code: string; children: ReactNode }) {
-  return (
-    <span className="pin">
-      <b>{code}</b>
-      {children}
-    </span>
-  );
+/** A small label above a title. `code` is kept so callers don't change, but it is no longer shown. */
+export function Pin({ children }: { code?: string; children: ReactNode }) {
+  return <span className="pin">{children}</span>;
 }
 
 /** Line icons (1.5 stroke, 20px), drawn like the app's. */

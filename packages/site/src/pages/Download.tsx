@@ -10,7 +10,7 @@ interface FileInfo {
   sha256: string | null;
 }
 
-function Platform({ icon, title, text, files, missing, steps }: { icon: ReactNode; title: string; text: ReactNode; files: FileInfo[]; missing: string; steps: ReactNode }) {
+function Platform({ icon, title, text, files, missing, steps, action }: { icon: ReactNode; title: string; text: ReactNode; files: FileInfo[]; missing: string; steps: ReactNode; action?: ReactNode }) {
   return (
     <article className="dl" data-testid={`dl-${title.toLowerCase().replace(/\W+/g, '-')}`}>
       <span className="os">{icon}</span>
@@ -35,12 +35,13 @@ function Platform({ icon, title, text, files, missing, steps }: { icon: ReactNod
         </details>
       </div>
       <div style={{ display: 'grid', gap: 8 }}>
-        {files.map((f) => (
-          <a key={f.file} className="btn primary small" href={`/downloads/${encodeURIComponent(f.file)}`} download data-testid={`dl-file-${f.kind}`}>
+        {files.map((f, i) => (
+          <a key={f.file} className={`btn small${i === 0 ? ' primary' : ''}`} href={`/downloads/${encodeURIComponent(f.file)}`} download data-testid={`dl-file-${f.kind}`}>
             Download {f.kind === 'linux-appimage' ? 'AppImage' : f.kind === 'linux-deb' ? '.deb' : f.kind === 'android-apk' ? 'APK' : f.kind === 'windows-zip' ? 'zip' : 'installer'}
           </a>
         ))}
-        {!files.length && (
+        {action}
+        {!files.length && !action && (
           <span className="btn small" aria-disabled="true" style={{ cursor: 'default', opacity: 0.6 }}>
             Not available yet
           </span>
@@ -136,15 +137,20 @@ export function Download() {
             text="Chrome, Edge or Firefox on a computer or a phone. Build, simulate and save; uploading to a board needs the desktop or Android app."
             files={[]}
             missing="Nothing to download."
+            action={
+              <a className="btn small primary" href="/app/" data-testid="dl-open-browser">
+                Open in the browser
+              </a>
+            }
             steps={
               <p>
                 Open <a href="/app/">Tariro Studio</a>. Projects are kept in the browser until you save them as a file, or online if you <Link to="/account">sign in</Link>.
               </p>
             }
           />
-          <section style={{ marginTop: 48 }} aria-labelledby="req-title">
-            <h2 id="req-title" style={{ fontSize: 22 }}>
-              <Pin code="VIN">System requirements</Pin>
+          <section style={{ marginTop: 64 }} aria-labelledby="req-title">
+            <h2 id="req-title" className="group-title">
+              System requirements
             </h2>
             <table className="cart-table" style={{ marginTop: 16 }}>
               <tbody>
