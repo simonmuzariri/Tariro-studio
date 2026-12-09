@@ -30,6 +30,8 @@ export interface ClassSummary {
 export interface ProjectSummary {
   id: number;
   name: string;
+  /** The board it is for (projects saved before this was kept have none). */
+  board?: string | null;
   updated: string;
   bytes: number;
 }

@@ -3,9 +3,10 @@ import * as Blockly from 'blockly';
 import { newProjectId, type Project } from '@tariro-studio/core';
 import { blocklyTheme } from '../blockly/theme';
 import { currentWorkspace } from '../blockly/BlockWorkspace';
-import { Camera, Copy, Mic, Monitor, X } from '../ui/icons';
+import { Camera, Copy, Hand, Maximize, Mic, Minimize, Monitor, X } from '../ui/icons';
 import type { ThemeName } from '../ui/theme';
 import { lesson, useLesson, type Pointer } from './lesson';
+import { Avatar } from './people';
 
 /** The teacher's live-class bar: who is watching, raised hands, camera or screen, end. */
 function TeacherBar() {
@@ -30,33 +31,52 @@ function TeacherBar() {
     return () => window.removeEventListener('pointermove', move);
   }, []);
   const hands = s.roster.filter((r) => r.hand);
+  const status = s.live ? 'Live' : s.connected ? 'Starting' : 'Connecting';
   return (
     <div className="live-bar" role="region" aria-label="Live class" data-testid="live-bar">
-      <span className={`live-dot${s.live ? ' on' : ''}`} aria-hidden="true" />
-      <b>{s.live ? `Live: ${s.className}` : s.connected ? 'Starting…' : 'Connecting…'}</b>
-      <span data-testid="live-watching">
-        {s.roster.length} watching
-      </span>
+      <div className={`live-cam${s.stream ? ' on' : ''}`}>
+        {s.stream ? <video ref={preview} className="live-preview" autoPlay muted playsInline /> : s.media === 'none' ? <Camera className="icon" aria-hidden="true" /> : null}
+      </div>
+      <div className="live-title" data-testid="live-status">
+        <span className={`live-pill${s.live ? ' on' : ''}`}>
+          <i aria-hidden="true" />
+          {status}
+        </span>
+        <b>{s.className}</b>
+      </div>
+      <div className="live-sep" aria-hidden="true" />
+      <div className="live-people" data-testid="live-watching" title={s.roster.map((r) => r.display).join(', ')}>
+        <span className="live-faces" aria-hidden="true">
+          {s.roster.slice(0, 4).map((r) => (
+            <Avatar key={r.name} name={r.name} display={r.display} size={24} />
+          ))}
+        </span>
+        <span>
+          <span className="ol-num">{s.roster.length}</span> watching
+        </span>
+      </div>
       {hands.length > 0 && (
-        <span className="live-hands" data-testid="live-hands">
-          Hands up:{' '}
+        <div className="live-hands" data-testid="live-hands" aria-label="Hands up">
+          <Hand className="icon sm" aria-hidden="true" />
           {hands.map((h) => (
-            <button key={h.name} type="button" className="btn small" onClick={() => lesson.lowerHand(h.name)} data-tip="Lower the hand">
+            <button key={h.name} type="button" className="live-hand-chip" onClick={() => lesson.lowerHand(h.name)} data-tip="Lower the hand">
+              <Avatar name={h.name} display={h.display} size={20} />
               {h.display}
             </button>
           ))}
-        </span>
+        </div>
       )}
       <span className="ol-spacer" />
-      {s.stream && <video ref={preview} className="live-preview" autoPlay muted playsInline />}
-      <button type="button" className={`btn small${s.media === 'camera' ? ' primary' : ''}`} onClick={() => void lesson.media(s.media === 'camera' ? 'none' : 'camera')} data-testid="live-camera">
-        <Camera className="icon sm" aria-hidden="true" /> {s.media === 'camera' ? 'Camera on' : 'Camera and voice'}
-      </button>
-      <button type="button" className={`btn small${s.media === 'screen' ? ' primary' : ''}`} onClick={() => void lesson.media(s.media === 'screen' ? 'none' : 'screen')} data-testid="live-screen">
-        <Monitor className="icon sm" aria-hidden="true" /> {s.media === 'screen' ? 'Sharing screen' : 'Screen and voice'}
-      </button>
-      <button type="button" className="btn small danger" onClick={() => lesson.leave()} data-testid="live-end">
-        End live class
+      <div className="live-media" role="group" aria-label="Share with the class">
+        <button type="button" className={s.media === 'camera' ? 'on' : ''} aria-pressed={s.media === 'camera'} onClick={() => void lesson.media(s.media === 'camera' ? 'none' : 'camera')} data-testid="live-camera">
+          <Camera className="icon sm" aria-hidden="true" /> Camera
+        </button>
+        <button type="button" className={s.media === 'screen' ? 'on' : ''} aria-pressed={s.media === 'screen'} onClick={() => void lesson.media(s.media === 'screen' ? 'none' : 'screen')} data-testid="live-screen">
+          <Monitor className="icon sm" aria-hidden="true" /> Screen
+        </button>
+      </div>
+      <button type="button" className="live-end" onClick={() => lesson.leave()} data-testid="live-end">
+        End class
       </button>
       {s.error && (
         <span className="live-error" role="alert">
@@ -132,39 +152,47 @@ function StudentView({ theme, onCopy }: { theme: ThemeName; onCopy: (p: Project)
   const p = s.project as (Partial<Project> & { python?: string }) | null;
   const env = s.view?.env ?? (p?.mode === 'code' ? 'cpp' : 'blocks');
   const text = env === 'python' ? p?.python : p?.mode === 'code' ? p?.code : undefined;
+  const kind = env === 'blocks' ? 'Blocks' : env === 'python' ? 'Python' : env === 'drone' ? 'Drones' : 'C++';
   return (
     <aside className={`live-view${small ? ' small' : ''}`} aria-label="Live class" data-testid="live-view">
-      <header>
-        <span className={`live-dot${s.live ? ' on' : ''}`} aria-hidden="true" />
-        <b>{s.live ? `${s.className}: live` : s.connected ? `${s.className}: waiting for the teacher` : 'Connecting…'}</b>
+      <header className="live-view-head">
+        <span className={`live-pill${s.live ? ' on' : ''}`}>
+          <i aria-hidden="true" />
+          {s.live ? 'Live' : s.connected ? 'Waiting' : 'Connecting'}
+        </span>
+        <div className="live-view-title">
+          <b>{s.className}</b>
+          {s.by && <small>{s.live ? `with ${s.by}` : 'The teacher has not started yet'}</small>}
+        </div>
         <span className="ol-spacer" />
-        <button type="button" className={`btn small${s.hand ? ' primary' : ''}`} onClick={() => lesson.hand(!s.hand)} disabled={!s.live} data-testid="live-hand">
-          {s.hand ? 'Hand up' : 'Raise hand'}
+        <button type="button" className="btn small ghost icon-only" onClick={() => setSmall((v) => !v)} aria-label={small ? 'Show the teacher’s work' : 'Make smaller'} data-tip={small ? 'Show' : 'Smaller'}>
+          {small ? <Maximize className="icon sm" /> : <Minimize className="icon sm" />}
         </button>
-        <button type="button" className="btn small ghost" onClick={() => setSmall((v) => !v)} aria-label={small ? 'Show the teacher’s work' : 'Make smaller'}>
-          {small ? 'Show' : 'Smaller'}
-        </button>
-        <button type="button" className="btn small ghost icon-only" onClick={() => lesson.leave()} aria-label="Leave the live class" data-testid="live-leave">
+        <button type="button" className="btn small ghost icon-only" onClick={() => lesson.leave()} aria-label="Leave the live class" data-tip="Leave" data-testid="live-leave">
           <X className="icon sm" />
         </button>
       </header>
       {!small && (
-        <>
-          {s.stream ? (
-            <video ref={video} className="live-video" autoPlay playsInline data-testid="live-video" />
-          ) : (
-            s.live && (
+        <div className="live-view-body">
+          <div className="live-stage">
+            {s.stream ? (
+              <video ref={video} className="live-video" autoPlay playsInline data-testid="live-video" />
+            ) : (
               <p className="live-novideo">
-                <Mic className="icon sm" aria-hidden="true" /> No video from the teacher right now.
+                <Mic className="icon sm" aria-hidden="true" /> {s.live ? 'No video from the teacher right now' : 'Video starts when the teacher shares it'}
               </p>
-            )
-          )}
+            )}
+          </div>
           {p ? (
-            <>
+            <section className="live-work">
               <div className="live-what">
-                {p.name} · {env === 'blocks' ? 'blocks' : env === 'python' ? 'Python' : env === 'drone' ? 'drones' : 'C++'}
-                {s.view?.bench ? ' · workbench open' : ''}
-                <span className="ol-spacer" />
+                <span className="live-work-title">
+                  <b>{p.name}</b>
+                  <small>
+                    {kind}
+                    {s.view?.bench ? ' · workbench open' : ''}
+                  </small>
+                </span>
                 <button
                   type="button"
                   className="btn small"
@@ -181,17 +209,22 @@ function StudentView({ theme, onCopy }: { theme: ThemeName; onCopy: (p: Project)
               ) : (
                 <BlocksMirror workspace={p.workspace} pointer={s.pointer} theme={theme} />
               )}
-            </>
+            </section>
           ) : (
-            s.live && <p className="live-novideo">The teacher’s work appears here.</p>
+            s.live && <p className="live-novideo">The teacher’s work appears here</p>
           )}
-        </>
+        </div>
       )}
       {s.error && (
         <p className="pc-note bad" role="alert">
           {s.error}
         </p>
       )}
+      <footer className="live-view-foot">
+        <button type="button" className={`live-raise${s.hand ? ' on' : ''}`} onClick={() => lesson.hand(!s.hand)} disabled={!s.live} aria-pressed={s.hand} data-testid="live-hand">
+          <Hand className="icon sm" aria-hidden="true" /> {s.hand ? 'Hand up · tap to lower' : 'Raise hand'}
+        </button>
+      </footer>
     </aside>
   );
 }

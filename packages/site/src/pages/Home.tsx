@@ -49,7 +49,6 @@ export function Home() {
           <img src="/hero-bench.webp" srcSet="/hero-bench-960.webp 960w, /hero-bench.webp 1920w" sizes="100vw" alt="" width={1920} height={720} fetchPriority="high" />
         </picture>
         <div className="wrap scene-text enter">
-          <Pin code="D1">For learners 8 to 18 and their teachers</Pin>
           <h1 id="hero-title">Program a robot, test it on a 3D bench, then send it to the real board</h1>
           <div className="actions">
             <a className="btn primary" href="/app/" data-testid="hero-open-app">

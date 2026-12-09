@@ -88,7 +88,7 @@ try {
   log('roster', await T.$$eval('[data-testid=ol-student]', (a) => a.map((x) => x.querySelector('.ol-person')?.textContent + ' · ' + x.querySelector('.ol-tags')?.textContent)));
   // Go live.
   await T.click('[data-testid=ol-go-live]');
-  await T.waitForSelector('[data-testid=live-bar] >> text=Live: Form 2 Robotics');
+  await T.waitForSelector('[data-testid=live-status]:has-text("Form 2 Robotics") .live-pill.on');
   // Student sees it and joins.
   await S.waitForSelector('[data-testid=ol-class] .ol-live', { timeout: 20000 });
   await S.click('[data-testid=ol-class-open]');

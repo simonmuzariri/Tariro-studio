@@ -477,8 +477,8 @@ export class Online {
   }
   myProjects(a: Account) {
     return this.db
-      .prepare(`SELECT p.id, p.name, p.updated, (SELECT bytes FROM project_versions v WHERE v.project_id = p.id ORDER BY v.id DESC LIMIT 1) AS bytes FROM projects p WHERE owner_id = ? AND deleted = 0 ORDER BY updated DESC`)
-      .all(a.id) as Array<{ id: number; name: string; updated: string; bytes: number }>;
+      .prepare(`SELECT p.id, p.name, p.board, p.updated, (SELECT bytes FROM project_versions v WHERE v.project_id = p.id ORDER BY v.id DESC LIMIT 1) AS bytes FROM projects p WHERE owner_id = ? AND deleted = 0 ORDER BY updated DESC`)
+      .all(a.id) as Array<{ id: number; name: string; board: string | null; updated: string; bytes: number }>;
   }
   /**
    * Who may open a project: its owner; a teacher of its owner; a member of a class it is shared to (not

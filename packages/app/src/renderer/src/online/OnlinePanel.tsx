@@ -3,6 +3,7 @@ import { decodeProject, encodeProject, type Project } from '@tariro-studio/core'
 import { ArrowLeft, Bot, CloudOff, CloudUser, Copy, FolderOpen, GraduationCap, Plus, RotateCw, Save, Trash2, X } from '../ui/icons';
 import { api, linkClassCode, online, onlineIds, useOnline, when, type ClassSummary, type Me, type ProjectSummary } from './api';
 import { lesson } from './lesson';
+import { Avatar, Keycaps } from './people';
 import './online.css';
 
 interface Props {
@@ -60,7 +61,9 @@ export function OnlinePanel({ project, onOpen, onClose }: Props) {
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <section className="modal ol-panel" role="dialog" aria-label="Tariro Online" data-testid="online-panel">
         <header className="ol-head">
-          <h2>Tariro Online</h2>
+          <h2>
+            <CloudUser className="icon" aria-hidden="true" /> Tariro Online
+          </h2>
           {me && (
             <nav className="ol-tabs" aria-label="Tariro Online">
               {tabs.map(([t, label]) => (
@@ -72,7 +75,11 @@ export function OnlinePanel({ project, onOpen, onClose }: Props) {
           )}
           {me && (
             <span className="ol-me" data-testid="ol-me">
-              {me.display} <small>{me.seat ? 'class seat' : me.kind}</small>
+              <Avatar name={me.name} display={me.display} size={28} />
+              <span className="ol-me-name">
+                {me.display}
+                <small>{me.seat ? 'Class seat' : me.kind[0]!.toUpperCase() + me.kind.slice(1)}</small>
+              </span>
               <button type="button" className="btn small ghost" onClick={() => void online.signOut()} data-testid="ol-signout">
                 Sign out
               </button>
@@ -420,23 +427,37 @@ function Projects({ me, project, onOpen }: { me: Me; project: Project; onOpen: (
     });
   return (
     <div className="ol-page" data-testid="ol-projects">
-      <div className="ol-row">
-        <p className="ol-lead">
-          Projects you keep online open on any computer. Each save keeps a version{me.kind === 'student' ? '; your teachers can see them' : ''}.
-        </p>
+      <header className="ol-section-head">
+        <div>
+          <h3>My projects</h3>
+          <p className="ol-muted">Open them on any computer. Each save keeps a version{me.kind === 'student' ? ', and your teachers can see them' : ''}</p>
+        </div>
+      </header>
+      <div className="ol-current">
+        <span className="ol-current-text">
+          <small>Open now</small>
+          <b>{project.name}</b>
+          <small>{savedAs !== undefined ? 'Saved online before: saving adds a new version' : 'Not saved online yet'}</small>
+        </span>
         <button type="button" className="btn primary" onClick={save} data-testid="ol-save-online">
-          <Save className="icon sm" aria-hidden="true" /> {savedAs !== undefined ? 'Save a new version' : 'Save this project online'}
+          <Save className="icon sm" aria-hidden="true" /> {savedAs !== undefined ? 'Save a new version' : 'Save online'}
         </button>
       </div>
       <Note note={note} />
-      {list && !list.length && <p className="ol-empty">Nothing saved online yet.</p>}
-      <ul className="history-list" data-testid="ol-project-list">
+      {list && !list.length && (
+        <div className="ol-empty-card">
+          <FolderOpen className="icon" aria-hidden="true" />
+          <p>Nothing saved online yet. Save the project you have open, and it is here on any computer you sign in on.</p>
+        </div>
+      )}
+      <ul className="history-list ol-list" data-testid="ol-project-list">
         {list?.map((p) => (
           <li key={p.id} data-testid="ol-project">
-            <span>
+            <BoardThumb board={p.board ?? null} small />
+            <span className="ol-list-main">
               <b>{p.name}</b>
               <small>
-                saved {when(p.updated)} · {Math.max(1, Math.round(p.bytes / 1024))} KB
+                Saved {when(p.updated)} · <span className="ol-num">{Math.max(1, Math.round(p.bytes / 1024))} KB</span>
               </small>
             </span>
             <span className="projects-actions">
@@ -482,31 +503,6 @@ function Projects({ me, project, onOpen }: { me: Me; project: Project; onOpen: (
 
 // ───────────────────────────── classes
 
-/** Initials on a muted colour picked from the name: the same person looks the same everywhere. */
-const AVATAR_TINTS = ['#c2410c', '#0f766e', '#7c3aed', '#b45309', '#1d4ed8', '#be123c', '#4d7c0f', '#0e7490'];
-function Avatar({ name, display, size = 32 }: { name: string; display: string; size?: number }) {
-  let h = 0;
-  for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  const words = display.trim().split(/\s+/).filter(Boolean);
-  const initials = (words.length > 1 ? words[0]![0]! + words[words.length - 1]![0]! : display.slice(0, 2)).toUpperCase();
-  return (
-    <span className="ol-avatar" style={{ width: size, height: size, fontSize: size * 0.38, background: AVATAR_TINTS[h % AVATAR_TINTS.length] }} aria-hidden="true">
-      {initials}
-    </span>
-  );
-}
-
-/** The class code as keycaps, easy to read out to a room. */
-function Keycaps({ code, testid, small }: { code: string; testid?: string; small?: boolean }) {
-  return (
-    <span className={`ol-keycaps${small ? ' small' : ''}`} data-testid={testid} aria-label={`Class code ${code.split('').join(' ')}`}>
-      {code.split('').map((ch, i) => (
-        <kbd key={i}>{ch}</kbd>
-      ))}
-    </span>
-  );
-}
-
 /** The link that opens Tariro Studio with the class code filled in: on the Tariro server, never this app's own address. */
 function joinLink(code: string): string {
   const { mode, server } = online.get();
@@ -524,16 +520,16 @@ const BOARD_LOOK: Record<string, { label: string; pcb: string; header: string }>
   'esp32-s3-devkitc-1': { label: 'ESP32-S3', pcb: '#1f2226', header: '#16181b' },
   pico: { label: 'PICO', pcb: '#1d6b3a', header: '#16181b' },
 };
-function BoardThumb({ board }: { board: string | null }) {
+function BoardThumb({ board, small }: { board: string | null; small?: boolean }) {
   const look = (board && (BOARD_LOOK[board] ?? Object.entries(BOARD_LOOK).find(([k]) => board.startsWith(k))?.[1])) || null;
   if (!look)
     return (
-      <div className="ol-thumb none" aria-hidden="true">
+      <div className={`ol-thumb none${small ? ' small' : ''}`} aria-hidden="true">
         <FolderOpen className="icon" />
       </div>
     );
   return (
-    <div className="ol-thumb" aria-hidden="true">
+    <div className={`ol-thumb${small ? ' small' : ''}`} aria-hidden="true">
       <svg viewBox="0 0 160 100" preserveAspectRatio="xMidYMid meet">
         <rect x="14" y="12" width="132" height="76" rx="6" fill={look.pcb} />
         <rect x="14" y="12" width="132" height="76" rx="6" fill="none" stroke="rgb(255 255 255 / 0.18)" />
@@ -1119,6 +1115,7 @@ interface TopicSummary {
   lastPost: string;
   posts: number;
 }
+const FORUM_NAMES: Record<string, string> = { show: 'Show your project', help: 'Help', ideas: 'Ideas', teachers: 'Teachers’ room' };
 function Forum({ me, onCategory }: { me: Me; onCategory: (id: string) => void }) {
   const [cats, setCats] = useState<Array<{ id: string; name: string }>>([]);
   useEffect(() => {
@@ -1126,16 +1123,29 @@ function Forum({ me, onCategory }: { me: Me; onCategory: (id: string) => void })
   }, []);
   return (
     <div className="ol-page" data-testid="ol-forum">
-      <p className="ol-lead">Share what you are making and help each other. {me.band === 'child' ? 'You can read and copy projects here; writing is for 13 and over.' : 'Be kind: posts are moderated.'}</p>
-      <ul className="history-list">
-        {cats.map((c) => (
-          <li key={c.id}>
-            <b>{c.name}</b>
-            <button type="button" className="btn small" onClick={() => onCategory(c.id)} data-testid={`ol-cat-${c.id}`}>
-              Open
-            </button>
-          </li>
-        ))}
+      <header className="ol-section-head">
+        <div>
+          <h3>Forum</h3>
+          <p className="ol-muted">Share what you are making and help each other. {me.band === 'child' ? 'You can read and copy projects here; writing is for 13 and over' : 'Be kind: posts are moderated'}</p>
+        </div>
+      </header>
+      <ul className="ol-cats">
+        {cats.map((c) => {
+          const about: Record<string, string> = {
+            show: 'Projects people made, to open and copy',
+            help: 'Stuck? Ask, and say what you tried',
+            ideas: 'What to build next, and how',
+            teachers: 'For educators: lessons, classes and kits',
+          };
+          return (
+            <li key={c.id}>
+              <button type="button" className="ol-cat" onClick={() => onCategory(c.id)} data-testid={`ol-cat-${c.id}`}>
+                <b>{c.name}</b>
+                <small>{about[c.id] ?? ''}</small>
+              </button>
+            </li>
+          );
+        })}
       </ul>
     </div>
   );
@@ -1152,20 +1162,22 @@ function Category({ me, id, onBack, onTopic }: { me: Me; id: string; onBack: () 
   }, [id, run, canWrite]);
   return (
     <div className="ol-page" data-testid="ol-category">
-      <button type="button" className="btn small ghost" onClick={onBack}>
+      <button type="button" className="link-btn ol-back" onClick={onBack}>
         <ArrowLeft className="icon sm" aria-hidden="true" /> Forum
       </button>
+      <h3 className="ol-title ol-page-title">{FORUM_NAMES[id] ?? 'Forum'}</h3>
       <Note note={note} />
-      <ul className="history-list">
+      <ul className="history-list ol-list">
         {topics.map((t) => (
           <li key={t.id} data-testid="ol-topic">
-            <span>
+            <Avatar name={t.author} display={t.display ?? t.author} />
+            <span className="ol-list-main">
               <b>{t.title}</b>
               <small>
-                {t.display ?? t.author} · {t.posts} post{t.posts === 1 ? '' : 's'} · {when(t.lastPost)}
-                {t.projectId ? ' · has a project' : ''}
+                {t.display ?? t.author} · <span className="ol-num">{t.posts}</span> post{t.posts === 1 ? '' : 's'} · {when(t.lastPost)}
               </small>
             </span>
+            {t.projectId ? <span className="ol-tag">Project</span> : null}
             <button type="button" className="btn small" onClick={() => onTopic(t.id)} data-testid="ol-topic-open">
               Read
             </button>
@@ -1184,7 +1196,7 @@ function Category({ me, id, onBack, onTopic }: { me: Me; id: string; onBack: () 
             });
           }}
         >
-          <h4>New topic</h4>
+          <h4 className="ol-subhead">New topic</h4>
           <input className="ol-input" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Title" maxLength={120} required data-testid="ol-topic-title" />
           <textarea className="ol-input" value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} placeholder="Say what you made, or what you need help with" rows={4} required data-testid="ol-topic-body" />
           <div className="ol-row">
@@ -1219,10 +1231,10 @@ function Topic({ me, id, onBack, onOpen }: { me: Me; id: number; onBack: () => v
   };
   return (
     <div className="ol-page" data-testid="ol-topic-page">
-      <div className="ol-row">
-        <button type="button" className="btn small ghost" onClick={onBack}>
-          <ArrowLeft className="icon sm" aria-hidden="true" /> Forum
-        </button>
+      <button type="button" className="link-btn ol-back" onClick={onBack}>
+        <ArrowLeft className="icon sm" aria-hidden="true" /> Forum
+      </button>
+      <div className="ol-row ol-topic-head">
         <h3 className="ol-title">{t.title}</h3>
         <span className="ol-spacer" />
         {t.projectId && (
@@ -1258,6 +1270,7 @@ function Topic({ me, id, onBack, onOpen }: { me: Me; id: number; onBack: () => v
         {t.posts.map((p) => (
           <li key={p.id} data-testid="ol-post">
             <header>
+              <Avatar name={p.author} display={p.display ?? p.author} size={28} />
               <b>{p.display ?? p.author}</b> <small>{when(p.created)}{p.edited ? ' · edited' : ''}</small>
               {p.author !== me.name && (
                 <button type="button" className="btn small ghost" onClick={() => report('post', p.id)}>
@@ -1301,22 +1314,26 @@ function School() {
       <Note note={note} />
       {s && (
         <>
-          <div className="ol-code-card">
-            <span>
-              {s.name}: school code <b>{s.code}</b>
-            </span>
-            <small>Your educators enter it under Classes to join the school; you approve them here.</small>
+          <header className="ol-section-head">
+            <div>
+              <h3>{s.name}</h3>
+              <p className="ol-muted">Your educators join the school with its code; you approve them here</p>
+            </div>
+          </header>
+          <div className="ol-code-panel">
+            <span className="ol-board-label">School code</span>
+            <Keycaps code={s.code} small />
           </div>
-          <h4>Educators</h4>
-          <ul className="history-list">
+          <h4 className="ol-subhead">Educators</h4>
+          <ul className="history-list ol-list">
             {s.members.map((m) => (
               <li key={m.name}>
-                <span>
+                <Avatar name={m.name} display={m.display} />
+                <span className="ol-list-main">
                   <b>{m.display}</b>
-                  <small>
-                    {m.name} · {m.status === 'pending' ? 'asked to join' : 'member'}
-                  </small>
+                  <small>{m.name}</small>
                 </span>
+                {m.status === 'pending' && <span className="ol-tag wait">Asked to join</span>}
                 <span className="projects-actions">
                   {m.status === 'pending' && (
                     <button type="button" className="btn small primary" onClick={() => void run(() => api('POST', `/api/school/members/${m.name}`, { approve: true })).then(load)}>
@@ -1330,12 +1347,22 @@ function School() {
               </li>
             ))}
           </ul>
-          <h4>Classes</h4>
-          <ul className="history-list">
+          <h4 className="ol-subhead">Classes</h4>
+          <ul className="history-list ol-list">
             {s.classes.map((c) => (
               <li key={c.id}>
-                <b>{c.name}</b>
-                <small>{c.owner}</small>
+                <span className="ol-class-tile" aria-hidden="true">
+                  {c.name
+                    .split(/\s+/)
+                    .slice(0, 2)
+                    .map((w) => w[0])
+                    .join('')
+                    .toUpperCase()}
+                </span>
+                <span className="ol-list-main">
+                  <b>{c.name}</b>
+                  <small>{c.owner}</small>
+                </span>
               </li>
             ))}
           </ul>
@@ -1360,12 +1387,20 @@ function Moderation() {
   useEffect(() => load(), [load]);
   return (
     <div className="ol-page" data-testid="ol-moderation">
+      <header className="ol-section-head">
+        <div>
+          <h3>Moderation</h3>
+          <p className="ol-muted">Schools waiting for approval, and what people reported in the forum</p>
+        </div>
+      </header>
       <Note note={note} />
-      <h4>Schools waiting for approval</h4>
-      <ul className="history-list">
+      <h4 className="ol-subhead">
+        Schools waiting <span className="ol-count">{schools.length}</span>
+      </h4>
+      <ul className="history-list ol-list">
         {schools.map((s) => (
           <li key={s.account}>
-            <span>
+            <span className="ol-list-main">
               <b>{s.name}</b>
               <small>
                 {s.account} · {when(s.created)}
@@ -1378,19 +1413,21 @@ function Moderation() {
         ))}
         {!schools.length && <p className="ol-empty">None.</p>}
       </ul>
-      <h4>Forum reports</h4>
-      <ul className="history-list">
+      <h4 className="ol-subhead">
+        Forum reports <span className="ol-count">{reports.length}</span>
+      </h4>
+      <ul className="history-list ol-list">
         {reports.map((r) => (
           <li key={r.id}>
-            <span>
+            <span className="ol-list-main">
               <b>
-                {r.kind} {r.targetId}
+                {r.kind === 'topic' ? 'Topic' : 'Post'} {r.targetId}
               </b>
               <small>
                 {r.reason} · from {r.reporter} · {when(r.created)}
               </small>
             </span>
-            <button type="button" className="btn small danger" onClick={() => void run(() => api('POST', '/api/forum/moderation', { kind: r.kind, id: r.targetId, hidden: true }), 'Hidden.').then(load)}>
+            <button type="button" className="btn small primary" onClick={() => void run(() => api('POST', '/api/forum/moderation', { kind: r.kind, id: r.targetId, hidden: true }), 'Hidden.').then(load)}>
               Hide it
             </button>
           </li>

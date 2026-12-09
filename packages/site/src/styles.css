@@ -1,5 +1,5 @@
 /*
- * Tariro Studio website. Direction: bold, playful, hands-on, for ages 8 to 18. World: a maker table
+ * Tariro Studio website. Direction: bold, playful, hands-on, for young makers. World: a maker table
  * (paper, plywood, a green cutting mat, red kit boxes). Warm paper neutrals, Tariro red as the accent
  * and for one bold band, black for the brand bar, Nunito (the app's face) with JetBrains Mono for
  * silkscreen labels. Signature: section titles printed like a circuit board's silkscreen (D1 … D9),
@@ -398,3 +398,4 @@ a.card:hover { color: inherit; box-shadow: 0 0 0 1px var(--hairline-strong), var
 .or::before, .or::after { content: ''; flex: 1; height: 1px; background: var(--hairline-strong); }
 .form-title { font-size: 24px; font-weight: 800; }
 .link-btn.forgot { justify-self: start; margin-top: -4px; font-size: 15px; }
+.scene-text h1:first-child { margin-top: 0; }
