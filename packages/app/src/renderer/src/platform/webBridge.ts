@@ -386,6 +386,28 @@ export const webBridge: StudioBridge = {
       }
     },
   },
+  online: {
+    // The phone app talks to the Tariro server itself (its CSP allows http(s) and ws(s) hosts).
+    request: async (base, method, path, body, token, wantBytes) => {
+      try {
+        const raw = body instanceof Uint8Array;
+        const r = await fetch(new URL(path, base.endsWith('/') ? base : `${base}/`), {
+          method,
+          headers: {
+            Accept: wantBytes ? 'application/octet-stream' : 'application/json',
+            ...(body !== null ? { 'Content-Type': raw ? 'application/octet-stream' : 'application/json' } : {}),
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          ...(body !== null ? { body: body as BodyInit } : {}),
+          signal: AbortSignal.timeout(60_000),
+        });
+        if (wantBytes && r.ok) return { status: r.status, body: null, bytes: new Uint8Array(await r.arrayBuffer()) };
+        return { status: r.status, body: await r.text(), bytes: null };
+      } catch (e) {
+        return { status: 0, body: JSON.stringify({ error: `Tariro Online could not be reached (${e instanceof Error ? e.message : String(e)}).` }), bytes: null };
+      }
+    },
+  },
   media: {
     save: (fileName, bytes) =>
       deliver(

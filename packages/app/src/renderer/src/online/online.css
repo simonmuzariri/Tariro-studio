@@ -57,8 +57,12 @@ textarea.ol-input { height: auto; padding: 8px 10px; resize: vertical; width: 10
 .ol-posts p { margin: var(--s2) 0 0; white-space: pre-wrap; line-height: 1.5; }
 .ol-compose { display: flex; flex-direction: column; gap: var(--s2); align-items: stretch; }
 .ol-compose .btn { align-self: flex-end; }
-.title-btn.ol-title-btn.wide { width: auto; padding: 0 12px; font-weight: 600; font-size: var(--fs-sm); color: var(--title-text); white-space: nowrap; max-width: 30vw; overflow: hidden; text-overflow: ellipsis; }
+.title-btn.ol-title-btn.wide { display: inline-flex; align-items: center; gap: 6px; width: auto; padding: 0 12px; font-weight: 600; font-size: var(--fs-sm); color: var(--title-text); white-space: nowrap; max-width: 30vw; overflow: hidden; text-overflow: ellipsis; }
 .title-btn.ol-title-btn.on { color: var(--brand); }
+.title-btn.ol-title-btn .ol-title-label { overflow: hidden; text-overflow: ellipsis; }
+.title-btn.ol-title-btn.ol-offline { cursor: default; opacity: 0.6; }
+.title-btn.ol-title-btn.ol-offline:hover { background: none; }
+.ol-server-line { margin: 0 auto; width: min(440px, 100%); font-size: var(--fs-sm); color: var(--text-muted, var(--muted)); }
 
 /* The code agent */
 .agent-panel { position: fixed; z-index: 900; right: 12px; top: 96px; bottom: 12px; width: min(380px, calc(100vw - 24px)); display: flex; flex-direction: column; background: var(--surface-0); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-3); overflow: hidden; }
@@ -104,6 +108,9 @@ body:has(.live-view:not(.small)) .agent-panel { right: calc(min(440px, 100vw - 2
 }
 
 @media (max-width: 760px) {
+  /* Phones: the cloud alone in the title bar; the name or "Sign in" is in its label for screen readers. */
+  .title-btn.ol-title-btn.wide { padding: 0; width: 44px; justify-content: center; }
+  .title-btn.ol-title-btn .ol-title-label { display: none; }
   .modal.ol-panel { width: 100vw; max-width: none; height: 100dvh; border-radius: 0; }
   .ol-me { margin-left: 0; }
   .ol-row { flex-wrap: wrap; }

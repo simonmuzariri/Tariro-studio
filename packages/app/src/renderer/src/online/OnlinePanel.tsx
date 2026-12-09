@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { decodeProject, encodeProject, type Project } from '@tariro-studio/core';
-import { ArrowLeft, Bot, Copy, FolderOpen, GraduationCap, Plus, RotateCw, Save, Trash2, X } from '../ui/icons';
+import { ArrowLeft, Bot, CloudOff, CloudUser, Copy, FolderOpen, GraduationCap, Plus, RotateCw, Save, Trash2, X } from '../ui/icons';
 import { api, linkClassCode, online, onlineIds, useOnline, when, type ClassSummary, type Me, type ProjectSummary } from './api';
 import { lesson } from './lesson';
 import './online.css';
@@ -37,7 +37,9 @@ function Note({ note }: { note: { text: string; bad?: boolean } | null }) {
 }
 
 export function OnlinePanel({ project, onOpen, onClose }: Props) {
-  const { me } = useOnline();
+  const { me, mode, server, reachable } = useOnline();
+  const [changing, setChanging] = useState(false);
+  const needServer = mode === 'app' && (changing || !server || reachable === false);
   const [view, setView] = useState<View>({ tab: linkClassCode ? 'classes' : 'projects' });
   useEffect(() => {
     const esc = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -81,8 +83,24 @@ export function OnlinePanel({ project, onOpen, onClose }: Props) {
           </button>
         </header>
         <div className="ol-body">
-          {!me ? (
-            <Auth />
+          {needServer ? (
+            <ServerStep onStart={() => setChanging(true)} onDone={() => setChanging(false)} />
+          ) : mode === 'app' && reachable === undefined ? (
+            <p className="ol-empty" data-testid="ol-connecting">
+              Connecting to {server}…
+            </p>
+          ) : !me ? (
+            <>
+              <Auth />
+              {mode === 'app' && (
+                <p className="ol-server-line" data-testid="ol-server-line">
+                  Server: {server.replace(/^https?:\/\//, '')}{' '}
+                  <button type="button" className="link-btn" onClick={() => setChanging(true)} data-testid="ol-change-server">
+                    Change
+                  </button>
+                </p>
+              )}
+            </>
           ) : view.tab === 'projects' ? (
             <Projects me={me} project={project} onOpen={onOpen} />
           ) : view.tab === 'classes' ? (
@@ -103,6 +121,53 @@ export function OnlinePanel({ project, onOpen, onClose }: Props) {
         </div>
       </section>
     </div>
+  );
+}
+
+// ───────────────────────────── the server (desktop and phone apps)
+
+/** Which Tariro server to use: asked once in the desktop and phone apps, kept on this device. */
+function ServerStep({ onStart, onDone }: { onStart: () => void; onDone: () => void }) {
+  const { server, reachable } = useOnline();
+  const [address, setAddress] = useState(server.replace(/^https:\/\//, ''));
+  const [busy, setBusy] = useState(false);
+  const [tried, setTried] = useState(false);
+  const { note, setNote, run } = useNote();
+  // Opened with a saved server that does not answer (before the learner tries an address here).
+  useEffect(() => {
+    if (!tried && server && reachable === false) setNote({ text: `${server} cannot be reached. Check that this device is on the network, or change the address.`, bad: true });
+  }, [tried, server, reachable, setNote]);
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    setTried(true);
+    setBusy(true);
+    // Stay on this form while the address is checked, so what went wrong is shown here.
+    onStart();
+    void run(() => online.setServer(address)).then((ok) => {
+      setBusy(false);
+      if (ok) onDone();
+    });
+  };
+  return (
+    <form className="ol-auth" onSubmit={submit} data-testid="ol-server">
+      <h3>Connect to Tariro Online</h3>
+      <p className="ol-muted">Sign in to keep your projects online, join your class and its live lessons, and use the forum. Your teacher or school gives you the server’s address. Tariro Studio works without it.</p>
+      <label className="ol-field">
+        <span>Server address</span>
+        <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="tariro.example.org or http://192.168.1.20:8787" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} required maxLength={200} data-testid="ol-server-address" />
+      </label>
+      <Note note={note} />
+      <div className="ol-row">
+        <button type="submit" className="btn primary" disabled={busy} data-testid="ol-server-connect">
+          {busy ? 'Connecting…' : 'Connect'}
+        </button>
+        {server && reachable === false && (
+          <button type="button" className="btn" onClick={() => void online.check()} data-testid="ol-server-retry">
+            Try again
+          </button>
+        )}
+      </div>
+    </form>
   );
 }
 
@@ -999,13 +1064,41 @@ function Moderation() {
   );
 }
 
+/** Is the device on a network? (The browser's own idea: a cable or Wi-Fi, not that the server answers.) */
+function useNetwork(): boolean {
+  const [up, setUp] = useState(() => navigator.onLine !== false);
+  useEffect(() => {
+    const on = () => setUp(true);
+    const off = () => setUp(false);
+    window.addEventListener('online', on);
+    window.addEventListener('offline', off);
+    return () => {
+      window.removeEventListener('online', on);
+      window.removeEventListener('offline', off);
+    };
+  }, []);
+  return up;
+}
+
 /** The title bar's button: Sign in, or who is signed in. */
 export function OnlineButton({ onOpen, onAgent, agentOpen }: { onOpen: () => void; onAgent: () => void; agentOpen: boolean }): ReactNode {
-  const { available, me } = useOnline();
+  const { available, me, mode } = useOnline();
+  const network = useNetwork();
   useEffect(() => {
     void online.detect();
   }, []);
+  // Back on the network: check the server again, so a session signed in earlier comes back.
+  useEffect(() => {
+    if (network && mode === 'app') void online.check();
+  }, [network, mode]);
   if (!available) return null;
+  if (mode === 'app' && !network)
+    return (
+      <button type="button" className="title-btn ol-title-btn wide ol-offline" disabled aria-label="Tariro Online: no network" data-tip="Connect to a network to sign in to Tariro Online" data-testid="ol-open">
+        <CloudOff className="icon" />
+        <span className="ol-title-label">Offline</span>
+      </button>
+    );
   return (
     <>
       {me && (
@@ -1013,8 +1106,9 @@ export function OnlineButton({ onOpen, onAgent, agentOpen }: { onOpen: () => voi
           <Bot className="icon" />
         </button>
       )}
-      <button type="button" className="title-btn ol-title-btn wide" onClick={onOpen} data-testid="ol-open">
-        {me ? me.display : 'Sign in'}
+      <button type="button" className="title-btn ol-title-btn wide" onClick={onOpen} aria-label={me ? `Tariro Online: ${me.display}` : 'Sign in to Tariro Online'} data-tip={me ? 'Tariro Online: your projects, classes and forum' : 'Sign in to Tariro Online'} data-testid="ol-open">
+        <CloudUser className="icon" />
+        <span className="ol-title-label">{me ? me.display : 'Sign in'}</span>
       </button>
     </>
   );

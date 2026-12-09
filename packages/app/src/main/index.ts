@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, Menu, session, shell } from 'electron';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BOARDS, fileNameFor, PRODUCT, tariroFirmata, validateEvent, type EventChannel, type EventPayload, type HandlerMap } from '@tariro-studio/core';
 import { registerIpc } from './ipc-router.js';
@@ -151,6 +151,25 @@ async function captureThumbnail(area: { x: number; y: number; width: number; hei
     return new Uint8Array(scaled.toPNG());
   } catch {
     return undefined; // a missing thumbnail never blocks saving
+  }
+}
+
+/** The Tariro Online server last confirmed by /api/health, kept so its live-class socket is allowed (app-protocol.ts). */
+const onlineOriginFile = () => join(app.getPath('userData'), 'online-server.json');
+function onlineOrigin(): string | null {
+  try {
+    const o = (JSON.parse(readFileSync(onlineOriginFile(), 'utf8')) as { origin?: unknown }).origin;
+    return typeof o === 'string' && /^https?:\/\/[^\s/]+$/.test(o) ? o : null;
+  } catch {
+    return null;
+  }
+}
+function rememberOnlineOrigin(origin: string): void {
+  if (origin === onlineOrigin()) return;
+  try {
+    writeFileSync(onlineOriginFile(), JSON.stringify({ origin }));
+  } catch {
+    // Only the live-class socket depends on it; everything else still works.
   }
 }
 
@@ -346,6 +365,35 @@ const handlers: HandlerMap = {
       return { status: 0, body: JSON.stringify({ error: `The library could not be reached (${e instanceof Error ? e.message : String(e)}).` }) };
     }
   },
+  'online:request': async (base, method, path, body, token, wantBytes) => {
+    // To the Tariro server the learner chose; no cookies, nothing else of the app's goes with it.
+    const url = new URL(path, base.endsWith('/') ? base : `${base}/`);
+    if (!/^https?:$/.test(url.protocol) || !url.pathname.startsWith('/api/')) return { status: 400, body: JSON.stringify({ error: 'Not a Tariro server address.' }), bytes: null };
+    try {
+      const raw = body instanceof Uint8Array;
+      const r = await fetch(url, {
+        method,
+        headers: {
+          Accept: wantBytes ? 'application/octet-stream' : 'application/json',
+          ...(body !== null ? { 'Content-Type': raw ? 'application/octet-stream' : 'application/json' } : {}),
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        ...(body !== null ? { body } : {}),
+        redirect: 'error',
+        signal: AbortSignal.timeout(60_000),
+      });
+      // A server that answers as Tariro Online is remembered, so its live-class socket is allowed next start.
+      if (url.pathname === '/api/health' && r.ok) rememberOnlineOrigin(url.origin);
+      if (wantBytes && r.ok) {
+        const bytes = new Uint8Array(await r.arrayBuffer());
+        return bytes.byteLength > 60 * 1024 * 1024 ? { status: 413, body: JSON.stringify({ error: 'The answer was too big.' }), bytes: null } : { status: r.status, body: null, bytes };
+      }
+      const text = await r.text();
+      return { status: r.status, body: text.length > 12 * 1024 * 1024 ? JSON.stringify({ error: 'The answer was too big.' }) : text, bytes: null };
+    } catch (e) {
+      return { status: 0, body: JSON.stringify({ error: `Tariro Online could not be reached (${e instanceof Error ? e.message : String(e)}).` }), bytes: null };
+    }
+  },
   'media:save': async (fileName, bytes) => {
     const win = focusedWindow();
     const video = /\.(mp4|webm)$/i.test(fileName);
@@ -502,7 +550,7 @@ app.whenReady().then(() => {
     const type = (details as { mediaType?: string }).mediaType;
     return perm === 'media' && (type === 'video' || type === 'audio') && isTrustedSender(`${origin.replace(/\/$/, '')}/`);
   });
-  serveRendererFrom(join(import.meta.dirname, '../renderer'));
+  serveRendererFrom(join(import.meta.dirname, '../renderer'), onlineOrigin);
   toolchainReady = createToolchain();
   projects = new ProjectService(app.getPath('userData'));
   projects.startSession();

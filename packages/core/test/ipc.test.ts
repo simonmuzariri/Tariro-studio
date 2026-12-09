@@ -64,3 +64,22 @@ describe('the shared parts library channel (the main process fetches for the pag
     expect(ok(['http://127.0.0.1:8787', 'POST', '/api/parts', 'x'.repeat(9 * 1024 * 1024 + 1), null])).toBe(false);
   });
 });
+
+describe('the Tariro Online channel (the main process fetches for the desktop page)', () => {
+  const args = ipcContract['online:request'].args;
+  const ok = (a: unknown[]) => args.safeParse(a).success;
+  it('takes http(s) server addresses, the /api/ paths, JSON text or project bytes', () => {
+    expect(ok(['https://tariro.example.org', 'GET', '/api/health', null, null, false])).toBe(true);
+    expect(ok(['http://192.168.1.20:8787', 'POST', '/api/sessions', '{"name":"a"}', null, false])).toBe(true);
+    expect(ok(['https://tariro.example.org', 'PUT', '/api/projects/7', new Uint8Array(10), 'token', false])).toBe(true);
+    expect(ok(['https://tariro.example.org', 'GET', '/api/projects/7', null, 'token', true])).toBe(true);
+  });
+  it('refuses other schemes, other paths, other methods and oversized bodies', () => {
+    expect(ok(['file:///etc', 'GET', '/api/health', null, null, false])).toBe(false);
+    expect(ok(['https://tariro.example.org', 'GET', '/admin', null, null, false])).toBe(false);
+    expect(ok(['https://tariro.example.org', 'GET', '//evil.example/api/x', null, null, false])).toBe(false);
+    expect(ok(['https://tariro.example.org', 'PATCH', '/api/projects/7', null, null, false])).toBe(false);
+    expect(ok(['https://tariro.example.org', 'POST', '/api/projects', new Uint8Array(50 * 1024 * 1024 + 1), null, false])).toBe(false);
+    expect(ok(['https://tariro.example.org', 'GET', '/api/health', null, null, 'yes'])).toBe(false);
+  });
+});

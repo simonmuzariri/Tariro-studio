@@ -1,5 +1,6 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { arucoBits, defaultStage, encodeProject, getBoard, newProject, type StudioBridge } from '@tariro-studio/core';
@@ -3266,4 +3267,56 @@ test('AI HELPER: after training, "Use AI" writes the script, and the green flag 
   const b = await sample();
   expect(a).not.toBe(b);
   await page.getByTestId('cs-stop').click();
+});
+
+test('ONLINE APP: the desktop app connects to a Tariro server by its address, signs up, saves a project online, and shows Offline without a network', async () => {
+  test.setTimeout(120_000);
+  const { createTariroServer, Store } = (await import(join(appDir, '../server/dist/index.js'))) as {
+    createTariroServer: (o: Record<string, unknown>) => { server: Server };
+    Store: new (file: string) => unknown;
+  };
+  const data = mkdtempSync(join(tmpdir(), 'tariro-online-e2e-'));
+  const { server } = createTariroServer({ store: new Store(join(data, 'db.sqlite')), claude: async () => 'not set up' });
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  const address = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    // The title bar has the Tariro Online button in the desktop app, with nothing set up yet.
+    const button = page.getByTestId('ol-open');
+    await expect(button).toBeVisible();
+    await expect(button).toHaveText('Sign in');
+    await button.click();
+    // First it asks for the server's address; a wrong one is explained.
+    await page.getByTestId('ol-server-address').fill('http://127.0.0.1:9');
+    await page.getByTestId('ol-server-connect').click();
+    await expect(page.getByTestId('ol-note')).toContainText('did not answer as a Tariro Online server');
+    await page.getByTestId('ol-server-address').fill(address);
+    await page.getByTestId('ol-server-connect').click();
+    // Then the usual sign-in, with the server named under it.
+    await expect(page.getByTestId('ol-server-line')).toContainText('127.0.0.1');
+    await page.getByTestId('ol-mode-up').click();
+    await page.getByTestId('ol-kind-student').check();
+    await page.getByTestId('ol-name').fill('desk_learner');
+    await page.getByTestId('ol-password').fill('a long password 123');
+    await page.getByTestId('ol-dob').fill('2000-02-03');
+    await page.getByTestId('ol-submit').click();
+    await expect(page.getByTestId('ol-me')).toContainText('desk_learner');
+    // A project goes up as bytes through the main process, and is listed.
+    await page.getByTestId('ol-save-online').click();
+    await expect(page.getByTestId('ol-project')).toHaveCount(1);
+    await page.getByTestId('ol-close').click();
+    await expect(button).toHaveText('desk_learner');
+    // Without a network the button says so and does nothing.
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    await expect(button).toHaveText('Offline');
+    await expect(button).toBeDisabled();
+    await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    await expect(button).toHaveText('desk_learner');
+    // The server was remembered for the live-class socket on the next start.
+    const remembered = JSON.parse(readFileSync(join(profile, 'online-server.json'), 'utf8')) as { origin: string };
+    expect(remembered.origin).toBe(address);
+  } finally {
+    server.close();
+    rmSync(data, { recursive: true, force: true });
+  }
 });

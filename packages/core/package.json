@@ -2,6 +2,7 @@
   "name": "@tariro-studio/core",
   "version": "0.1.0",
   "private": true,
+  "license": "UNLICENSED",
   "description": "Pure TypeScript domain core: types, IPC contract, registries, project model, code generation",
   "type": "module",
   "main": "./dist/index.js",

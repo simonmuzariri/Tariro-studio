@@ -1,0 +1,11 @@
+Copyright © 2026 Omorfo Tech Labs. All rights reserved.
+
+Tariro Studio, its source code, documentation, artwork, example projects and
+installers are proprietary to Omorfo Tech Labs. No licence to use, copy,
+modify, distribute or sublicense any part of them is granted except by a
+written agreement with Omorfo Tech Labs.
+
+Tariro Studio includes third-party open-source components (for example
+Electron, Blockly, three.js, TensorFlow.js and arduino-cli). Each of them stays
+under its own licence, which ships with it; those licences are not changed by
+this notice.

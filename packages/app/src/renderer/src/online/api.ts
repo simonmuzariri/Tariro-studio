@@ -1,9 +1,11 @@
 import { useSyncExternalStore } from 'react';
 
 /**
- * Tariro Online, from the app: present only when the web app is served by a Tariro server (the API
- * is on the same origin). The desktop app and the Android app never show it. The session token is
- * kept in this browser's storage; nothing else is.
+ * Tariro Online, from the app. In a browser the page is served by a Tariro server, so the API is on
+ * the same origin. The desktop app and the Android app reach a Tariro server at the address the
+ * learner gives (asked for the first time they open Tariro Online): the desktop through its main
+ * process, the phone directly. The address and the session token are kept in this device's storage;
+ * nothing else is.
  */
 export type Kind = 'member' | 'student' | 'educator' | 'school';
 export interface Me {
@@ -32,6 +34,10 @@ export interface ProjectSummary {
 }
 
 const TOKEN_KEY = 'tariro.online.token';
+const SERVER_KEY = 'tariro.online.server';
+/** Where the page runs: served by a Tariro server ('here'), or the desktop or phone app ('app'). */
+const inApp = (): boolean =>
+  !/^https?:$/.test(location.protocol) || !!(window as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.();
 /** A class link (/?class=CODE) fills in the class code where it is asked for. */
 export const linkClassCode = (() => {
   try {
@@ -43,12 +49,18 @@ export const linkClassCode = (() => {
 })();
 
 interface State {
-  /** undefined: not checked yet; false: not served by a Tariro server. */
+  /** undefined: not checked yet; false: Tariro Online is not offered here. */
   available: boolean | undefined;
+  /** 'here': the page is served by the Tariro server; 'app': the desktop or phone app, with an address. */
+  mode: 'here' | 'app' | null;
+  /** In the app: the server's address ('' until the learner gives one). */
+  server: string;
+  /** In the app: did the server answer as Tariro Online (undefined while checking or before an address)? */
+  reachable: boolean | undefined;
   me: Me | null;
   token: string | null;
 }
-let state: State = { available: undefined, me: null, token: null };
+let state: State = { available: undefined, mode: null, server: '', reachable: undefined, me: null, token: null };
 const listeners = new Set<() => void>();
 const set = (s: Partial<State>) => {
   state = { ...state, ...s };
@@ -66,6 +78,7 @@ export class OnlineError extends Error {
 
 /** A call to the Tariro server's API: JSON in and out, or bytes. */
 export async function api<T = unknown>(method: string, path: string, body?: unknown, opts: { bytes?: boolean } = {}): Promise<T> {
+  if (state.mode === 'app') return appApi<T>(method, path, body, opts);
   const raw = body instanceof Uint8Array;
   let r: Response;
   try {
@@ -90,6 +103,51 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
   return (await r.json()) as T;
 }
 
+/** The same call from the desktop or phone app, to the server at the address the learner gave. */
+async function appApi<T>(method: string, path: string, body: unknown, opts: { bytes?: boolean }): Promise<T> {
+  if (!state.server) throw new OnlineError(0, 'Give the address of your Tariro server first.');
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new OnlineError(0, 'This device is not connected to a network.');
+  const payload = body === undefined ? null : body instanceof Uint8Array ? body : JSON.stringify(body);
+  const r = await window.studio.online.request(state.server, method as 'GET' | 'POST' | 'PUT' | 'DELETE', path, payload, state.token, !!opts.bytes);
+  if (r.status === 0) throw new OnlineError(0, 'Tariro Online cannot be reached. Check the connection and the server address, and try again.');
+  if (r.status === 401 && state.token && path !== '/api/sessions') signedOut();
+  if (r.status < 200 || r.status >= 300) {
+    let msg: string | undefined;
+    try {
+      msg = (JSON.parse(r.body ?? '{}') as { error?: string }).error;
+    } catch {
+      // not JSON
+    }
+    throw new OnlineError(r.status, msg ?? `Tariro Online answered ${r.status}.`);
+  }
+  if (r.status === 204) return undefined as T;
+  if (opts.bytes) return (r.bytes ?? new Uint8Array()) as T;
+  return JSON.parse(r.body ?? 'null') as T;
+}
+
+/** Write an address as the origin the app keeps: http(s)://host[:port], no path. */
+export function normaliseServer(address: string): string {
+  let a = address.trim().replace(/\/+$/, '');
+  if (a && !/^[a-z]+:\/\//i.test(a)) a = `https://${a}`;
+  let u: URL;
+  try {
+    u = new URL(a);
+  } catch {
+    throw new OnlineError(0, 'Write the server address like tariro.example.org or http://192.168.1.20:8787.');
+  }
+  if (!/^https?:$/.test(u.protocol)) throw new OnlineError(0, 'The address must start with http:// or https://.');
+  return u.origin;
+}
+
+/** The live-class socket's address for a path on the Tariro server. */
+export function socketUrl(path: string): string {
+  if (state.mode === 'app') {
+    const u = new URL(state.server);
+    return `${u.protocol === 'https:' ? 'wss' : 'ws'}://${u.host}${path}`;
+  }
+  return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${path}`;
+}
+
 function signedOut() {
   localStorage.removeItem(TOKEN_KEY);
   set({ me: null, token: null });
@@ -101,11 +159,19 @@ export const online = {
     listeners.add(fn);
     return () => listeners.delete(fn);
   },
-  /** Is this page served by a Tariro server with Tariro Online? Then sign back in from storage. */
+  /**
+   * Where Tariro Online is: on this page's own server (a browser), or at the address the learner gave
+   * (the desktop and phone apps, which always offer it). Then sign back in from storage.
+   */
   async detect(): Promise<void> {
     if (state.available !== undefined) return;
-    // Electron (app://) and Capacitor (a phone) are never Tariro Online.
-    if (!/^https?:$/.test(location.protocol) || (window as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()) return set({ available: false });
+    if (inApp()) {
+      if (!window.studio?.online) return set({ available: false });
+      const server = localStorage.getItem(SERVER_KEY) ?? '';
+      set({ available: true, mode: 'app', server, token: server ? localStorage.getItem(TOKEN_KEY) : null });
+      if (server) await online.check();
+      return;
+    }
     try {
       const r = await fetch('/api/health');
       const h = (await r.json()) as { online?: boolean };
@@ -114,8 +180,34 @@ export const online = {
       return set({ available: false });
     }
     const token = localStorage.getItem(TOKEN_KEY);
-    set({ available: true, token });
+    set({ available: true, mode: 'here', token });
     if (token) await online.refresh().catch(() => undefined);
+  },
+  /** In the app: does the server at the address answer as Tariro Online? Signs back in if so. */
+  async check(): Promise<boolean> {
+    if (state.mode !== 'app' || !state.server) return false;
+    set({ reachable: undefined });
+    try {
+      const h = await appApi<{ online?: boolean }>('GET', '/api/health', undefined, {});
+      if (!h?.online) throw new OnlineError(0, 'That server is not a Tariro Online server.');
+      set({ reachable: true });
+    } catch {
+      set({ reachable: false });
+      return false;
+    }
+    if (state.token) await online.refresh().catch(() => undefined);
+    return true;
+  },
+  /** In the app: use the Tariro server at this address (signing out of a different one). */
+  async setServer(address: string): Promise<void> {
+    const server = normaliseServer(address);
+    if (server !== state.server) {
+      localStorage.removeItem(TOKEN_KEY);
+      set({ me: null, token: null });
+    }
+    localStorage.setItem(SERVER_KEY, server);
+    set({ server });
+    if (!(await online.check())) throw new OnlineError(0, `${server} did not answer as a Tariro Online server. Check the address and that this device is on the network.`);
   },
   async refresh(): Promise<Me | null> {
     if (!state.token) return null;

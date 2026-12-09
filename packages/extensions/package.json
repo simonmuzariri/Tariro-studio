@@ -2,6 +2,7 @@
   "name": "@tariro-studio/extensions",
   "version": "0.1.0",
   "private": true,
+  "license": "UNLICENSED",
   "description": "First-party block packs: block definitions (Blockly JSON), toolbox categories and Arduino emitters",
   "type": "module",
   "main": "./dist/index.js",

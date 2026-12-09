@@ -18,6 +18,24 @@ Everything that needs hardware or a decision from Omorfo Tech Labs is listed, no
 | Type checks | `tsc -b` (core, extensions, parts-server); `tsc --noEmit` on the app's web and node configurations | clean |
 | Lint | `eslint packages scripts` | clean |
 
+### Re-run on 9 December 2026
+
+This re-run covers everything since the first one: Tariro Online, the website, the shop, and Tariro Online in the desktop and phone apps.
+
+| Suite | Result |
+|---|---|
+| Type checks (`tsc -b`, the app's web and node configurations, the website) | clean |
+| Lint (`eslint packages scripts`) | clean |
+| Unit and integration, every package (`npx vitest run`) | **782 passed**, 1 skipped (783) |
+| Electron end-to-end, built app, with the real arduino-cli | 102 tests: **100 passed**, 1 skipped (YOLO, as below), 1 failed under load: "M3b: work survives a crash". Run again on its own, it **passed**. |
+| New end-to-end test "ONLINE APP" | **passed**: the desktop app connects to a Tariro server by its address, explains a wrong one, signs up, saves a project online, shows Offline without a network, and remembers the server for live classes |
+| Website flow (`scripts/site-flow.mjs`) | **66 of 66** checks |
+
+**Tariro Online in the desktop and phone apps (new).** The title bar has a cloud button, "Sign in", in every version. In the desktop and Android apps it first asks for the Tariro server's address, then signs in as in the browser. Without a network it reads "Offline" and does nothing.
+- **Desktop:** requests go through the main process (`online:request`), limited like the parts library: only http(s) addresses, only `/api/` paths, no redirects, size caps.
+- **Phone:** the app talks to the server directly. Its policy now allows ws(s) for live classes.
+- **Live classes on the desktop:** the page's policy allows the chosen server's socket only, from the next start after the server first answers.
+
 **The toolchain-gated tests.** They are "compiler errors mapped to a block", "Verify compiles", "typed C++ on the emulated ATmega328P", "encoders feed the speed-holding program" and "the smart car parks 10 cm from the wall". On the first run, two of them (the encoder and smart-car tests) failed on timing: the machine was compiling while starting a second app, and the start screen took more than the harness's 15 seconds to appear. Run again on an idle machine, both passed.
 
 **The one test still skipped:** YOLO in Vision. It needs a YOLO `.onnx` model, and those are AGPL-3.0, so none is in the repository.
@@ -135,7 +153,7 @@ Legend: ✅ implemented and verified in software (tests or the app); 🔌 implem
 | 14 | Simulation to hardware | 🔌 | The wiring guide (7i) as a PDF; the same project uploads to the board. Not compared side by side on the Tariro. |
 | 15 | Debug programs and hardware | ✅ | Block debugger with breakpoints, stepping and watches; circuit check; "Why isn't it working?" (e2e "DEBUG", "CHECK"). Live debugging tested against a pretend board only. |
 | 16 | One project system | ✅ | One `.tsp` holds blocks, code, workbench, stage, Python, AI models, the vision dataset, the drone and custom parts. Older files open. A project with custom parts is written as format 2, so older apps say "made with a newer version" (`project.test.ts`, `custom-part.test.ts`). |
-| 17 | Existing functionality still works | ✅ | §1: 749 unit tests, 97 e2e plus the 4 toolchain tests, type checks and lint, on 8 December 2026. |
+| 17 | Existing functionality still works | ✅ | §1: 749 unit tests, 97 e2e plus the 4 toolchain tests, type checks and lint, on 8 December 2026. Re-run on 9 December 2026: 782 unit tests, 100 of 102 e2e plus the crash test passing on its own, and the new Tariro Online test. |
 
 **Exit check.**
 - **Verified in software:** 10 of 17 criteria (4, 5, 7, 10, 11, 12, 13, 15, 16, 17).
@@ -150,9 +168,9 @@ Phase 10 is therefore complete for software. Its exit check closes when the hard
 
 ## 7. Decisions needed before release
 
-1. **Hardware for §5.** Which boards, modules, a Tello and cameras can be made available, and who runs the matrix.
-2. **The Windows package.** Download the Windows toolchain again (about 322 MB from Arduino's servers) and install Wine, or build on a Windows machine. This machine also needs more free disk space (2.3 GB left).
+1. **Hardware for §5.** Decided 9 December 2026: the Malkon SMRS (Tariro car), the Malkon One and the Malkon ESP32 will be connected to this machine to run their rows. The Tello, the encoder car, the arm and the sensor modules are still to be arranged.
+2. **The Windows package.** Decided 9 December 2026: **not built for now.** It is to be built later on a Windows PC, or here once there is more free disk space (2.2 GB left) and Wine. It needs the Windows toolchain (about 322 MB from Arduino's servers).
 3. **Code signing.** Windows (Authenticode) and, later, macOS: whose certificates.
-4. **Licence metadata.** The packages say "unknown"; choose the licence that goes in `package.json`.
+4. **Licence.** Decided 9 December 2026: **proprietary**, all rights reserved by Omorfo Tech Labs. Every package's `package.json` says `"license": "UNLICENSED"`, and `LICENSE` at the repository root says so; third-party components keep their own licences.
 5. **The shared parts library hosting** (audit report §9).
 6. **The AI assistant (5d)**: still left out until a provider and a policy for learners' prompts are chosen.

@@ -94,6 +94,9 @@ const api: StudioBridge = {
   library: {
     request: (base, method, path, body, token) => invoke('library:request', base, method, path, body, token),
   },
+  online: {
+    request: (base, method, path, body, token, wantBytes) => invoke('online:request', base, method, path, body, token, wantBytes),
+  },
   media: {
     save: (fileName, bytes) => invoke('media:save', fileName, bytes),
   },

@@ -15,7 +15,7 @@ export default defineConfig({
       // The phone sends its camera to Tariro Studio on a computer (on the local network, http://)
       // or to a relay (https://): only the phone's page may connect beyond itself.
       name: 'tariro-phone-connect',
-      transformIndexHtml: (html: string) => html.replace("connect-src 'self' blob:", "connect-src 'self' blob: http: https:"),
+      transformIndexHtml: (html: string) => html.replace("connect-src 'self' blob:", "connect-src 'self' blob: http: https: ws: wss:"),
     },
   ],
   base: '/',

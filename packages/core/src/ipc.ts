@@ -234,6 +234,26 @@ export const ipcContract = {
     ]),
     result: z.object({ status: z.number().int(), body: z.string().max(12 * 1024 * 1024) }),
   },
+  /**
+   * Tariro Online: one request to the Tariro server the learner chose (its address is asked for in
+   * the Online panel), made by the main process. JSON text or project bytes go up; JSON text or
+   * bytes come back. Only http(s) addresses and the server's /api/ paths; no redirects.
+   */
+  'online:request': {
+    args: z.tuple([
+      z.string().max(300).regex(/^https?:\/\/[^\s/]+(\/[^\s]*)?$/),
+      z.enum(['GET', 'POST', 'PUT', 'DELETE']),
+      z.string().max(300).regex(/^\/api\/[A-Za-z0-9_./?=&%-]*$/),
+      z.union([z.string().max(9 * 1024 * 1024), z.custom<Uint8Array>((v) => v instanceof Uint8Array && v.byteLength <= 50 * 1024 * 1024, 'expected bytes (at most 50 MB)')]).nullable(),
+      z.string().max(200).nullable(),
+      z.boolean(),
+    ]),
+    result: z.object({
+      status: z.number().int(),
+      body: z.string().max(12 * 1024 * 1024).nullable(),
+      bytes: z.custom<Uint8Array>((v) => v instanceof Uint8Array && v.byteLength <= 60 * 1024 * 1024, 'expected bytes').nullable(),
+    }),
+  },
   'media:save': { args: z.tuple([z.string().min(1).max(120), z.custom<Uint8Array>((v) => v instanceof Uint8Array && v.byteLength <= 500_000_000, 'expected bytes (at most 500 MB)')]), result: OrFailure(z.object({ path: z.string() })).nullable() },
   'serial:list': { args: z.tuple([]), result: z.array(PortInfoSchema) },
   'serial:open': { args: z.tuple([z.string().min(1).max(256), Baud]), result: SerialStateSchema },
@@ -435,6 +455,13 @@ export interface StudioBridge {
   library: {
     /** One request to the shared parts library at `base` (its answer's status and JSON text; status 0: it could not be reached). */
     request(base: string, method: 'GET' | 'POST' | 'DELETE', path: string, body: string | null, token: string | null): Promise<{ status: number; body: string }>;
+  };
+  online: {
+    /**
+     * One request to the Tariro server at `base` for Tariro Online. `wantBytes` returns the answer
+     * as bytes (a project file) instead of text. Status 0: the server could not be reached.
+     */
+    request(base: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body: string | Uint8Array | null, token: string | null, wantBytes: boolean): Promise<{ status: number; body: string | null; bytes: Uint8Array | null }>;
   };
   media: {
     /** A photo or video the learner made (drone camera, phone camera), saved where they choose. */

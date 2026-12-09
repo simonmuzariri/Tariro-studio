@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { Project } from '@tariro-studio/core';
-import { online } from './api';
+import { online, socketUrl } from './api';
 
 /**
  * A live class, from the app: the teacher's side sends their project as it changes, which part of
@@ -58,15 +58,32 @@ const send = (msg: unknown) => ws?.readyState === WebSocket.OPEN && ws.send(JSON
 function connect(classId: number, onHello: () => void) {
   const token = online.get().token;
   if (!token) return set({ error: 'Sign in to Tariro Online first.' });
-  const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/live?class=${classId}`;
-  const sock = new WebSocket(url);
+  const url = socketUrl(`/api/live?class=${classId}`);
+  let sock: WebSocket;
+  try {
+    sock = new WebSocket(url);
+  } catch {
+    // The desktop app allows the server's socket from the next start, once the server has answered.
+    return set({ error: 'Live classes from this server start working the next time Tariro Studio is opened.' });
+  }
   ws = sock;
-  sock.onopen = () => sock.send(JSON.stringify({ type: 'auth', token }));
+  let opened = false;
+  sock.onopen = () => {
+    opened = true;
+    sock.send(JSON.stringify({ type: 'auth', token }));
+  };
   sock.onclose = (e) => {
     if (ws !== sock) return;
     ws = null;
     closePeers();
-    set({ connected: false, live: false, error: e.code === 4403 ? 'You are not in this class any more.' : state.role ? 'The live class connection closed.' : null });
+    // In the desktop app a socket that never opens is usually the page's policy, which allows the
+    // server only from the next start (see app-protocol.ts).
+    const notYet = !opened && online.get().mode === 'app' && /^app:$/.test(location.protocol);
+    set({
+      connected: false,
+      live: false,
+      error: e.code === 4403 ? 'You are not in this class any more.' : notYet ? 'Live classes from this server start working the next time Tariro Studio is opened.' : state.role ? 'The live class connection closed.' : null,
+    });
   };
   sock.onmessage = (e) => {
     const m = JSON.parse(String(e.data)) as Record<string, unknown>;

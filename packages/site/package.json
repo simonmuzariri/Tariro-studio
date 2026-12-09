@@ -2,6 +2,7 @@
   "name": "@tariro-studio/site",
   "version": "0.1.0",
   "private": true,
+  "license": "UNLICENSED",
   "description": "The Tariro Studio website: features, sign up and sign in, documentation, the kit shop and downloads. Served at / by the Tariro server, with the app at /app/.",
   "type": "module",
   "scripts": {
