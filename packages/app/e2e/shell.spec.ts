@@ -3320,3 +3320,61 @@ test('ONLINE APP: the desktop app connects to a Tariro server by its address, si
     rmSync(data, { recursive: true, force: true });
   }
 });
+
+test('ONLINE GOOGLE: the desktop app signs in with Google in the system browser and carries on by itself', async () => {
+  test.setTimeout(120_000);
+  const { createServer } = await import('node:http');
+  // A stand-in Google: authorising sends the browser straight back with a code.
+  const google = createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://x');
+    if (url.pathname === '/authorize') return res.writeHead(302, { Location: `${url.searchParams.get('redirect_uri')}?code=c-1&state=${url.searchParams.get('state')}` }).end();
+    res.setHeader('Content-Type', 'application/json');
+    if (url.pathname === '/token') return res.end(JSON.stringify({ access_token: 'at-1' }));
+    if (url.pathname === '/userinfo') return res.end(JSON.stringify({ sub: 'g-desk', email: 'desk@example.org', email_verified: true }));
+    res.writeHead(404).end('{}');
+  });
+  await new Promise<void>((ok) => google.listen(0, '127.0.0.1', ok));
+  const g = `http://127.0.0.1:${(google.address() as { port: number }).port}`;
+  const { createTariroServer, Store } = (await import(join(appDir, '../server/dist/index.js'))) as {
+    createTariroServer: (o: Record<string, unknown>) => { server: Server };
+    Store: new (file: string) => unknown;
+  };
+  const data = mkdtempSync(join(tmpdir(), 'tariro-google-e2e-'));
+  const { server } = createTariroServer({
+    store: new Store(join(data, 'db.sqlite')),
+    claude: async () => 'not set up',
+    auth: { google: { clientId: 'cid', clientSecret: 's', authorizeUrl: `${g}/authorize`, tokenUrl: `${g}/token`, apiUrl: `${g}/userinfo` } },
+  });
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  const address = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    // This Google account already has a Tariro account (finished once on the website).
+    const start = await fetch(`${address}/api/auth/google/start`, { redirect: 'manual' });
+    const back = await fetch(start.headers.get('location')!, { redirect: 'manual' });
+    const cb = await fetch(new URL(back.headers.get('location')!), { redirect: 'manual' });
+    const finish = /finish=([A-Za-z0-9_-]+)/.exec(cb.headers.get('location')!)![1];
+    const done = await fetch(`${address}/api/auth/finish`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ finish, name: 'desk_google', kind: 'student', dob: '2005-04-04' }) });
+    expect(done.status).toBe(201);
+    // The system browser, stood in for: it follows the sign-in to its end.
+    await app!.evaluate(({ shell }) => {
+      (shell as { openExternal: (u: string) => Promise<void> }).openExternal = async (u: string) => {
+        let url = u;
+        for (let i = 0; i < 5; i++) {
+          const r = await fetch(url, { redirect: 'manual' });
+          const to = r.headers.get('location');
+          if (!to) return;
+          url = new URL(to, url).toString();
+        }
+      };
+    });
+    await page.getByTestId('ol-open').click();
+    await page.getByTestId('ol-server-address').fill(address);
+    await page.getByTestId('ol-server-connect').click();
+    await page.getByTestId('ol-google').click();
+    await expect(page.getByTestId('ol-me')).toContainText('desk_google', { timeout: 20_000 });
+  } finally {
+    server.close();
+    google.close();
+    rmSync(data, { recursive: true, force: true });
+  }
+});

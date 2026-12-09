@@ -60,6 +60,14 @@ export class Bytes {
     readonly filename?: string,
   ) {}
 }
+/** A route's answer that sends the browser elsewhere (sign-in with Google or GitHub). */
+export class Redirect {
+  constructor(readonly location: string) {}
+}
+/** A route's answer that is a small HTML page of its own (the end of a sign-in from the app). */
+export class Html {
+  constructor(readonly html: string) {}
+}
 export type Handler = (ctx: HandlerContext) => Promise<[number, unknown]> | [number, unknown];
 export type Route = [string, RegExp, Handler];
 
@@ -277,6 +285,20 @@ export function createPartsServer(opts: ServerOptions): Server {
   ];
 
   const send = (res: ServerResponse, status: number, data: unknown) => {
+    if (data instanceof Redirect) {
+      res.writeHead(302, { Location: data.location, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+      return void res.end();
+    }
+    if (data instanceof Html) {
+      res.writeHead(status, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'no-referrer',
+        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+      });
+      return void res.end(data.html);
+    }
     if (data instanceof Bytes) {
       res.writeHead(status, {
         'Content-Type': data.type,

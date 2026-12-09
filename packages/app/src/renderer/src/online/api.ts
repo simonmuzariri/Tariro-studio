@@ -16,6 +16,7 @@ export interface Me {
   band: 'child' | 'teen' | 'adult';
   seat: boolean;
   school: { id: number; name: string; status: 'owner' | 'active' | 'pending'; approved: boolean } | null;
+  email?: string | null;
 }
 export interface ClassSummary {
   id: number;
@@ -59,8 +60,13 @@ interface State {
   reachable: boolean | undefined;
   me: Me | null;
   token: string | null;
+  /** The ways this server lets people sign in besides a username. */
+  providers: { google: boolean; github: boolean; reset: boolean };
+  /** A Google or GitHub sign-in the app is waiting on (in the system browser), if any. */
+  waiting: 'google' | 'github' | null;
 }
-let state: State = { available: undefined, mode: null, server: '', reachable: undefined, me: null, token: null };
+let state: State = { available: undefined, mode: null, server: '', reachable: undefined, me: null, token: null, providers: { google: false, github: false, reset: false }, waiting: null };
+let pollTimer: ReturnType<typeof setTimeout> | undefined;
 const listeners = new Set<() => void>();
 const set = (s: Partial<State>) => {
   state = { ...state, ...s };
@@ -179,9 +185,71 @@ export const online = {
     } catch {
       return set({ available: false });
     }
-    const token = localStorage.getItem(TOKEN_KEY);
-    set({ available: true, mode: 'here', token });
-    if (token) await online.refresh().catch(() => undefined);
+    set({ available: true, mode: 'here', token: localStorage.getItem(TOKEN_KEY) });
+    // Back from Google or GitHub: a one-time code in the address, swapped once for the session.
+    const code = new URLSearchParams(location.search).get('signin');
+    if (code) {
+      const q = new URLSearchParams(location.search);
+      q.delete('signin');
+      history.replaceState(null, '', `${location.pathname}${q.size ? `?${q}` : ''}${location.hash}`);
+      await api<{ token: string }>('POST', '/api/auth/exchange', { code }).then(
+        (r) => (localStorage.setItem(TOKEN_KEY, r.token), set({ token: r.token })),
+        () => undefined,
+      );
+    }
+    void online.loadProviders();
+    if (state.token) await online.refresh().catch(() => undefined);
+  },
+  async loadProviders(): Promise<void> {
+    const p = await api<{ google: boolean; github: boolean; reset: boolean }>('GET', '/api/auth/providers').catch(() => null);
+    if (p) set({ providers: { google: !!p.google, github: !!p.github, reset: !!p.reset } });
+  },
+  /**
+   * Sign in with Google or GitHub. In a browser the page goes there and comes back. The desktop and
+   * phone apps open the system browser and wait for the server to have the session for their flow id.
+   */
+  async signInWith(provider: 'google' | 'github'): Promise<void> {
+    if (state.mode === 'here') {
+      location.assign(`/api/auth/${provider}/start?return=${encodeURIComponent('/app/')}`);
+      return;
+    }
+    if (!state.server) throw new OnlineError(0, 'Give the address of your Tariro server first.');
+    online.cancelWaiting();
+    const flow = Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, '0')).join('');
+    const url = `${state.server}/api/auth/${provider}/start?flow=${flow}`;
+    const native = (window as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.();
+    // The desktop window hands new windows to the system browser; the phone's web view does the same with links that leave the app.
+    if (native) {
+      const a = document.createElement('a');
+      a.href = url;
+      a.target = '_blank';
+      a.rel = 'noopener';
+      a.click();
+    } else window.open(url, '_blank', 'noopener');
+    set({ waiting: provider });
+    const until = Date.now() + 10 * 60 * 1000;
+    const poll = async () => {
+      if (state.waiting !== provider) return;
+      if (Date.now() > until) return set({ waiting: null });
+      const r = await appApi<{ token?: string }>('POST', '/api/auth/poll', { flow }, {}).catch(() => ({}) as { token?: string });
+      if (state.waiting !== provider) return;
+      if (r.token) {
+        localStorage.setItem(TOKEN_KEY, r.token);
+        set({ token: r.token, waiting: null });
+        await online.refresh().catch(() => undefined);
+        return;
+      }
+      pollTimer = setTimeout(() => void poll(), 2000);
+    };
+    pollTimer = setTimeout(() => void poll(), 2000);
+  },
+  cancelWaiting(): void {
+    clearTimeout(pollTimer);
+    if (state.waiting) set({ waiting: null });
+  },
+  /** Ask for a link to choose a new password (accounts with an email; when the server can send one). */
+  async forgot(email: string): Promise<void> {
+    await api('POST', '/api/password/forgot', { email });
   },
   /** In the app: does the server at the address answer as Tariro Online? Signs back in if so. */
   async check(): Promise<boolean> {
@@ -191,6 +259,7 @@ export const online = {
       const h = await appApi<{ online?: boolean }>('GET', '/api/health', undefined, {});
       if (!h?.online) throw new OnlineError(0, 'That server is not a Tariro Online server.');
       set({ reachable: true });
+      void online.loadProviders();
     } catch {
       set({ reachable: false });
       return false;

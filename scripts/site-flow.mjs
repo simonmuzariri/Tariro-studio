@@ -104,6 +104,8 @@ await page.getByTestId('site-account-submit').click();
 check(/18 or over/.test((await errs()).join()), 'a 14-year-old educator is refused');
 await page.getByTestId('site-dob').fill('1988-05-01');
 await page.getByTestId('site-display').fill('Ms Dube');
+check(!(await page.$('[data-testid=site-providers]')), 'no Google or GitHub buttons on a server without their keys');
+await page.getByTestId('site-email').fill('Dube@Example.org');
 await page.getByTestId('site-account-submit').click();
 await page.getByTestId('site-signed-in').waitFor();
 check((await page.textContent('[data-testid=site-signed-in]')).includes('Ms Dube'), 'signed up as an educator');
@@ -123,10 +125,11 @@ await page.getByTestId('site-password').fill('wrong-password-1');
 await page.getByTestId('site-account-submit').click();
 await page.getByTestId('site-account-note').waitFor();
 check(/do not match/.test(await page.textContent('[data-testid=site-account-note]')), 'a wrong password says so');
+await page.getByTestId('site-name').fill('dube@example.org');
 await page.getByTestId('site-password').fill('a-good-password');
 await page.getByTestId('site-account-submit').click();
 await page.getByTestId('site-signed-in').waitFor();
-check(true, 'signed in again');
+check(true, 'signed in again, with the email instead of the username');
 // A taken name lands on the name field.
 await page.getByTestId('site-signout').click();
 await page.getByTestId('site-account-form').waitFor();
@@ -139,6 +142,13 @@ await page.getByTestId('site-dob').fill('1980-01-01');
 await page.getByTestId('site-account-submit').click();
 await page.waitForSelector('.field .err');
 check(/taken/.test((await errs()).join()), 'a taken username is shown at the name');
+// Forgotten password, on a server that cannot send email: it says whom to ask.
+await page.getByTestId('site-mode-in').click();
+await page.getByTestId('site-forgot').click();
+await page.getByTestId('site-forgot-email').fill('dube@example.org');
+await page.getByTestId('site-forgot-submit').click();
+await page.getByTestId('site-account-note').waitFor();
+check(/not set up/.test(await page.textContent('[data-testid=site-account-note]')), 'a reset without email set up says to ask the teacher or the server’s admin');
 
 // The shop.
 await page.goto(BASE + '/shop/robotics-kit');

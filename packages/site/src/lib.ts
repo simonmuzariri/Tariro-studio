@@ -4,7 +4,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 
 const routeListeners = new Set<() => void>();
 export function navigate(to: string): void {
-  if (to === location.pathname + location.hash) return;
+  if (to === location.pathname + location.search + location.hash) return;
   history.pushState(null, '', to);
   for (const fn of routeListeners) fn();
   const hash = to.split('#')[1];
@@ -48,14 +48,24 @@ export interface Me {
   seat: boolean;
   role: string;
   school: { name: string; status: string; approved: boolean } | null;
+  email?: string | null;
+}
+/** The ways this server lets people sign in besides a username (set up by whoever runs it). */
+export interface Providers {
+  google: boolean;
+  github: boolean;
+  email: boolean;
+  /** Can a forgotten password be reset with an emailed link? */
+  reset: boolean;
 }
 interface AuthState {
   checked: boolean;
   /** Is a Tariro server behind this site (accounts work)? */
   online: boolean;
   me: Me | null;
+  providers: Providers;
 }
-let auth: AuthState = { checked: false, online: false, me: null };
+let auth: AuthState = { checked: false, online: false, me: null, providers: { google: false, github: false, email: true, reset: false } };
 const authListeners = new Set<() => void>();
 const setAuth = (s: Partial<AuthState>) => {
   auth = { ...auth, ...s };
@@ -97,6 +107,10 @@ export const account = {
       return setAuth({ checked: true, online: false });
     }
     setAuth({ online: true });
+    await api<Providers>('GET', '/api/auth/providers').then(
+      (providers) => setAuth({ providers }),
+      () => undefined,
+    );
     if (localStorage.getItem(TOKEN_KEY)) {
       try {
         setAuth({ me: await api<Me>('GET', '/api/whoami') });
@@ -118,6 +132,18 @@ export const account = {
     localStorage.setItem(TOKEN_KEY, s.token);
     setAuth({ me: s.me });
     return s.me;
+  },
+  /** A session from Google or GitHub, a finished account or a reset: keep it and load who it is. */
+  async keepToken(token: string): Promise<Me> {
+    localStorage.setItem(TOKEN_KEY, token);
+    const me = await api<Me>('GET', '/api/whoami');
+    setAuth({ me });
+    return me;
+  },
+  /** The one-time code Google or GitHub sign-in left in the address. */
+  async exchange(code: string): Promise<Me> {
+    const s = await api<{ token: string }>('POST', '/api/auth/exchange', { code });
+    return account.keepToken(s.token);
   },
   async signOut(): Promise<void> {
     await api('DELETE', '/api/sessions').catch(() => undefined);
@@ -141,6 +167,7 @@ export function useAccount(): AuthState {
 /** The same rules the server checks, so mistakes show before sending. */
 export const NAME_RULE = /^[A-Za-z0-9_-]{3,32}$/;
 export const PASSWORD_MIN = 10;
+export const EMAIL_RULE = /^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/;
 export function yearsSince(iso: string, now = new Date()): number {
   const [y, m, d] = iso.split('-').map(Number) as [number, number, number];
   let age = now.getFullYear() - y;

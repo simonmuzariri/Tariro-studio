@@ -512,7 +512,10 @@ function createMainWindow(): BrowserWindow {
     if (!isTrustedSender(url)) event.preventDefault();
   });
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://')) void shell.openExternal(url);
+    // https links; and the Tariro Online server the learner chose, which may be plain http on a school
+    // network (its Google or GitHub sign-in starts there).
+    const online = onlineOrigin();
+    if (url.startsWith('https://') || (online && url.startsWith(`${online}/api/auth/`))) void shell.openExternal(url);
     return { action: 'deny' };
   });
 

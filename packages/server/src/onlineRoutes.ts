@@ -6,6 +6,8 @@ import type { Server } from 'node:http';
 import { askAgent, checkRequest, claudeFromEnv, type ClaudeClient } from './agent.js';
 import { Live } from './live.js';
 import { Online, PROJECT_MAX_BYTES, type Kind } from './online.js';
+import { authFromEnv, authRoutes, type AuthOptions } from './auth.js';
+import { mailerFromEnv } from './mail.js';
 import { Bytes, createPartsServer, type Route, type ServerOptions } from './server.js';
 import { StoreError, type Account } from './store.js';
 
@@ -19,6 +21,8 @@ const str = (v: unknown, max = 200) => String(v ?? '').slice(0, max);
 export interface OnlineOptions {
   /** The Claude client for the code agent; by default, the SDK with ANTHROPIC_API_KEY (or why it is not set up). */
   claude?: () => Promise<ClaudeClient | string>;
+  /** Google and GitHub sign-in and reset emails; by default from the environment (auth.ts, mail.ts). */
+  auth?: AuthOptions;
 }
 
 export function onlineRoutes(online: Online, live: Live, opts: OnlineOptions = {}): Route[] {
@@ -34,6 +38,7 @@ export function onlineRoutes(online: Online, live: Live, opts: OnlineOptions = {
         const a = await online.signUp({
           name: str(b['name'], 40),
           password: str(b['password'], 300),
+          email: b['email'] ? str(b['email'], 254) : undefined,
           kind: str(b['kind'], 20) as Kind,
           dob: b['dob'] ? str(b['dob'], 10) : undefined,
           display: b['display'] ? str(b['display'], 40) : undefined,
@@ -287,7 +292,8 @@ function moderatorOnly(me: Account | undefined): void {
 export function createTariroServer(opts: ServerOptions & OnlineOptions): { server: Server; online: Online; live: Live } {
   const online = new Online(opts.store);
   const live = new Live(online);
-  const server = createPartsServer({ ...opts, online: true, routes: [...onlineRoutes(online, live, opts), ...(opts.routes ?? [])] });
+  const auth = opts.auth ?? { ...authFromEnv(), ...(mailerFromEnv() ? { mailer: mailerFromEnv()! } : {}) };
+  const server = createPartsServer({ ...opts, online: true, routes: [...onlineRoutes(online, live, opts), ...authRoutes(online, auth), ...(opts.routes ?? [])] });
   live.attach(server);
   server.on('close', () => live.close());
   return { server, online, live };

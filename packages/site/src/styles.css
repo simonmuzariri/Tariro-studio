@@ -388,3 +388,13 @@ a.card:hover { color: inherit; box-shadow: 0 0 0 1px var(--hairline-strong), var
 /* Groups inside a page: Shop's kits, boards and add-ons; Download's requirements */
 .shop-group { padding: 16px 0 64px; }
 .group-title { margin-bottom: 20px; font-size: clamp(26px, 2.6vw, 34px); font-weight: 800; letter-spacing: -0.01em; }
+
+/* Sign in with Google or GitHub, above the username form */
+.providers { display: grid; gap: 10px; }
+.btn.provider { justify-content: center; gap: 12px; background: var(--surface); color: var(--text); box-shadow: 0 0 0 1px var(--hairline-strong); font-weight: 700; }
+.btn.provider:hover { background: var(--surface-2); color: var(--text); }
+.providers .small { font-size: 13px; text-align: center; }
+.or { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 14px; }
+.or::before, .or::after { content: ''; flex: 1; height: 1px; background: var(--hairline-strong); }
+.form-title { font-size: 24px; font-weight: 800; }
+.link-btn.forgot { justify-self: start; margin-top: -4px; font-size: 15px; }

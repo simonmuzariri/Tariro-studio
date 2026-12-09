@@ -38,6 +38,15 @@ export async function verifyPassword(password: string, stored: string): Promise<
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
 export const NAME_RULE = /^[a-z0-9_-]{3,32}$/i;
+/** An email address as accounts keep it: lower case, one @, a dot in the domain, no spaces. */
+export const EMAIL_RULE = /^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/;
+export const normaliseEmail = (e: string): string => e.trim().toLowerCase();
+/** How someone signs in besides a username: an email and password, Google or GitHub. */
+export type Provider = 'email' | 'google' | 'github';
+/** A password-reset link lasts an hour. */
+export const RESET_MS = 60 * 60 * 1000;
+/** Accounts made by Google or GitHub sign-in have no password: this hash never matches one. */
+const NO_PASSWORD = '!';
 export const PASSWORD_MIN = 10;
 /** A session lasts 30 days. */
 export const SESSION_MS = 30 * 24 * 3600 * 1000;
@@ -66,6 +75,13 @@ export class Store {
       CREATE TABLE IF NOT EXISTS reports (
         id INTEGER PRIMARY KEY, part_id TEXT NOT NULL, version TEXT NOT NULL, reporter_id INTEGER NOT NULL,
         reason TEXT NOT NULL, created TEXT NOT NULL, resolved INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS identities (
+        provider TEXT NOT NULL, subject TEXT NOT NULL, account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        email TEXT, created TEXT NOT NULL, PRIMARY KEY (provider, subject));
+      CREATE INDEX IF NOT EXISTS identities_email ON identities(email);
+      CREATE TABLE IF NOT EXISTS password_resets (
+        token_hash TEXT PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        expires TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS audit (
         id INTEGER PRIMARY KEY, at TEXT NOT NULL, actor_id INTEGER, action TEXT NOT NULL, target TEXT NOT NULL, detail TEXT);
     `);
@@ -79,11 +95,12 @@ export class Store {
 
   // ── accounts and sessions
 
-  async createAccount(name: string, password: string, role: Role = 'member'): Promise<Account> {
+  /** A new account. `password` null: it signs in only through Google or GitHub. */
+  async createAccount(name: string, password: string | null, role: Role = 'member'): Promise<Account> {
     if (!NAME_RULE.test(name)) throw new StoreError(400, 'A name is 3 to 32 letters, digits, - or _.');
-    if (password.length < PASSWORD_MIN || password.length > 200) throw new StoreError(400, `A password is at least ${PASSWORD_MIN} characters.`);
+    if (password !== null && (password.length < PASSWORD_MIN || password.length > 200)) throw new StoreError(400, `A password is at least ${PASSWORD_MIN} characters.`);
     if (this.accountByName(name)) throw new StoreError(409, 'That name is taken.');
-    const hash = await hashPassword(password);
+    const hash = password === null ? NO_PASSWORD : await hashPassword(password);
     this.db.prepare('INSERT INTO accounts (name, hash, role, created) VALUES (?, ?, ?, ?)').run(name, hash, role, this.iso());
     return this.accountByName(name)!;
   }
@@ -97,18 +114,80 @@ export class Store {
     return r && { ...r, suspended: !!r.suspended };
   }
 
-  /** Sign in: a new session token (shown once; only its hash is kept). */
-  async signIn(name: string, password: string): Promise<{ token: string; account: Account; expires: string }> {
-    const row = this.db.prepare('SELECT id, hash FROM accounts WHERE name = ?').get(name) as { id: number; hash: string } | undefined;
+  /** Sign in with a username, or an email address the account added, and the password: a new session token (shown once; only its hash is kept). */
+  async signIn(nameOrEmail: string, password: string): Promise<{ token: string; account: Account; expires: string }> {
+    const byEmail = nameOrEmail.includes('@');
+    const row = (
+      byEmail
+        ? this.db.prepare("SELECT a.id, a.hash FROM identities i JOIN accounts a ON a.id = i.account_id WHERE i.provider = 'email' AND i.subject = ?").get(normaliseEmail(nameOrEmail))
+        : this.db.prepare('SELECT id, hash FROM accounts WHERE name = ?').get(nameOrEmail)
+    ) as { id: number; hash: string } | undefined;
     // Without an account the check still runs on a made-up hash, so a wrong name takes as long as a wrong password.
     const ok = await verifyPassword(password, row?.hash ?? 'scrypt$32768$8$1$AAAAAAAAAAAAAAAAAAAAAA==$AAAA');
-    if (!row || !ok) throw new StoreError(401, 'That name and password do not match.');
-    const account = this.accountById(row.id)!;
+    if (!row || !ok) throw new StoreError(401, byEmail ? 'That email and password do not match.' : 'That name and password do not match.');
+    return this.newSession(row.id);
+  }
+
+  /** A session for an account whose owner proved who they are another way (Google, GitHub). */
+  newSession(accountId: number): { token: string; account: Account; expires: string } {
+    const account = this.accountById(accountId);
+    if (!account) throw new StoreError(404, 'No such account.');
     if (account.suspended) throw new StoreError(403, 'This account is suspended. Ask a moderator.');
     const token = randomBytes(32).toString('base64url');
     const expires = new Date(this.now().getTime() + SESSION_MS).toISOString();
-    this.db.prepare('INSERT INTO sessions (token_hash, account_id, created, expires) VALUES (?, ?, ?, ?)').run(sha256(token), row.id, this.iso(), expires);
+    this.db.prepare('INSERT INTO sessions (token_hash, account_id, created, expires) VALUES (?, ?, ?, ?)').run(sha256(token), accountId, this.iso(), expires);
     return { token, account, expires };
+  }
+
+  // ── other ways to sign in: an email address, Google, GitHub
+
+  /** Which account signs in this way (`subject`: the email for 'email', the provider's user id otherwise). */
+  identity(provider: Provider, subject: string): Account | undefined {
+    const r = this.db.prepare('SELECT account_id FROM identities WHERE provider = ? AND subject = ?').get(provider, provider === 'email' ? normaliseEmail(subject) : subject) as { account_id: number } | undefined;
+    return r ? this.accountById(r.account_id) : undefined;
+  }
+  /** Is this email already used by any account, whichever way it signs in? */
+  emailInUse(email: string): Provider | undefined {
+    const r = this.db.prepare('SELECT provider FROM identities WHERE email = ? LIMIT 1').get(normaliseEmail(email)) as { provider: Provider } | undefined;
+    return r?.provider;
+  }
+  addIdentity(account: Account, provider: Provider, subject: string, email: string | null): void {
+    const e = email ? normaliseEmail(email) : null;
+    if (provider === 'email' && (!e || !EMAIL_RULE.test(e))) throw new StoreError(400, 'Check the email address.');
+    try {
+      this.db.prepare('INSERT INTO identities (provider, subject, account_id, email, created) VALUES (?, ?, ?, ?, ?)').run(provider, provider === 'email' ? e : subject, account.id, e, this.iso());
+    } catch {
+      throw new StoreError(409, provider === 'email' ? 'An account already uses that email.' : 'That sign-in is already linked to an account.');
+    }
+  }
+  /** The email address an account signs in with, if it added one. */
+  emailOf(account: Account): string | null {
+    const r = this.db.prepare("SELECT email FROM identities WHERE account_id = ? AND email IS NOT NULL ORDER BY provider = 'email' DESC LIMIT 1").get(account.id) as { email: string } | undefined;
+    return r?.email ?? null;
+  }
+
+  /** A password-reset link's token for the account with this email and password sign-in, or nothing (the caller says the same either way). */
+  startReset(email: string): { token: string; account: Account; email: string } | undefined {
+    const e = normaliseEmail(email);
+    const a = this.identity('email', e);
+    if (!a || a.suspended) return undefined;
+    const token = randomBytes(32).toString('base64url');
+    this.db.prepare('DELETE FROM password_resets WHERE account_id = ? OR expires <= ?').run(a.id, this.iso());
+    this.db.prepare('INSERT INTO password_resets (token_hash, account_id, expires) VALUES (?, ?, ?)').run(sha256(token), a.id, new Date(this.now().getTime() + RESET_MS).toISOString());
+    this.log(a, 'reset-requested', `account:${a.name}`);
+    return { token, account: a, email: e };
+  }
+  /** Set a new password with a reset link's token (once, within the hour): every other session ends. */
+  async finishReset(token: string, password: string): Promise<Account> {
+    const r = this.db.prepare('SELECT account_id, expires FROM password_resets WHERE token_hash = ?').get(sha256(token)) as { account_id: number; expires: string } | undefined;
+    if (!r || r.expires <= this.iso()) throw new StoreError(400, 'This link has expired or was already used. Ask for a new one.');
+    if (password.length < PASSWORD_MIN || password.length > 200) throw new StoreError(400, `A password is at least ${PASSWORD_MIN} characters.`);
+    this.db.prepare('DELETE FROM password_resets WHERE account_id = ?').run(r.account_id);
+    this.db.prepare('UPDATE accounts SET hash = ? WHERE id = ?').run(await hashPassword(password), r.account_id);
+    this.db.prepare('DELETE FROM sessions WHERE account_id = ?').run(r.account_id);
+    const a = this.accountById(r.account_id)!;
+    this.log(a, 'reset-done', `account:${a.name}`);
+    return a;
   }
 
   /** The account a session token belongs to, while the session lasts and the account is not suspended. */
