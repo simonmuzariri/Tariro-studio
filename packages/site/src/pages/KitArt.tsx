@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { Product } from '../data/kits';
 
 /** Short silkscreen names for parts. */
@@ -42,6 +43,14 @@ const short = (item: string) => SHORT.find(([re]) => re.test(item))?.[1] ?? item
  * (there are no product photos yet) and in the site's own language. Replace with photos when there are.
  */
 export function KitArt({ product, large = false }: { product: Product; large?: boolean }) {
+  const [noPhoto, setNoPhoto] = useState(false);
+  if (product.photo && !noPhoto) {
+    return (
+      <div className="kit-art photo">
+        <img onError={() => setNoPhoto(true)} src={product.photo} alt={product.kind === 'kit' ? `${product.name}: everything in the box` : product.kind === 'board' ? `The ${product.name} board` : product.name} loading="lazy" decoding="async" />
+      </div>
+    );
+  }
   const parts = product.contents.map((c) => short(c.item)).filter((v, i, a) => a.indexOf(v) === i).slice(0, large ? 12 : 8);
   const cols = 4;
   const rows = Math.ceil(parts.length / cols);

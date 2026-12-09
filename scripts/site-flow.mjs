@@ -142,7 +142,7 @@ check(/taken/.test((await errs()).join()), 'a taken username is shown at the nam
 
 // The shop.
 await page.goto(BASE + '/shop/robotics-kit');
-check((await page.textContent('[data-testid=product-price]')) === 'Price to be set', 'prices are placeholders');
+check((await page.textContent('[data-testid=product-price]')) === '$120', 'the Robotics Kit costs $120');
 await page.getByTestId('add-to-cart').click();
 await page.getByTestId('add-to-cart').click();
 await page.goto(BASE + '/shop/iot-kit');
@@ -150,6 +150,7 @@ await page.getByTestId('add-to-cart').click();
 await page.goto(BASE + '/cart');
 check((await page.$$('[data-testid=cart-line]')).length === 2, 'two lines in the cart');
 check((await page.$$eval('[data-testid=qty-value]', (q) => q.map((x) => x.textContent))).join() === '2,1', 'quantities 2 and 1');
+check((await page.textContent('[data-testid=cart-total]')) === 'Total $290', 'the total is 2 × $120 + $50');
 await page.getByTestId('qty-minus').first().click();
 await page.getByTestId('cart-checkout').click();
 await page.waitForURL(/\/checkout$/);

@@ -1,5 +1,5 @@
 import boards from '../data/boards.json';
-import { CURRENCY, examplesFor, PRODUCTS, priceText, productById, type Product } from '../data/kits';
+import { CURRENCY, examplesFor, formatMoney, PRODUCTS, priceClass, priceText, productById, type Product } from '../data/kits';
 import { cart, useCart, useTitle } from '../lib';
 import { Link, Pin } from '../ui';
 import { KitArt } from './KitArt';
@@ -49,7 +49,7 @@ export function Shop() {
                 <p>{p.tagline}</p>
                 <div className="meta">
                   <span>{p.exampleKit ? `${examplesFor(p.exampleKit).length} example projects` : `For ${p.boards.map(boardName).join(', ')}`}</span>
-                  <span className="price tbd">{priceText(p)}</span>
+                  <span className={priceClass(p)}>{priceText(p)}</span>
                 </div>
               </Link>
             ))}
@@ -96,7 +96,7 @@ export function ProductPage({ id }: { id: string }) {
           <Pin code={p.kind === 'kit' ? 'KIT' : p.kind === 'board' ? 'MCU' : 'ADD'}>{p.kind === 'kit' ? 'Kit' : p.kind === 'board' ? 'Board' : 'Add-on'}</Pin>
           <h1 data-testid="product-name">{p.name}</h1>
           <p style={{ marginTop: 12, color: 'var(--text-2)', fontSize: 17 }}>{p.tagline}</p>
-          <p className="price tbd" style={{ marginTop: 16 }} data-testid="product-price">
+          <p className={`${priceClass(p)} big`} style={{ marginTop: 16 }} data-testid="product-price">
             {priceText(p)}
           </p>
           <div className="buy">
@@ -120,9 +120,11 @@ export function ProductPage({ id }: { id: string }) {
           </ul>
           <h2 style={{ fontSize: 20, marginTop: 32 }}>Programs it in Tariro Studio</h2>
           <p style={{ marginTop: 8, color: 'var(--text-2)' }}>{p.boards.map(boardName).join(', ')}</p>
-          <p className="note" style={{ marginTop: 24, fontSize: 14 }}>
-            Still to be confirmed before ordering opens: {p.confirm.join('; ')}.
-          </p>
+          {p.confirm.length > 0 && (
+            <p className="note" style={{ marginTop: 24, fontSize: 14 }}>
+              Still to be confirmed before ordering opens: {p.confirm.join('; ')}.
+            </p>
+          )}
         </div>
       </div>
     </main>
@@ -165,13 +167,13 @@ export function CartPage() {
                     <Link to={`/shop/${p.id}`}>{p.name}</Link>
                   </td>
                   <td>
-                    <span className="price tbd">{priceText(p)}</span>
+                    <span className={priceClass(p)}>{priceText(p)}</span>
                   </td>
                   <td>
                     <Qty value={qty} onChange={(n) => cart.set(p.id, n)} label={p.name} />
                   </td>
                   <td className="num">
-                    <span className="price tbd">{priceText(p, qty)}</span>
+                    <span className={priceClass(p)}>{priceText(p, qty)}</span>
                   </td>
                 </tr>
               ))}
@@ -183,7 +185,7 @@ export function CartPage() {
             </button>
             <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
               <span className={`price${total === null ? ' tbd' : ''}`} data-testid="cart-total">
-                {total === null ? 'Total: prices to be set' : `Total ${CURRENCY} ${total.toFixed(2)}`}
+                {total === null ? 'Total: some prices are still to be set' : `Total ${formatMoney(total)}`}
               </span>
               <Link to="/checkout" className="btn primary" data-testid="cart-checkout">
                 Check out
@@ -220,7 +222,7 @@ export function Checkout() {
                 <span>
                   <span className="mono muted">{qty}×</span> {p.name}
                 </span>
-                <span className="price tbd">{priceText(p, qty)}</span>
+                <span className={priceClass(p)}>{priceText(p, qty)}</span>
               </li>
             ))}
           </ul>

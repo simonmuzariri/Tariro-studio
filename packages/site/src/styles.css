@@ -335,7 +335,13 @@ a.card:hover { color: inherit; box-shadow: 0 0 0 1px var(--hairline-strong), var
 .page-head p { margin-top: 12px; color: var(--text-2); font-size: 17px; max-width: 42em; }
 .kit-art { display: grid; place-items: center; aspect-ratio: 16 / 10; border-radius: var(--r-md); background: var(--pcb); color: var(--pcb-ink); overflow: hidden; position: relative; }
 .kit-art svg { width: 100%; height: 100%; }
+.kit-art.photo { background: #fff; }
+.kit-art.photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+@media (max-width: 760px) { .grid-2 { grid-template-columns: 1fr; } }
 .price { font: 600 16px var(--mono); color: var(--text); font-variant-numeric: tabular-nums; }
+.price { font: 800 17px var(--font); color: var(--text); font-variant-numeric: tabular-nums; }
+.price.big { font-size: 32px; }
 .price.tbd { font: 500 14px var(--font); color: var(--muted); }
 .product { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); gap: 48px; padding: 24px 0 80px; }
 .product h1 { font-size: clamp(34px, 3.6vw, 48px); font-weight: 800; line-height: 1.05; letter-spacing: -0.02em; margin-top: 12px; }

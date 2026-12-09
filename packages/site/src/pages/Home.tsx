@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import examples from '../data/examples.json';
-import { PRODUCTS, priceText } from '../data/kits';
+import { PRODUCTS, priceClass, priceText } from '../data/kits';
 import { useTitle } from '../lib';
 import { Link, Pin } from '../ui';
 import { KitArt } from './KitArt';
@@ -227,7 +227,7 @@ export function Home() {
                 <p>{k.tagline}</p>
                 <div className="meta">
                   <span>{kitCount(k.exampleKit!)} examples</span>
-                  <span className="price tbd">{priceText(k)}</span>
+                  <span className={priceClass(k)}>{priceText(k)}</span>
                 </div>
               </Link>
             ))}
