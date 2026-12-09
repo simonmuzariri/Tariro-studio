@@ -486,7 +486,7 @@ function ClassPage({ me, id, onBack, onOpen, onClose }: { me: Me; id: number; on
           <span>
             Class code <b data-testid="ol-class-code">{c.code}</b>
           </span>
-          <small>Students enter it under Classes (or when they sign up). Link: {`${location.origin}/?class=${c.code}`}</small>
+          <small>Students enter it under Classes (or when they sign up). Link: {`${location.origin}${location.pathname}?class=${c.code}`}</small>
           <button type="button" className="btn small ghost" onClick={() => confirm('Make a new code? The old one stops working.') && void run(() => api('POST', `/api/classes/${id}/code`)).then(load)} data-testid="ol-new-code">
             <RotateCw className="icon sm" aria-hidden="true" /> New code
           </button>

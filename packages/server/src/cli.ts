@@ -9,7 +9,9 @@
  *   tariro-server set-password NAME         a new password for an account (it is signed out everywhere)
  *   tariro-server approve-school NAME [no]  approve (or unapprove) a school's account on Tariro Online
  *
- * TARIRO_WEB_ROOT, when set, is the web build (packages/app/out/web), served at / with the API beside it.
+ * TARIRO_WEB_ROOT, when set, is the web build of the app (packages/app/out/web): at /app/ when there is a
+ * site (TARIRO_SITE_ROOT, packages/site/dist, served at /), otherwise at /. TARIRO_DOWNLOADS is a folder
+ * of installers served at /downloads/.
  * ANTHROPIC_API_KEY, with @anthropic-ai/sdk installed beside the server, turns the code agent on.
  *
  * It listens on 127.0.0.1:8787 unless HOST and PORT say otherwise. Put it behind HTTPS (a reverse proxy
@@ -41,8 +43,12 @@ if (command === 'serve') {
   const port = Number(process.env['PORT'] ?? 8787);
   const host = process.env['HOST'] ?? '127.0.0.1';
   const webRoot = process.env['TARIRO_WEB_ROOT'];
-  const { server } = createTariroServer({ store, openSignup: process.env['TARIRO_PARTS_OPEN_SIGNUP'] !== '0', ...(webRoot ? { webRoot } : {}) });
-  server.listen(port, host, () => console.log(`Tariro server on http://${host}:${port} (data in ${dataDir}${webRoot ? `; web app from ${webRoot}` : ''})`));
+  const siteRoot = process.env['TARIRO_SITE_ROOT'];
+  const downloadsRoot = process.env['TARIRO_DOWNLOADS'];
+  const { server } = createTariroServer({ store, openSignup: process.env['TARIRO_PARTS_OPEN_SIGNUP'] !== '0', ...(webRoot ? { webRoot } : {}), ...(siteRoot ? { siteRoot } : {}), ...(downloadsRoot ? { downloadsRoot } : {}) });
+  server.listen(port, host, () =>
+    console.log(`Tariro server on http://${host}:${port} (data in ${dataDir}${siteRoot ? `; site from ${siteRoot}` : ''}${webRoot ? `; app from ${webRoot}${siteRoot ? ' at /app/' : ''}` : ''}${downloadsRoot ? `; downloads from ${downloadsRoot}` : ''})`),
+  );
   const stop = () => server.close(() => (store.close(), process.exit(0)));
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);

@@ -9,7 +9,8 @@
  * localhost or a phone). Sign-ins are limited to 5 failures per name and address in 15 minutes.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { createReadStream, statSync } from 'node:fs';
+import { createReadStream, readdirSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { extname, join, normalize, sep } from 'node:path';
 import { parseCustomPart, partProblems, publishManifest, publishStep, type CustomPart } from '@tariro-studio/core';
 import { newer, StoreError, type Account, type Role, type Store, type VersionRow } from './store.js';
@@ -29,8 +30,15 @@ export interface ServerOptions {
   online?: boolean;
   /** More routes (Tariro Online's), tried after the library's. */
   routes?: Route[];
-  /** Where the web build is (packages/app/out/web): served at /, so the browser app and the API share one origin. */
+  /**
+   * Where the web build of the app is (packages/app/out/web). With a site it is served at /app/;
+   * without one, at /. Either way the browser app and the API share one origin.
+   */
   webRoot?: string;
+  /** The public website (packages/site/dist), served at /. */
+  siteRoot?: string;
+  /** A folder of installers (AppImage, .deb, Windows zip, APK), served at /downloads/ and listed at /api/downloads. */
+  downloadsRoot?: string;
 }
 
 export interface HandlerContext {
@@ -89,6 +97,7 @@ export function createPartsServer(opts: ServerOptions): Server {
     r.status === 'approved' || (!!me && (me.role !== 'member' || store.partOwner(id)?.id === me.id));
 
   const routes: Route[] = [
+    ['GET', /^\/api\/downloads$/, () => [200, opts.downloadsRoot ? listDownloads(opts.downloadsRoot) : []]],
     ['GET', /^\/api\/health$/, () => [200, { ok: true, api: API_VERSION, signup: opts.openSignup !== false, online: !!opts.online }]],
 
     // ── accounts and sessions
@@ -328,7 +337,18 @@ export function createPartsServer(opts: ServerOptions): Server {
         const [status, data] = await handler({ req, params: m.slice(1), query: url.searchParams, me, token, body, raw });
         return send(res, status, data);
       }
-      if (opts.webRoot && req.method === 'GET' && !url.pathname.startsWith('/api/')) return serveStatic(opts.webRoot, url.pathname, res);
+      if ((req.method === 'GET' || req.method === 'HEAD') && !url.pathname.startsWith('/api/')) {
+        if (opts.downloadsRoot && url.pathname.startsWith('/downloads/')) return serveDownload(opts.downloadsRoot, url.pathname.slice('/downloads/'.length), req, res);
+        if (opts.siteRoot) {
+          // The app's page lives at /app/ (with files it loads relative to the page, such as Blockly's
+          // sounds, beside it); its own files (/assets/, /models/, /pyodide/…) keep their paths, and
+          // the site's are under /site-assets/, so the two never share a file name.
+          if (url.pathname === '/app') return redirect(res, `/app/${url.search}`);
+          if (opts.webRoot && url.pathname.startsWith('/app/')) return serveStatic([opts.webRoot], url.pathname.slice('/app'.length), res);
+          return serveStatic(opts.webRoot ? [opts.siteRoot, opts.webRoot] : [opts.siteRoot], url.pathname, res);
+        }
+        if (opts.webRoot) return serveStatic([opts.webRoot], url.pathname, res);
+      }
       send(res, 404, { error: 'Not found.' });
     } catch (e) {
       if (e instanceof StoreError) send(res, e.status, { error: e.message });
@@ -360,36 +380,146 @@ const TYPES: Record<string, string> = {
   '.zip': 'application/zip',
   '.tar': 'application/x-tar',
   '.data': 'application/octet-stream',
+  '.mp4': 'video/mp4',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.webm': 'video/webm',
+  '.woff': 'font/woff',
+  '.xml': 'application/xml',
 };
 
-/** The web build, with index.html for any path that is not a file (the app routes itself). */
-function serveStatic(root: string, pathname: string, res: ServerResponse): void {
+/**
+ * Static files: the first of `roots` that has the file serves it. A path with no file gets the first
+ * root's index.html (the page routes itself). Nothing outside the roots is ever served.
+ */
+function serveStatic(roots: string[], pathname: string, res: ServerResponse): void {
   let rel: string;
   try {
     rel = normalize(decodeURIComponent(pathname)).replace(/^([/\\])+/, '');
   } catch {
     rel = '';
   }
-  let file = join(root, rel);
-  if (!file.startsWith(normalize(root) + sep) && file !== normalize(root)) file = join(root, 'index.html');
-  let st = (() => {
+  let file: string | undefined;
+  let size = 0;
+  for (const root of roots) {
+    const candidate = join(root, rel);
+    if (!candidate.startsWith(normalize(root) + sep)) continue;
     try {
-      return statSync(file);
+      const st = statSync(candidate);
+      if (st.isFile()) {
+        file = candidate;
+        size = st.size;
+        break;
+      }
     } catch {
-      return undefined;
+      // Not in this root.
     }
-  })();
-  if (!st || st.isDirectory()) {
-    file = join(root, 'index.html');
-    st = statSync(file);
+  }
+  if (!file) {
+    file = join(roots[0]!, 'index.html');
+    size = statSync(file).size;
   }
   const html = file.endsWith('.html');
   res.writeHead(200, {
     'Content-Type': TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream',
-    'Content-Length': st.size,
+    'Content-Length': size,
     'X-Content-Type-Options': 'nosniff',
     'Cache-Control': html ? 'no-cache' : 'public, max-age=3600',
     ...(html ? { 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin', 'Permissions-Policy': 'camera=(self), microphone=(self), display-capture=(self)' } : {}),
   });
   createReadStream(file).pipe(res);
+}
+
+function redirect(res: ServerResponse, to: string): void {
+  res.writeHead(301, { Location: to });
+  res.end();
+}
+
+/** Installers people may download: files directly in the folder (links followed), with a known kind. */
+const DOWNLOAD_KINDS: Array<[RegExp, string, string]> = [
+  [/\.AppImage$/i, 'linux-appimage', 'application/vnd.appimage'],
+  [/\.deb$/i, 'linux-deb', 'application/vnd.debian.binary-package'],
+  [/\.zip$/i, 'windows-zip', 'application/zip'],
+  [/\.exe$/i, 'windows-exe', 'application/vnd.microsoft.portable-executable'],
+  [/\.apk$/i, 'android-apk', 'application/vnd.android.package-archive'],
+];
+const checksums = new Map<string, { mtime: number; size: number; sha256: string }>();
+function sha256Of(path: string, size: number, mtime: number): string | null {
+  const known = checksums.get(path);
+  if (known && known.mtime === mtime && known.size === size) return known.sha256;
+  // Worked out in the background the first time (an AppImage is a few hundred MB); listed once known.
+  if (!known || known.mtime !== mtime) {
+    checksums.set(path, { mtime, size, sha256: '' });
+    const h = createHash('sha256');
+    createReadStream(path)
+      .on('data', (c) => h.update(c))
+      .on('end', () => checksums.set(path, { mtime, size, sha256: h.digest('hex') }))
+      .on('error', () => checksums.delete(path));
+  }
+  return checksums.get(path)?.sha256 || null;
+}
+export function listDownloads(root: string): Array<{ file: string; kind: string; bytes: number; modified: string; sha256: string | null }> {
+  let names: string[];
+  try {
+    names = readdirSync(root);
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const file of names.sort()) {
+    const kind = DOWNLOAD_KINDS.find(([re]) => re.test(file));
+    if (!kind || file.startsWith('.')) continue;
+    try {
+      const st = statSync(join(root, file));
+      if (!st.isFile()) continue;
+      out.push({ file, kind: kind[1], bytes: st.size, modified: st.mtime.toISOString(), sha256: sha256Of(join(root, file), st.size, st.mtimeMs) });
+    } catch {
+      // A broken link is not listed.
+    }
+  }
+  return out;
+}
+
+function serveDownload(root: string, name: string, req: IncomingMessage, res: ServerResponse): void {
+  let file: string;
+  try {
+    file = decodeURIComponent(name);
+  } catch {
+    file = '';
+  }
+  const kind = DOWNLOAD_KINDS.find(([re]) => re.test(file));
+  // Only a plain file name from the folder: no paths.
+  if (!kind || !file || file.includes('/') || file.includes('\\') || file.startsWith('.')) {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    return void res.end('Not found.');
+  }
+  const path = join(root, file);
+  let st;
+  try {
+    st = statSync(path);
+  } catch {
+    st = undefined;
+  }
+  if (!st?.isFile()) {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    return void res.end('Not found.');
+  }
+  const headers = { 'Content-Type': kind[2], 'Content-Disposition': `attachment; filename="${file.replace(/[^\w .()-]/g, '_')}"`, 'Accept-Ranges': 'bytes', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'public, max-age=3600' };
+  // A resumed download asks for the rest of the file.
+  const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
+  if (range) {
+    const start = Number(range[1]);
+    const end = range[2] ? Math.min(Number(range[2]), st.size - 1) : st.size - 1;
+    if (start > end || start >= st.size) {
+      res.writeHead(416, { 'Content-Range': `bytes */${st.size}` });
+      return void res.end();
+    }
+    res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${st.size}`, 'Content-Length': end - start + 1 });
+    if (req.method === 'HEAD') return void res.end();
+    return void createReadStream(path, { start, end }).pipe(res);
+  }
+  res.writeHead(200, { ...headers, 'Content-Length': st.size });
+  if (req.method === 'HEAD') return void res.end();
+  createReadStream(path).pipe(res);
 }

@@ -2,14 +2,15 @@
   "name": "tariro-studio-monorepo",
   "private": true,
   "version": "0.1.0",
-  "description": "Tariro Studio \u2014 visual programming IDE for the Tariro robotics, electronics and IoT kits (Omorfo Tech Labs)",
+  "description": "Tariro Studio — visual programming IDE for the Tariro robotics, electronics and IoT kits (Omorfo Tech Labs)",
   "license": "UNLICENSED",
   "type": "module",
   "workspaces": [
     "packages/core",
     "packages/extensions",
     "packages/app",
-    "packages/server"
+    "packages/server",
+    "packages/site"
   ],
   "engines": {
     "node": ">=22"
@@ -24,7 +25,8 @@
     "package": "npm run build && npm run package -w @tariro-studio/app",
     "ci": "npm run lint && npm run typecheck && npm run test && npm run build",
     "test:compile": "vitest run --config vitest.compile.config.ts",
-    "firmware": "node scripts/build-firmware.mjs"
+    "firmware": "node scripts/build-firmware.mjs",
+    "build:site": "npm run build -w @tariro-studio/site"
   },
   "overrides": {
     "vite": "8.3.5"

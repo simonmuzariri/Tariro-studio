@@ -15,6 +15,9 @@
     },
     {
       "path": "packages/app/tsconfig.web.json"
+    },
+    {
+      "path": "packages/site"
     }
   ]
 }

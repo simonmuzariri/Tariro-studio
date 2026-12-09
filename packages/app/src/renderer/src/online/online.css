@@ -57,7 +57,7 @@ textarea.ol-input { height: auto; padding: 8px 10px; resize: vertical; width: 10
 .ol-posts p { margin: var(--s2) 0 0; white-space: pre-wrap; line-height: 1.5; }
 .ol-compose { display: flex; flex-direction: column; gap: var(--s2); align-items: stretch; }
 .ol-compose .btn { align-self: flex-end; }
-.title-btn.ol-title-btn.wide { width: auto; padding: 0 12px; font-weight: 600; font-size: var(--fs-sm); color: var(--title-text); }
+.title-btn.ol-title-btn.wide { width: auto; padding: 0 12px; font-weight: 600; font-size: var(--fs-sm); color: var(--title-text); white-space: nowrap; max-width: 30vw; overflow: hidden; text-overflow: ellipsis; }
 .title-btn.ol-title-btn.on { color: var(--brand); }
 
 /* The code agent */

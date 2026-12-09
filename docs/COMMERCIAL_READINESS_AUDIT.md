@@ -486,3 +486,97 @@ Nothing leaves this machine until you decide these.
   - installing from a fresh device;
   - the block search size.
 - **Not run:** real devices; any hosted instance of the library (none exists).
+
+## 10. The website (9 December 2026)
+
+A public website now sits in front of the web app. It is in `packages/site`, built with React and Vite in the app's look: Nunito, Tariro red, and section labels printed like a circuit board's silkscreen. The Tariro server serves it:
+
+| Address | What it serves |
+|---|---|
+| `/` | The site |
+| `/app/` | The app, unchanged; its own files keep their paths, and the site's live under `/site-assets/` |
+| `/downloads/` | The installers |
+
+The desktop and Android apps are not changed. Tariro Online (accounts, classes, live lessons, the code agent) is described in `docs/ONLINE_V1_DESIGN.md`.
+
+### What is on it
+
+- **Landing page.** Real screenshots captured from the running app (`scripts/site-screenshots.mjs`) and three of the demo videos, compressed to about 1.8 MB each. It covers:
+  - blocks and code;
+  - the 3D workbench and kits;
+  - the Part Creator;
+  - Stage;
+  - AI vision and Teach AI;
+  - drones;
+  - phones and desktop;
+  - classes for teachers.
+
+  Every claim was checked against the app. **Open Tariro Studio** goes to `/app/`.
+- **Sign up and sign in**, on the landing page and at `/account`. It uses the server's own accounts: the same scrypt hashes and sessions, and no new credential store.
+  - The form checks, before sending, the same rules the server applies: username format, at least 10 characters for the password, matching passwords, date of birth, educators 18 or over, a class code for under-13s, and a school name.
+  - The server's answers appear beside the field they concern (a taken name, a wrong class code).
+  - The token is shared with the app on the same origin, so `/app/` opens signed in.
+- **Documentation**, 13 pages: getting started, blocks and code, the workbench, the Part Creator, Stage, AI, Python, drones, kits and boards, wiring, uploading (desktop, Android over USB-OTG and Bluetooth LE, browser), classes and accounts, and troubleshooting.
+  - Troubleshooting follows the app's own checks in `core/src/diagnose.ts`.
+  - The example lists and the board table are generated from the app's definitions (`packages/site/scripts/data.mjs`), so they cannot drift.
+- **Shop:**
+  - the Starter, Robotics and IoT kits, with contents from the kit lists in `docs/IDE_DESIGN.md`;
+  - the three Omorfo boards;
+  - the Servo Mini Arm with its PCA9685 driver;
+  - product pages with contents and the kit's example projects, and a cart kept in the browser.
+
+  **Checkout stops at "Payment is coming soon"**: no card, address or other personal details are asked for, and nothing is sent anywhere.
+- **Downloads:**
+  - The page lists what the server's downloads folder holds, with sizes, build dates and SHA-256 checksums, which are worked out on the server.
+  - Downloads can resume, and only installer files are served.
+  - Locally, `scripts/site-downloads.mjs` links the existing builds into that folder: the Linux AppImage and .deb, and the Android test APK. Nothing is copied or uploaded.
+  - Windows shows "not ready yet" because no Windows build exists (see Phase 10).
+  - Install steps and system requirements are on the page. Only measured or certain figures are given: about 850 MB installed, WebGL 2, a USB data cable, Android 7.0 or later.
+
+### Decisions for you (shop, payments, fulfilment)
+
+Nothing here is live until these are made.
+
+1. **Prices and currency.** No price exists anywhere in the repository, so every product shows "Price to be set". Fill in `price` for each product and `CURRENCY` in `packages/site/src/data/kits.ts`:
+
+   | Product | Price | Also to confirm |
+   |---|---|---|
+   | Tariro Starter Kit | — | Which board is in the box (the examples use the Malkon One); breadboard, wires and cable |
+   | Tariro Robotics Kit | — | Whether the Tariro board is in the box; chassis, wheels, battery holder |
+   | Tariro IoT Kit | — | Tubing and power supply for the pump |
+   | Tariro board (Malkon SMRS) | — | Sold on its own? |
+   | Malkon One | — | Sold on its own? |
+   | Malkon ESP32 | — | Sold on its own? |
+   | Servo Mini Arm with PCA9685 | — | Whether it is sold; battery holder included |
+
+2. **A payment provider.** Choose one that pays out where Omorfo Tech Labs is registered, and that takes what schools and parents use there. Check each provider's current country list before choosing. Options to compare:
+   - mobile money and local cards through a local gateway (for example Paynow in Zimbabwe, for EcoCash, OneMoney and cards);
+   - a pan-African gateway (for example Flutterwave or Paystack);
+   - international card processors (Stripe, PayPal), where they support your country.
+
+   The site should never handle card numbers itself: use the provider's hosted checkout or payment page, so card data stays with the provider.
+3. **Ordering by invoice.** Schools often buy with a purchase order and pay by bank transfer. An "order request" form (school, contact, quantities) that emails or lists requests for Omorfo staff may come before online payment. It would collect adults' contact details, so it needs a privacy notice, and someone must read the requests.
+4. **Fulfilment.**
+   - where you deliver, and how (courier, post, collection);
+   - delivery prices and times;
+   - stock levels (the site has none);
+   - taxes (VAT) on the price;
+   - returns and faulty kits;
+   - who packs and ships;
+   - order confirmation messages (this needs email, which Tariro Online does not have yet).
+5. **Product photos.** The shop draws each product as a circuit board with its parts printed on it, because there are no photos yet. Replace these with real photos when you have them.
+6. **Hosting the downloads.** The AppImage is 337 MB, the .deb 273 MB and the APK 119 MB. Serving them from the same server as the site costs bandwidth; a file host or CDN in front of `/downloads/` may be cheaper. This is part of the hosting decision in §9.
+7. **The Android download** is a debug-signed test build. Publishing needs a release signing key, and a Play Store listing if you want one.
+8. **A Windows build:** the Phase 10 decision (toolchain download, Wine, signing).
+9. **Legal pages** for a public site with accounts: terms of use, a privacy notice (children's accounts), and the seller's details for the shop.
+
+### Files in this round
+
+- **New:**
+  - `packages/site/` (the site, its data script, screenshots and videos);
+  - `scripts/site-screenshots.mjs`, `scripts/site-downloads.mjs` and `scripts/site-flow.mjs`.
+- **Changed:**
+  - `packages/server/src/server.ts`: the site at `/`, the app at `/app/`, `/downloads/` and `/api/downloads`;
+  - `packages/server/src/cli.ts`: `TARIRO_SITE_ROOT` and `TARIRO_DOWNLOADS`;
+  - the app's `online/OnlinePanel.tsx` (class links follow the app's address) and `online/online.css` (Sign in no longer wraps on phones);
+  - the workspace's `package.json`, `package-lock.json` and `tsconfig.json`.
