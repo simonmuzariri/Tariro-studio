@@ -4,8 +4,8 @@ import examples from './examples.json';
  * The Tariro kits and boards, for the shop. Contents come from the kit lists in docs/IDE_DESIGN.md
  * (taken from the kit-contents images) and the board definitions in packages/core/src/boards.ts.
  *
- * Prices are in US dollars, set by Omorfo Tech Labs for the three kits and the Servo Mini Arm.
- * The boards sold on their own have no price yet (`price: null`), so they show "Price to be set".
+ * Prices are in US dollars, set by Omorfo Tech Labs. A product with `price: null` would show
+ * "Price to be set".
  */
 export const CURRENCY: string | null = 'USD';
 export interface Product {
@@ -129,8 +129,8 @@ export const PRODUCTS: Product[] = [
       { item: 'IR receiver, buzzer, RGB LED' },
       { item: 'ESP-01 socket' },
     ],
-    price: null,
-    confirm: ['Price', 'Sold on its own'],
+    price: 30,
+    confirm: [],
   },
   {
     id: 'malkon-one',
@@ -144,8 +144,8 @@ export const PRODUCTS: Product[] = [
       { item: 'IR receiver, buzzer, RGB LED' },
       { item: 'ESP-01 and nRF24L01 sockets' },
     ],
-    price: null,
-    confirm: ['Price', 'Sold on its own'],
+    price: 24,
+    confirm: [],
   },
   {
     id: 'malkon-esp32',
@@ -155,8 +155,8 @@ export const PRODUCTS: Product[] = [
     boards: ['malkon-esp32s3'],
     photo: '/kits/malkon-esp32.webp',
     contents: [{ item: 'ESP32-S3 with Wi-Fi and Bluetooth LE' }],
-    price: null,
-    confirm: ['Price', 'Sold on its own'],
+    price: 35,
+    confirm: [],
   },
   {
     id: 'servo-mini-arm',
