@@ -110,6 +110,9 @@ export class Online {
         id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, class_id INTEGER,
         at TEXT NOT NULL, question TEXT NOT NULL, answer TEXT NOT NULL, input_tokens INTEGER, output_tokens INTEGER);
     `);
+    // Added later: which board a project is for (the class gallery draws it). Older rows stay null.
+    const cols = this.db.prepare('PRAGMA table_info(projects)').all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === 'board')) this.db.exec('ALTER TABLE projects ADD COLUMN board TEXT');
   }
 
   private iso = () => this.now().toISOString();
@@ -439,16 +442,18 @@ export class Online {
   // ───────────────────────────── projects
 
   /** Read a .tsp and check it is a real project before keeping it (the same reader the app uses). */
-  private checkProject(bytes: Uint8Array): string {
+  private checkProject(bytes: Uint8Array): { name: string; board: string | null } {
     if (!bytes.length || bytes.length > PROJECT_MAX_BYTES) throw new StoreError(413, 'That project is too big to keep online (20 MB at most).');
     try {
-      return decodeProject(bytes).project.name;
+      const { project } = decodeProject(bytes);
+      const board = (project as { board?: unknown }).board;
+      return { name: project.name, board: typeof board === 'string' ? board.slice(0, 40) : null };
     } catch (e) {
       throw new StoreError(400, e instanceof Error ? e.message : 'That is not a Tariro Studio project.');
     }
   }
   saveProject(a: Account, bytes: Uint8Array, id?: number): { id: number; name: string; versions: number } {
-    const name = this.checkProject(bytes);
+    const { name, board } = this.checkProject(bytes);
     let pid = id;
     if (pid !== undefined) {
       const p = this.db.prepare('SELECT owner_id FROM projects WHERE id = ? AND deleted = 0').get(pid) as { owner_id: number } | undefined;
@@ -458,11 +463,11 @@ export class Online {
         if (!this.canOpen(a, pid)) throw new StoreError(404, 'No such project.');
         throw new StoreError(403, 'This project is someone else’s. Copy it to make it yours.');
       }
-      this.db.prepare('UPDATE projects SET name = ?, updated = ? WHERE id = ?').run(name, this.iso(), pid);
+      this.db.prepare('UPDATE projects SET name = ?, board = ?, updated = ? WHERE id = ?').run(name, board, this.iso(), pid);
     } else {
       const count = (this.db.prepare('SELECT COUNT(*) AS n FROM projects WHERE owner_id = ? AND deleted = 0').get(a.id) as { n: number }).n;
       if (count >= 500) throw new StoreError(409, 'You have 500 projects online. Delete some first.');
-      pid = Number(this.db.prepare('INSERT INTO projects (owner_id, name, created, updated) VALUES (?, ?, ?, ?)').run(a.id, name, this.iso(), this.iso()).lastInsertRowid);
+      pid = Number(this.db.prepare('INSERT INTO projects (owner_id, name, board, created, updated) VALUES (?, ?, ?, ?, ?)').run(a.id, name, board, this.iso(), this.iso()).lastInsertRowid);
     }
     this.db.prepare('INSERT INTO project_versions (project_id, data, bytes, saved) VALUES (?, ?, ?, ?)').run(pid, bytes, bytes.length, this.iso());
     // Keep the newest versions only.
@@ -530,10 +535,10 @@ export class Online {
     if (!role) throw new StoreError(404, 'No such class.');
     return this.db
       .prepare(
-        `SELECT p.id, p.name, g.shared, g.hidden, a.name AS owner, pr.display FROM class_gallery g JOIN projects p ON p.id = g.project_id JOIN accounts a ON a.id = p.owner_id
+        `SELECT p.id, p.name, p.board, g.shared, g.hidden, a.name AS owner, pr.display FROM class_gallery g JOIN projects p ON p.id = g.project_id JOIN accounts a ON a.id = p.owner_id
          LEFT JOIN profiles pr ON pr.account_id = a.id WHERE g.class_id = ? AND p.deleted = 0 ${role === 'teacher' ? '' : 'AND g.hidden = 0'} ORDER BY g.shared DESC`,
       )
-      .all(classId) as Array<{ id: number; name: string; shared: string; hidden: number; owner: string; display: string | null }>;
+      .all(classId) as Array<{ id: number; name: string; board: string | null; shared: string; hidden: number; owner: string; display: string | null }>;
   }
   /** Moderation in a class: hide a shared project (only teachers see it then), or show it again. */
   hideInGallery(a: Account, classId: number, projectId: number, hidden: boolean): void {

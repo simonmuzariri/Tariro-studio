@@ -480,6 +480,83 @@ function Projects({ me, project, onOpen }: { me: Me; project: Project; onOpen: (
 
 // ───────────────────────────── classes
 
+// ───────────────────────────── classes
+
+/** Initials on a muted colour picked from the name: the same person looks the same everywhere. */
+const AVATAR_TINTS = ['#c2410c', '#0f766e', '#7c3aed', '#b45309', '#1d4ed8', '#be123c', '#4d7c0f', '#0e7490'];
+function Avatar({ name, display, size = 32 }: { name: string; display: string; size?: number }) {
+  let h = 0;
+  for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const words = display.trim().split(/\s+/).filter(Boolean);
+  const initials = (words.length > 1 ? words[0]![0]! + words[words.length - 1]![0]! : display.slice(0, 2)).toUpperCase();
+  return (
+    <span className="ol-avatar" style={{ width: size, height: size, fontSize: size * 0.38, background: AVATAR_TINTS[h % AVATAR_TINTS.length] }} aria-hidden="true">
+      {initials}
+    </span>
+  );
+}
+
+/** The class code as keycaps, easy to read out to a room. */
+function Keycaps({ code, testid, small }: { code: string; testid?: string; small?: boolean }) {
+  return (
+    <span className={`ol-keycaps${small ? ' small' : ''}`} data-testid={testid} aria-label={`Class code ${code.split('').join(' ')}`}>
+      {code.split('').map((ch, i) => (
+        <kbd key={i}>{ch}</kbd>
+      ))}
+    </span>
+  );
+}
+
+/** The link that opens Tariro Studio with the class code filled in: on the Tariro server, never this app's own address. */
+function joinLink(code: string): string {
+  const { mode, server } = online.get();
+  return mode === 'app' ? `${server}/app/?class=${code}` : `${location.origin}${location.pathname}?class=${code}`;
+}
+
+/** A small drawing of the board a project is for, in the board's own colours. */
+const BOARD_LOOK: Record<string, { label: string; pcb: string; header: string }> = {
+  tariro: { label: 'MALKON SMRS', pcb: '#1b4f86', header: '#2b6cb0' },
+  'malkon-one': { label: 'MALKON 1', pcb: '#1f2226', header: '#d6342c' },
+  'malkon-esp32s3': { label: 'MALKON ESP32', pcb: '#1f2226', header: '#2b6cb0' },
+  'arduino-uno': { label: 'UNO', pcb: '#00777c', header: '#16181b' },
+  'arduino-nano': { label: 'NANO', pcb: '#00777c', header: '#16181b' },
+  'arduino-mega': { label: 'MEGA 2560', pcb: '#00777c', header: '#16181b' },
+  'esp32-s3-devkitc-1': { label: 'ESP32-S3', pcb: '#1f2226', header: '#16181b' },
+  pico: { label: 'PICO', pcb: '#1d6b3a', header: '#16181b' },
+};
+function BoardThumb({ board }: { board: string | null }) {
+  const look = (board && (BOARD_LOOK[board] ?? Object.entries(BOARD_LOOK).find(([k]) => board.startsWith(k))?.[1])) || null;
+  if (!look)
+    return (
+      <div className="ol-thumb none" aria-hidden="true">
+        <FolderOpen className="icon" />
+      </div>
+    );
+  return (
+    <div className="ol-thumb" aria-hidden="true">
+      <svg viewBox="0 0 160 100" preserveAspectRatio="xMidYMid meet">
+        <rect x="14" y="12" width="132" height="76" rx="6" fill={look.pcb} />
+        <rect x="14" y="12" width="132" height="76" rx="6" fill="none" stroke="rgb(255 255 255 / 0.18)" />
+        <rect x="34" y="16" width="96" height="7" rx="1.5" fill={look.header} />
+        <rect x="46" y="77" width="84" height="7" rx="1.5" fill={look.header} />
+        {Array.from({ length: 12 }, (_, i) => (
+          <circle key={`t${i}`} cx={38 + i * 8} cy="19.5" r="1.3" fill="#d6b25e" />
+        ))}
+        {Array.from({ length: 10 }, (_, i) => (
+          <circle key={`b${i}`} cx={50 + i * 8.2} cy="80.5" r="1.3" fill="#d6b25e" />
+        ))}
+        <rect x="68" y="36" width="44" height="24" rx="2" fill="#16181b" />
+        <rect x="22" y="34" width="18" height="14" rx="2" fill="#c9cdd3" />
+        <circle cx="24" cy="80" r="4" fill="rgb(0 0 0 / 0.35)" stroke="#d6b25e" strokeWidth="1.2" />
+        <circle cx="136" cy="22" r="4" fill="rgb(0 0 0 / 0.35)" stroke="#d6b25e" strokeWidth="1.2" />
+        <text x="90" y="70" textAnchor="middle" fill="rgb(255 255 255 / 0.85)" fontFamily="JetBrains Mono, ui-monospace, monospace" fontSize="7" letterSpacing="0.5">
+          {look.label}
+        </text>
+      </svg>
+    </div>
+  );
+}
+
 function Classes({ me, onClass }: { me: Me; onClass: (id: number) => void }) {
   const [list, setList] = useState<ClassSummary[] | null>(null);
   const [code, setCode] = useState(linkClassCode);
@@ -494,58 +571,87 @@ function Classes({ me, onClass }: { me: Me; onClass: (id: number) => void }) {
   }, []);
   return (
     <div className="ol-page" data-testid="ol-classes">
-      {me.kind === 'educator' && (
-        <form
-          className="ol-row"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void run(async () => {
-              const c = await api<{ id: number }>('POST', '/api/classes', { name });
-              setName('');
-              onClass(c.id);
-            });
-          }}
-        >
-          <input className="ol-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="New class name, e.g. Form 2 Robotics" maxLength={80} required data-testid="ol-new-class-name" />
-          <button type="submit" className="btn primary" data-testid="ol-new-class">
-            <Plus className="icon sm" aria-hidden="true" /> Create class
-          </button>
-        </form>
-      )}
-      {me.kind === 'student' && (
-        <form
-          className="ol-row"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void run(async () => {
-              const c = await api<{ id: number; name: string }>('POST', '/api/classes/join', { code });
-              setCode('');
-              load();
-              onClass(c.id);
-            });
-          }}
-        >
-          <input className="ol-input" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="Class code from your teacher" maxLength={12} required data-testid="ol-join-code" />
-          <button type="submit" className="btn primary" data-testid="ol-join">
-            Join class
-          </button>
-        </form>
-      )}
+      <header className="ol-section-head">
+        <div>
+          <h3>Classes</h3>
+          <p className="ol-muted">{me.kind === 'educator' ? 'Your classes: students, shared projects and live lessons' : 'The classes you are in, and what your class has shared'}</p>
+        </div>
+        {me.kind === 'educator' && (
+          <form
+            className="ol-inline-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void run(async () => {
+                const c = await api<{ id: number }>('POST', '/api/classes', { name });
+                setName('');
+                onClass(c.id);
+              });
+            }}
+          >
+            <input className="ol-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="New class, e.g. Form 2 Robotics" maxLength={80} required data-testid="ol-new-class-name" />
+            <button type="submit" className="btn primary" data-testid="ol-new-class">
+              <Plus className="icon sm" aria-hidden="true" /> Create class
+            </button>
+          </form>
+        )}
+        {me.kind === 'student' && (
+          <form
+            className="ol-inline-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void run(async () => {
+                const c = await api<{ id: number; name: string }>('POST', '/api/classes/join', { code });
+                setCode('');
+                load();
+                onClass(c.id);
+              });
+            }}
+          >
+            <input className="ol-input ol-code-input" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="Class code" aria-label="Class code from your teacher" maxLength={12} required data-testid="ol-join-code" />
+            <button type="submit" className="btn primary" data-testid="ol-join">
+              Join class
+            </button>
+          </form>
+        )}
+      </header>
       <Note note={note} />
-      {list && !list.length && <p className="ol-empty">{me.kind === 'educator' ? 'Create your first class above.' : 'You are not in a class yet.'}</p>}
-      <ul className="history-list" data-testid="ol-class-list">
+      {list && !list.length && (
+        <div className="ol-empty-card">
+          <GraduationCap className="icon" aria-hidden="true" />
+          <p>{me.kind === 'educator' ? 'No classes yet. Name your first one above: students join it with its code.' : 'You are not in a class yet. Enter the code your teacher gave you.'}</p>
+        </div>
+      )}
+      <ul className="ol-class-grid" data-testid="ol-class-list">
         {list?.map((c) => (
-          <li key={c.id} data-testid="ol-class">
-            <span>
-              <b>
-                {c.name} {c.live && <span className="ol-live-badge">Live now</span>}
-              </b>
-              <small>
-                {c.role === 'teacher' ? `${c.students} student${c.students === 1 ? '' : 's'}` : `teacher: ${c.owner}`}
-                {c.status === 'invited' ? ' · you are invited' : ''}
-              </small>
-            </span>
-            <span className="projects-actions">
+          <li key={c.id} className={`ol-class-card${c.live ? ' live' : ''}${c.status === 'invited' ? ' invited' : ''}`} data-testid="ol-class">
+            <div className="ol-class-top">
+              <span className="ol-class-tile" aria-hidden="true">
+                {c.name
+                  .split(/\s+/)
+                  .filter(Boolean)
+                  .slice(0, 2)
+                  .map((w) => w[0])
+                  .join('')
+                  .toUpperCase()}
+              </span>
+              <b className="ol-class-name">{c.name}</b>
+              {c.live && (
+                <span className="ol-live" title="A live lesson is on">
+                  <i aria-hidden="true" /> Live now
+                </span>
+              )}
+            </div>
+            <p className="ol-class-meta">
+              {c.role === 'teacher' ? (
+                <>
+                  <span className="ol-num">{c.students}</span> student{c.students === 1 ? '' : 's'}
+                </>
+              ) : (
+                <>Teacher: {c.owner}</>
+              )}
+              {c.status === 'invited' && <> · you are invited</>}
+            </p>
+            <div className="ol-class-actions">
               {c.status === 'invited' ? (
                 <>
                   <button type="button" className="btn small primary" onClick={() => void run(() => api('POST', `/api/classes/${c.id}/accept`)).then(load)} data-testid="ol-accept">
@@ -557,10 +663,10 @@ function Classes({ me, onClass }: { me: Me; onClass: (id: number) => void }) {
                 </>
               ) : (
                 <button type="button" className="btn small" onClick={() => onClass(c.id)} data-testid="ol-class-open">
-                  Open
+                  Open class
                 </button>
               )}
-            </span>
+            </div>
           </li>
         ))}
       </ul>
@@ -582,6 +688,7 @@ interface ClassView {
 interface GalleryItem {
   id: number;
   name: string;
+  board?: string | null;
   shared: string;
   hidden: number;
   owner: string;
@@ -591,12 +698,13 @@ interface GalleryItem {
 function ClassPage({ me, id, onBack, onOpen, onClose }: { me: Me; id: number; onBack: () => void; onOpen: (p: Project) => void; onClose: () => void }) {
   const [c, setC] = useState<ClassView | null>(null);
   const [sub, setSub] = useState<'roster' | 'gallery' | 'activity' | 'agent'>('roster');
-  const [gallery, setGallery] = useState<GalleryItem[]>([]);
+  const [gallery, setGallery] = useState<GalleryItem[] | null>(null);
   const [extra, setExtra] = useState<unknown>(null);
   const [invite, setInvite] = useState('');
   const [co, setCo] = useState('');
   const [seats, setSeats] = useState<Array<{ name: string; code: string; display: string }> | null>(null);
   const [seatNames, setSeatNames] = useState('');
+  const [copied, setCopied] = useState(false);
   const { note, run } = useNote();
   const load = useCallback(
     () =>
@@ -608,12 +716,15 @@ function ClassPage({ me, id, onBack, onOpen, onClose }: { me: Me; id: number; on
       }),
     [run, id],
   );
+  const loadGallery = useCallback(() => void api<GalleryItem[]>('GET', `/api/classes/${id}/gallery`).then(setGallery, () => undefined), [id]);
   useEffect(() => load(), [load]);
+  // The gallery's size is in the header, so it loads with the class.
+  useEffect(() => loadGallery(), [loadGallery]);
   useEffect(() => {
-    if (sub === 'gallery') void run(async () => setGallery(await api<GalleryItem[]>('GET', `/api/classes/${id}/gallery`)));
+    if (sub === 'gallery') loadGallery();
     if (sub === 'activity') void run(async () => setExtra(await api('GET', `/api/classes/${id}/activity`)));
     if (sub === 'agent') void run(async () => setExtra(await api('GET', `/api/classes/${id}/agent-log`)));
-  }, [sub, id, run]);
+  }, [sub, id, run, loadGallery]);
   if (!c)
     return (
       <div className="ol-page">
@@ -632,99 +743,179 @@ function ClassPage({ me, id, onBack, onOpen, onClose }: { me: Me; id: number; on
       }
       onOpen(decodeProject(await api<Uint8Array>('GET', `/api/projects/${g.id}`, undefined, { bytes: true })).project);
     });
+  const students = c.students?.filter((s) => s.status !== 'invited').length ?? 0;
+  const shared = gallery?.filter((g) => teacher || !g.hidden).length ?? 0;
+  const live = c.live.live;
+  const link = c.code ? joinLink(c.code) : '';
   return (
-    <div className="ol-page" data-testid="ol-class-page">
-      <div className="ol-row">
-        <button type="button" className="btn small ghost" onClick={onBack}>
+    <div className="ol-page ol-class-page" data-testid="ol-class-page">
+      <div className="ol-class-head">
+        <button type="button" className="link-btn ol-back" onClick={onBack}>
           <ArrowLeft className="icon sm" aria-hidden="true" /> Classes
         </button>
-        <h3 className="ol-title" data-testid="ol-class-name">
-          {c.name}
-        </h3>
-        <span className="ol-spacer" />
-        {teacher ? (
-          <button
-            type="button"
-            className="btn accent"
-            onClick={() => {
-              lesson.teach(id, c.name);
-              onClose();
-            }}
-            data-testid="ol-go-live"
-          >
-            <GraduationCap className="icon sm" aria-hidden="true" /> {c.live.live && c.live.by === me.name ? 'Back to the live class' : 'Go live'}
-          </button>
-        ) : (
-          c.live.live && (
+        <div className="ol-class-title">
+          <h3 className="ol-title" data-testid="ol-class-name">
+            {c.name}
+          </h3>
+          {teacher ? (
             <button
               type="button"
-              className="btn accent"
+              className="btn primary"
               onClick={() => {
-                lesson.watch(id, c.name);
+                lesson.teach(id, c.name);
                 onClose();
               }}
-              data-testid="ol-join-live"
+              data-testid="ol-go-live"
             >
-              Join the live class
+              <GraduationCap className="icon sm" aria-hidden="true" /> {live && c.live.by === me.name ? 'Back to the live class' : 'Go live'}
             </button>
-          )
-        )}
-      </div>
-      {!teacher && <p className="ol-lead">Teacher{c.teachers.length > 1 ? 's' : ''}: {c.teachers.map((t) => t.display).join(', ')}</p>}
-      {teacher && (
-        <div className="ol-code-card">
-          <span>
-            Class code <b data-testid="ol-class-code">{c.code}</b>
-          </span>
-          <small>Students enter it under Classes (or when they sign up). Link: {`${location.origin}${location.pathname}?class=${c.code}`}</small>
-          <button type="button" className="btn small ghost" onClick={() => confirm('Make a new code? The old one stops working.') && void run(() => api('POST', `/api/classes/${id}/code`)).then(load)} data-testid="ol-new-code">
-            <RotateCw className="icon sm" aria-hidden="true" /> New code
-          </button>
+          ) : (
+            live && (
+              <button
+                type="button"
+                className="btn primary"
+                onClick={() => {
+                  lesson.watch(id, c.name);
+                  onClose();
+                }}
+                data-testid="ol-join-live"
+              >
+                Join the live class
+              </button>
+            )
+          )}
         </div>
-      )}
+      </div>
+
+      {/* The class on its own circuit board: the code to read out, and how the class is doing. */}
+      <section className="ol-board" aria-label="About this class">
+        <div className="ol-board-main">
+          {teacher && c.code ? (
+            <>
+              <span className="ol-board-label">Class code</span>
+              <Keycaps code={c.code} testid="ol-class-code" />
+              <div className="ol-board-link">
+                <code title={link}>{link.replace(/^https?:\/\//, '')}</code>
+                <button
+                  type="button"
+                  className="btn small ol-on-board"
+                  onClick={() => void navigator.clipboard?.writeText(link).then(() => (setCopied(true), setTimeout(() => setCopied(false), 1600)))}
+                  data-testid="ol-copy-link"
+                >
+                  <Copy className="icon sm" aria-hidden="true" /> {copied ? 'Copied' : 'Copy link'}
+                </button>
+                <button type="button" className="btn small ol-on-board ghost" onClick={() => confirm('Make a new code? The old one stops working.') && void run(() => api('POST', `/api/classes/${id}/code`)).then(load)} data-testid="ol-new-code">
+                  <RotateCw className="icon sm" aria-hidden="true" /> New code
+                </button>
+              </div>
+              <span className="ol-board-hint">Students type the code under Classes, or open the link</span>
+            </>
+          ) : (
+            <>
+              <span className="ol-board-label">Teacher{c.teachers.length > 1 ? 's' : ''}</span>
+              <span className="ol-board-teachers">
+                {c.teachers.map((t) => (
+                  <span key={t.name} className="ol-board-teacher">
+                    <Avatar name={t.name} display={t.display} size={28} /> {t.display}
+                  </span>
+                ))}
+              </span>
+            </>
+          )}
+        </div>
+        <dl className="ol-board-stats">
+          {teacher && (
+            <div>
+              <dt>Students</dt>
+              <dd className="ol-num">{students}</dd>
+            </div>
+          )}
+          <div>
+            <dt>Projects shared</dt>
+            <dd className="ol-num">{shared}</dd>
+          </div>
+          <div>
+            <dt>Lesson</dt>
+            <dd className={live ? 'ol-board-live' : 'ol-board-idle'}>
+              {live ? (
+                <>
+                  <i aria-hidden="true" /> Live{c.live.watching ? `, ${c.live.watching} watching` : ''}
+                </>
+              ) : (
+                'Not live'
+              )}
+            </dd>
+          </div>
+        </dl>
+      </section>
+
       <Note note={note} />
-      <nav className="ol-subtabs">
-        {(teacher ? (['roster', 'gallery', 'activity', 'agent'] as const) : (['gallery'] as const)).map((s) => (
-          <button key={s} type="button" className={`ol-tab${sub === s || (!teacher && s === 'gallery') ? ' on' : ''}`} onClick={() => setSub(s)} data-testid={`ol-sub-${s}`}>
-            {{ roster: 'Students', gallery: 'Gallery', activity: 'Activity', agent: 'Code agent' }[s]}
-          </button>
-        ))}
-      </nav>
+      {teacher ? (
+        <nav className="ol-seg" aria-label="This class">
+          {(['roster', 'gallery', 'activity', 'agent'] as const).map((s) => (
+            <button key={s} type="button" className={sub === s ? 'on' : ''} aria-pressed={sub === s} onClick={() => setSub(s)} data-testid={`ol-sub-${s}`}>
+              {{ roster: 'Students', gallery: 'Gallery', activity: 'Activity', agent: 'Code agent' }[s]}
+              {s === 'roster' && <span className="ol-count">{students}</span>}
+              {s === 'gallery' && <span className="ol-count">{shared}</span>}
+            </button>
+          ))}
+        </nav>
+      ) : (
+        <h4 className="ol-subhead" data-testid="ol-sub-gallery">
+          Shared in this class
+        </h4>
+      )}
+
       {teacher && sub === 'roster' && (
         <>
-          <div className="ol-row wrap">
+          <div className="ol-add-students">
             <form
-              className="ol-row"
+              className="ol-add-card"
               onSubmit={(e) => {
                 e.preventDefault();
                 void run(() => api('POST', `/api/classes/${id}/invites`, { name: invite.trim() }), `Invited ${invite.trim()}. They accept under Classes.`).then(() => (setInvite(''), load()));
               }}
             >
-              <input className="ol-input" value={invite} onChange={(e) => setInvite(e.target.value)} placeholder="Student’s username" required data-testid="ol-invite-name" />
-              <button type="submit" className="btn" data-testid="ol-invite">
-                Invite
-              </button>
+              <b>Invite a student</b>
+              <small>For students who already have a Tariro account</small>
+              <div className="ol-inline-form">
+                <input className="ol-input" value={invite} onChange={(e) => setInvite(e.target.value)} placeholder="Their username" required data-testid="ol-invite-name" />
+                <button type="submit" className="btn" data-testid="ol-invite">
+                  Invite
+                </button>
+              </div>
             </form>
             <form
-              className="ol-row"
+              className="ol-add-card"
               onSubmit={(e) => {
                 e.preventDefault();
                 const names = seatNames.split(/\n|,/).map((s) => s.trim()).filter(Boolean);
-                void run(async () => setSeats(await api('POST', `/api/classes/${id}/seats`, { count: names.length || 1, names }))).then(load);
+                void run(async () => setSeats(await api('POST', `/api/classes/${id}/seats`, { count: names.length || 1, names }))).then(() => (setSeatNames(''), load()));
               }}
             >
-              <input className="ol-input" value={seatNames} onChange={(e) => setSeatNames(e.target.value)} placeholder="Seats: names, separated by commas" data-testid="ol-seat-names" />
-              <button type="submit" className="btn" data-testid="ol-make-seats">
-                Make seats
-              </button>
+              <b>Make class seats</b>
+              <small>For students without an account, under 13 or without email</small>
+              <div className="ol-inline-form">
+                <input className="ol-input" value={seatNames} onChange={(e) => setSeatNames(e.target.value)} placeholder="Tendai, Rufaro, Nyasha" aria-label="Names for the seats, separated by commas" data-testid="ol-seat-names" />
+                <button type="submit" className="btn" data-testid="ol-make-seats">
+                  Make seats
+                </button>
+              </div>
             </form>
           </div>
           {seats && (
             <div className="ol-seats" data-testid="ol-seats">
               <p>
-                <b>Hand these out now: the login codes are not shown again.</b> Each student signs in with the username and its code as the password.
+                <b>Hand these out now: the login codes are not shown again.</b> Each student signs in with the username, and the code as the password.
               </p>
               <table>
+                <thead>
+                  <tr>
+                    <th>Student</th>
+                    <th>Username</th>
+                    <th>Login code</th>
+                  </tr>
+                </thead>
                 <tbody>
                   {seats.map((s) => (
                     <tr key={s.name}>
@@ -744,18 +935,20 @@ function ClassPage({ me, id, onBack, onOpen, onClose }: { me: Me; id: number; on
               </button>
             </div>
           )}
-          <ul className="history-list" data-testid="ol-roster">
+          <ul className="ol-roster" data-testid="ol-roster">
             {c.students?.map((s) => (
-              <li key={s.name} data-testid="ol-student">
-                <span>
+              <li key={s.name} className={s.suspended ? 'suspended' : ''} data-testid="ol-student">
+                <Avatar name={s.name} display={s.display} />
+                <span className="ol-person">
                   <b>{s.display}</b>
-                  <small>
-                    {s.name} · {s.type === 'seat' ? 'class seat' : s.type === 'child' ? 'under 13' : 'account'}
-                    {s.status === 'invited' ? ' · invited' : ''}
-                    {s.suspended ? ' · suspended' : ''}
-                  </small>
+                  <code>{s.name}</code>
                 </span>
-                <span className="projects-actions">
+                <span className="ol-tags">
+                  <span className="ol-tag">{s.type === 'seat' ? 'Class seat' : s.type === 'child' ? 'Under 13' : 'Account'}</span>
+                  {s.status === 'invited' && <span className="ol-tag wait">Invited</span>}
+                  {s.suspended && <span className="ol-tag bad">Suspended</span>}
+                </span>
+                <span className="ol-row-actions">
                   {s.type !== 'account' && (
                     <>
                       <button
@@ -773,7 +966,7 @@ function ClassPage({ me, id, onBack, onOpen, onClose }: { me: Me; id: number; on
                       </button>
                     </>
                   )}
-                  <button type="button" className="btn small ghost" onClick={() => confirm(`Remove ${s.display} from ${c.name}?`) && act(s.name, 'remove', `${s.display} is no longer in this class.`)}>
+                  <button type="button" className="btn small ghost ol-remove" onClick={() => confirm(`Remove ${s.display} from ${c.name}?`) && act(s.name, 'remove', `${s.display} is no longer in this class.`)}>
                     Remove
                   </button>
                 </span>
@@ -781,56 +974,74 @@ function ClassPage({ me, id, onBack, onOpen, onClose }: { me: Me; id: number; on
             ))}
           </ul>
           {!c.students?.length && <p className="ol-empty">No students yet: give them the class code, invite them, or make seats.</p>}
-          <form
-            className="ol-row"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void run(() => api('POST', `/api/classes/${id}/teachers`, { name: co.trim() }), `${co.trim()} teaches this class too.`).then(() => setCo(''));
-            }}
-          >
-            <span className="ol-lead">Co-teachers: {c.teachers.map((t) => t.display).join(', ')}</span>
-            <input className="ol-input" value={co} onChange={(e) => setCo(e.target.value)} placeholder="Educator’s username" required />
-            <button type="submit" className="btn small">
-              Add co-teacher
-            </button>
-          </form>
+          <section className="ol-teachers">
+            <h4 className="ol-subhead">Teachers</h4>
+            <div className="ol-teacher-row">
+              {c.teachers.map((t) => (
+                <span key={t.name} className="ol-chip">
+                  <Avatar name={t.name} display={t.display} size={24} /> {t.display}
+                </span>
+              ))}
+              <form
+                className="ol-inline-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void run(() => api('POST', `/api/classes/${id}/teachers`, { name: co.trim() }), `${co.trim()} teaches this class too.`).then(() => (setCo(''), load()));
+                }}
+              >
+                <input className="ol-input" value={co} onChange={(e) => setCo(e.target.value)} placeholder="Educator’s username" aria-label="Add a co-teacher by username" required />
+                <button type="submit" className="btn small">
+                  Add co-teacher
+                </button>
+              </form>
+            </div>
+          </section>
         </>
       )}
       {sub === 'gallery' || !teacher ? (
-        <ul className="history-list" data-testid="ol-gallery">
-          {gallery.length === 0 && <p className="ol-empty">Nothing shared yet. Share a project from My projects.</p>}
-          {gallery.map((g) => (
-            <li key={g.id} className={g.hidden ? 'ol-hidden' : ''} data-testid="ol-gallery-item">
-              <span>
-                <b>{g.name}</b>
-                <small>
-                  by {g.display ?? g.owner} · {when(g.shared)}
-                  {g.hidden ? ' · hidden from students' : ''}
-                </small>
-              </span>
-              <span className="projects-actions">
-                <button type="button" className="btn small" onClick={() => openShared(g, false)} data-testid="ol-gallery-open">
-                  Open
-                </button>
-                {g.owner !== me.name && (
-                  <button type="button" className="btn small" onClick={() => openShared(g, true)} data-testid="ol-gallery-copy">
-                    <Copy className="icon sm" aria-hidden="true" /> Copy to mine
+        <>
+          {gallery && gallery.length === 0 && (
+            <div className="ol-empty-card">
+              <FolderOpen className="icon" aria-hidden="true" />
+              <p>Nothing shared yet. Share a project from My projects and it appears here for the class.</p>
+            </div>
+          )}
+          <ul className="ol-gallery" data-testid="ol-gallery">
+            {gallery?.map((g) => (
+              <li key={g.id} className={g.hidden ? 'ol-hidden' : ''} data-testid="ol-gallery-item">
+                <BoardThumb board={g.board ?? null} />
+                <div className="ol-gallery-body">
+                  <b className="ol-gallery-name">{g.name}</b>
+                  <span className="ol-gallery-by">
+                    <Avatar name={g.owner} display={g.display ?? g.owner} size={20} />
+                    {g.display ?? g.owner} · {when(g.shared)}
+                  </span>
+                  {g.hidden ? <span className="ol-tag wait">Hidden from students</span> : null}
+                </div>
+                <div className="ol-gallery-actions">
+                  <button type="button" className="btn small primary" onClick={() => openShared(g, false)} data-testid="ol-gallery-open">
+                    Open
                   </button>
-                )}
-                {teacher && (
-                  <button type="button" className="btn small ghost" onClick={() => void run(() => api('POST', `/api/classes/${id}/gallery/${g.id}`, { hidden: !g.hidden })).then(() => setSub('gallery')).then(() => api<GalleryItem[]>('GET', `/api/classes/${id}/gallery`).then(setGallery))}>
-                    {g.hidden ? 'Show' : 'Hide'}
-                  </button>
-                )}
-              </span>
-            </li>
-          ))}
-        </ul>
+                  {g.owner !== me.name && (
+                    <button type="button" className="btn small" onClick={() => openShared(g, true)} data-testid="ol-gallery-copy">
+                      <Copy className="icon sm" aria-hidden="true" /> Copy to mine
+                    </button>
+                  )}
+                  {teacher && (
+                    <button type="button" className="btn small ghost" onClick={() => void run(() => api('POST', `/api/classes/${id}/gallery/${g.id}`, { hidden: !g.hidden })).then(loadGallery)}>
+                      {g.hidden ? 'Show' : 'Hide'}
+                    </button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
       ) : null}
       {teacher && sub === 'activity' && <Activity data={extra as { projects: Array<{ id: number; name: string; at: string; who: string }>; posts: Array<{ id: number; body: string; at: string; who: string }> } | null} />}
       {teacher && sub === 'agent' && (
         <div className="ol-page">
-          <div className="ol-row">
+          <div className="ol-add-card ol-agent-settings">
             <label className="ol-check">
               <input type="checkbox" checked={c.agentEnabled} onChange={(e) => void run(() => api('POST', `/api/classes/${id}/settings`, { agentEnabled: e.target.checked })).then(load)} data-testid="ol-agent-enabled" />
               The code agent is on for this class
@@ -840,10 +1051,11 @@ function ClassPage({ me, id, onBack, onOpen, onClose }: { me: Me; id: number; on
               <input type="number" className="ol-input narrow" min={0} max={200} defaultValue={c.agentDaily} onBlur={(e) => void run(() => api('POST', `/api/classes/${id}/settings`, { agentDaily: Number(e.target.value) })).then(load)} data-testid="ol-agent-daily" />
             </label>
           </div>
-          <p className="ol-lead">What your students asked in the last 30 days (kept for you to review, then deleted).</p>
-          <ul className="history-list" data-testid="ol-agent-log">
+          <p className="ol-muted">What your students asked in the last 30 days, kept for you to review, then deleted</p>
+          <ul className="ol-log-list" data-testid="ol-agent-log">
             {((extra as Array<{ at: string; student: string; display: string | null; question: string; answer: string }> | null) ?? []).map((l, i) => (
               <li key={i} className="ol-log">
+                <Avatar name={l.student} display={l.display ?? l.student} size={28} />
                 <span>
                   <b>{l.display ?? l.student}</b> <small>{when(l.at)}</small>
                   <span className="ol-q">{l.question}</span>

@@ -85,12 +85,12 @@ try {
   await T.click('[data-testid=ol-tab-classes]');
   await T.click('[data-testid=ol-class-open]');
   await T.waitForSelector('[data-testid=ol-student]');
-  log('roster', await T.$$eval('[data-testid=ol-student] small', (a) => a.map((x) => x.textContent)));
+  log('roster', await T.$$eval('[data-testid=ol-student]', (a) => a.map((x) => x.querySelector('.ol-person')?.textContent + ' · ' + x.querySelector('.ol-tags')?.textContent)));
   // Go live.
   await T.click('[data-testid=ol-go-live]');
   await T.waitForSelector('[data-testid=live-bar] >> text=Live: Form 2 Robotics');
   // Student sees it and joins.
-  await S.waitForSelector('.ol-live-badge', { timeout: 20000 });
+  await S.waitForSelector('[data-testid=ol-class] .ol-live', { timeout: 20000 });
   await S.click('[data-testid=ol-class-open]');
   await S.click('[data-testid=ol-join-live]');
   await S.click('[data-testid=start-blocks]').catch(() => {});
