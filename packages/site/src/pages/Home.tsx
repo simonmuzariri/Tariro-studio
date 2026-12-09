@@ -1,3 +1,4 @@
+import { useRef, useState } from 'react';
 import examples from '../data/examples.json';
 import { PRODUCTS, priceText } from '../data/kits';
 import { useTitle } from '../lib';
@@ -20,34 +21,75 @@ function Shot({ src, alt, label, width, height }: { src: string; alt: string; la
   );
 }
 
+/** A video that shows its poster and one play button; pressing it plays the video with its controls. */
+function PlayVideo({ src, poster, label, length, className, width, height }: { src: string; poster: string; label: string; length: string; className?: string; width: number; height: number }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const play = () => {
+    setPlaying(true);
+    void ref.current?.play();
+  };
+  return (
+    <div className={`play-video${playing ? ' playing' : ''}${className ? ` ${className}` : ''}`}>
+      <video ref={ref} src={src} poster={poster} controls={playing} preload="none" playsInline width={width} height={height} aria-label={label} onPlay={() => setPlaying(true)} />
+      {!playing && (
+        <button type="button" className="play-btn" onClick={play} aria-label={`Play: ${label}`}>
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+            <path d="M8 5.5v13l10.5-6.5z" fill="currentColor" />
+          </svg>
+          <span>Play video</span>
+          <span className="len">{length}</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+const DEMOS: Array<{ id: string; title: string; caption: string; length: string }> = [
+  { id: 'arm', title: 'Robotic arm', caption: 'Four servos on a PCA9685 pick up a block and carry it across', length: '0:56' },
+  { id: 'recycling', title: 'AI recycling sorter', caption: 'Teach AI learns plastic, paper and metal from your pictures', length: '0:54' },
+  { id: 'irrigation', title: 'Automatic irrigation', caption: 'A soil sensor and a pump water the plant when it is dry', length: '1:01' },
+  { id: 'traffic', title: 'Traffic light', caption: 'Green, yellow, red, then red and yellow, like a real junction', length: '0:51' },
+];
+
 export function Home() {
   useTitle('');
   const kits = PRODUCTS.filter((p) => p.kind === 'kit');
   return (
     <main>
-      <section className="hero">
-        <div className="wrap">
-          <div className="enter">
-            <Pin code="D1">For learners 8 to 18 and their teachers</Pin>
-            <h1 style={{ marginTop: 16 }}>Program a robot, test it on a 3D bench, then send it to the real board</h1>
-            <p className="lead">
-              Tariro Studio is where you build with the Tariro kits: snap blocks together or write Arduino C++, wire the circuit on a breadboard on screen, watch it run, and upload the same program
-              when the board is plugged in. It works without the internet.
-            </p>
-            <div className="actions">
-              <a className="btn primary" href="/app/" data-testid="hero-open-app">
-                Open Tariro Studio
-              </a>
-              <Link to="/download" className="btn">
-                Download for desktop and Android
-              </Link>
-            </div>
-            <div className="facts">
-              <Pin code="A0">Blocks, C++, MicroPython, Python</Pin>
-              <Pin code="A1">{examples.length} example projects</Pin>
-            </div>
+      <section className="scene" aria-labelledby="hero-title">
+        <picture className="scene-img" aria-hidden="true">
+          <source media="(max-width: 700px)" srcSet="/hero-bench-phone.webp" />
+          <img src="/hero-bench.webp" srcSet="/hero-bench-960.webp 960w, /hero-bench.webp 1920w" sizes="100vw" alt="" width={1920} height={720} fetchPriority="high" />
+        </picture>
+        <div className="wrap scene-text enter">
+          <Pin code="D1">For learners 8 to 18 and their teachers</Pin>
+          <h1 id="hero-title">Program a robot, test it on a 3D bench, then send it to the real board</h1>
+          <div className="actions">
+            <a className="btn primary" href="/app/" data-testid="hero-open-app">
+              Open Tariro Studio
+            </a>
+            <Link to="/download" className="btn">
+              Download for desktop and Android
+            </Link>
           </div>
-          <Shot src="/shots/workbench-arm.webp" alt="The 3D workbench: a Malkon One board wired to a PCA9685 servo driver, a battery pack and the Servo Mini Arm, which is picking up an orange block" label="Servo Mini Arm on a PCA9685" width={1440} height={900} />
+        </div>
+        <p className="scene-caption" aria-hidden="true">
+          The Servo Mini Arm reaching for a block on Tariro Studio’s workbench
+        </p>
+      </section>
+
+      <section className="feature-video" aria-labelledby="pitch-title">
+        <div className="wrap">
+          <PlayVideo src="/media/demo-blink.mp4" poster="/media/demo-blink.webp" label="Demo: Tariro shows how to blink an LED, the first lesson" length="1:04" className="wide" width={1280} height={720} />
+          <h2 id="pitch-title" className="pitch">
+            Tariro Studio is where you build with the Tariro kits: snap blocks together or write Arduino C++, wire the circuit on screen, watch it run, and upload the same program when the board is plugged in
+          </h2>
+          <div className="facts">
+            <Pin code="A0">Blocks, C++, MicroPython, Python</Pin>
+            <Pin code="A1">{examples.length} example projects</Pin>
+            <Pin code="A2">Works without the internet</Pin>
+          </div>
         </div>
       </section>
 
@@ -81,34 +123,35 @@ export function Home() {
               <p>Put the board, a breadboard and parts on the bench, draw the wires, and press Run: LEDs light, motors turn and the arm moves as your program says. Build from blocks lays the circuit out for you.</p>
               <ul>
                 <li>The robot car with wheel encoders and an ultrasonic sensor, and walls to drive at</li>
-                <li>The Servo Mini Arm on a PCA9685 servo driver</li>
+                <li>The Servo Mini Arm on a PCA9685 servo driver, with a block to pick up</li>
                 <li>A multimeter, an oscilloscope and a logic view</li>
               </ul>
             </div>
-            <div className="video-solo" style={{ maxWidth: 360, justifySelf: 'center', width: '100%' }}>
-              <video src="/media/demo-arm.mp4" poster="/media/demo-arm.webp" controls preload="none" playsInline style={{ borderRadius: 12, width: '100%', background: '#000' }} aria-label="Demo: making the robot arm move" />
-            </div>
+            <Shot src="/shots/workbench-arm.webp" alt="The 3D workbench: a Malkon One board wired to a PCA9685 servo driver, a battery pack and the Servo Mini Arm, which is picking up an orange block" label="Servo Mini Arm on a PCA9685" width={1440} height={900} />
           </div>
 
-          <div className="feature">
-            <div className="feature-text">
+          <div className="trio">
+            <article className="tile">
+              <img src="/shots/part-creator.webp" alt="The Part Creator editing a sensor housing: a box with a round window, sizes and colours on the right" width={1440} height={900} loading="lazy" decoding="async" />
               <Pin code="D5">Part Creator</Pin>
               <h3>Make the part that is not in the box</h3>
               <p>Build a part from boxes, cylinders and imported models, give it pins and a behaviour, and put it on the bench. Share it through a parts library, where a moderator checks each version before others see it.</p>
-            </div>
-            <Shot src="/shots/part-creator.webp" alt="The Part Creator editing a sensor housing: a box with a round window, sizes and colours on the right" label="Part Creator" width={1440} height={900} />
-          </div>
-
-          <div className="feature flip">
-            <div className="feature-text">
+            </article>
+            <article className="tile">
+              <img src="/shots/stage.webp" alt="Stage mode: blocks for a sprite, and Tariro standing on a green hill" width={1440} height={900} loading="lazy" decoding="async" />
               <Pin code="D6">Stage</Pin>
               <h3>Games and stories that talk to the board</h3>
               <p>Sprites, backdrops and sounds, with the board’s blocks in the same toolbox, so a button on the breadboard can start the game and the game can light an LED.</p>
-            </div>
-            <Shot src="/shots/stage.webp" alt="Stage mode: blocks for a sprite, and Tariro standing on a green hill" label="Stage" width={1440} height={900} />
+            </article>
+            <article className="tile">
+              <img src="/shots/drone.webp" alt="Drone Studio: blocks for a square flight and the drone flying through a gate in the simulator" width={1440} height={900} loading="lazy" decoding="async" />
+              <Pin code="D8">Drones</Pin>
+              <h3>Fly a drone with blocks, in the simulator first</h3>
+              <p>Take off, fly, turn and land through gates in a 3D simulator, with a height limit, a fence and an emergency stop. Flights are recorded so you can play them back. A Tello tab is there for the real drone.</p>
+            </article>
           </div>
 
-          <div className="feature">
+          <div className="feature ai">
             <div className="feature-text">
               <Pin code="D7">AI vision and Teach AI</Pin>
               <h3>Teach the computer to see, then let the robot act on it</h3>
@@ -118,21 +161,6 @@ export function Home() {
                 <li>Pictures stay on the device</li>
               </ul>
             </div>
-            <div style={{ maxWidth: 360, justifySelf: 'center', width: '100%' }}>
-              <video src="/media/demo-recycling.mp4" poster="/media/demo-recycling.webp" controls preload="none" playsInline style={{ borderRadius: 12, width: '100%', background: '#000' }} aria-label="Demo: an AI recycling sorter" />
-            </div>
-          </div>
-
-          <div className="feature flip">
-            <div className="feature-text">
-              <Pin code="D8">Drones</Pin>
-              <h3>Fly a drone with blocks, in the simulator first</h3>
-              <p>Take off, fly, turn and land through gates in a 3D simulator, with a height limit, a fence and an emergency stop. Flights are recorded so you can play them back. A Tello tab is there for the real drone.</p>
-            </div>
-            <Shot src="/shots/drone.webp" alt="Drone Studio: blocks for a square flight and the drone flying through a gate in the simulator" label="Drones" width={1440} height={900} />
-          </div>
-
-          <div className="feature">
             <div className="feature-text">
               <Pin code="D9">Phones and desktop</Pin>
               <h3>The same projects on a laptop, a phone or a browser</h3>
@@ -142,9 +170,27 @@ export function Home() {
                 <li>Autosave and recovery after a crash</li>
               </ul>
             </div>
-            <div className="phone-frame">
-              <img src="/shots/phone-blocks.webp" alt="Tariro Studio on a phone: traffic light blocks with Blocks, Code, Upload and Run at the bottom" width={780} height={1688} loading="lazy" />
-            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="section demos" aria-labelledby="demos-title">
+        <div className="wrap">
+          <div className="section-head">
+            <Pin code="D10">Demos</Pin>
+            <h2 id="demos-title">Tariro builds four projects, about a minute each</h2>
+            <p>Every screen in these videos is the real app, from opening the example to the moment it runs on the bench.</p>
+          </div>
+          <div className="phones">
+            {DEMOS.map((d) => (
+              <figure key={d.id} className="phone">
+                <PlayVideo src={`/media/demo-${d.id}.mp4`} poster={`/media/demo-${d.id}.webp`} label={`Demo: ${d.title}`} length={d.length} width={540} height={960} />
+                <figcaption>
+                  <b>{d.title}</b>
+                  <span>{d.caption}</span>
+                </figcaption>
+              </figure>
+            ))}
           </div>
         </div>
       </section>
@@ -152,30 +198,25 @@ export function Home() {
       <section className="section" aria-labelledby="classes-title">
         <div className="wrap feature">
           <div className="feature-text">
-            <Pin code="D10">For teachers</Pin>
+            <Pin code="D11">For teachers</Pin>
             <h2 id="classes-title" style={{ marginTop: 12, fontSize: 32 }}>
               Classes, live lessons and your students’ work in one place
             </h2>
             <p>Create a class and give out its code. Students join from their own account, or with a seat you make for them. Go live and they watch your blocks change as you work, with your video and voice, and raise a hand when they are stuck.</p>
-            <ul>
-              <li>Projects saved online with their versions, which you can open</li>
-              <li>A class gallery, and a forum for 13 and over</li>
-              <li>Students under 13 join only through a class, with no email asked for</li>
-            </ul>
           </div>
-          <div style={{ maxWidth: 640, width: '100%' }}>
-            <video src="/media/demo-blink.mp4" poster="/media/demo-blink.webp" controls preload="none" playsInline style={{ borderRadius: 12, width: '100%', background: '#000', boxShadow: '0 0 0 1px var(--hairline)' }} aria-label="Demo: blink an LED, the first lesson" />
-            <p className="muted" style={{ fontSize: 14, marginTop: 8 }}>
-              The first lesson: blink an LED
-            </p>
-          </div>
+          <ul className="checks">
+            <li>Projects saved online with their versions, which you can open</li>
+            <li>A class gallery, and a forum for 13 and over</li>
+            <li>Students under 13 join only through a class, with no email asked for</li>
+            <li>Live lessons with your blocks, video and voice, and a raised hand</li>
+          </ul>
         </div>
       </section>
 
       <section className="section" aria-labelledby="kits-title">
         <div className="wrap">
           <div className="section-head">
-            <Pin code="D11">Kits</Pin>
+            <Pin code="D12">Kits</Pin>
             <h2 id="kits-title">The Tariro kits</h2>
             <p>Each kit’s parts are already in Tariro Studio, with example projects to start from.</p>
           </div>
@@ -198,7 +239,7 @@ export function Home() {
       <section className="section" id="account" aria-labelledby="account-title">
         <div className="wrap account">
           <div>
-            <Pin code="D12">Your account</Pin>
+            <Pin code="D13">Your account</Pin>
             <h2 id="account-title" style={{ marginTop: 12, fontSize: 32 }}>
               Sign up to keep projects online and join a class
             </h2>
