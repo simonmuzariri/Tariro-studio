@@ -58,6 +58,10 @@ export type LedColour = 'red' | 'yellow' | 'green' | 'blue' | 'white';
 const LED_VF: Record<LedColour, number> = { red: 1.8, yellow: 2.0, green: 2.1, blue: 3.0, white: 3.0 };
 /** Above this an ordinary 5 mm LED is being damaged. */
 const LED_MAX_MA = 30;
+/** A common through-hole resistor is rated a quarter of a watt. */
+const RESISTOR_MAX_W = 0.25;
+/** A current as people say it: "25 mA", "1.4 A", or past 10 A a short circuit (the solver's number means nothing there). */
+const currentText = (mA: number): string => (mA > 10_000 ? 'a short-circuit current' : mA >= 1000 ? `${(mA / 1000).toFixed(1)} A` : `${Math.round(mA)} mA`);
 const PIN_MAX_MA = 40;
 /**
  * A small yellow "TT" gear motor (130-size, 3–6 V) as a load: about 150 mA at 5 V while running
@@ -182,6 +186,10 @@ export interface PartState {
   lights?: [number, number, number];
   /** PCA9685: each channel's pulse width, µs (0 when off). */
   channels?: number[];
+  /** With Safety mode off: the part was pushed past its limit and burnt out. It stays broken until it is replaced. */
+  burnt?: boolean;
+  /** With Safety mode off: a battery short-circuited, getting hot. */
+  hot?: boolean;
   problem?: string;
 }
 
@@ -353,6 +361,13 @@ export class CircuitSimulator implements LiveBoard {
   private readonly colours = new Map<string, Rgb>();
   /** Milliseconds, for things that change with time (a slotted disc turning). The simulation sets it to its own clock. */
   clock: () => number = () => Date.now();
+  /**
+   * Safety mode (on by default): too much current is a warning and nothing breaks. Off: an LED or a
+   * resistor pushed past its limit burns out, as the real part would, and stays broken (no current,
+   * no light) until it is replaced with replaceBurnt(); a shorted battery gets hot.
+   */
+  private safety = true;
+  private readonly burnt = new Map<string, string>();
   private state: SimState;
   private listener: ((state: SimState) => void) | undefined;
 
@@ -648,6 +663,26 @@ export class CircuitSimulator implements LiveBoard {
     this.update();
   }
 
+  /** Safety mode on (warnings only) or off (parts burn out). Turning it on does not mend burnt parts. */
+  setSafety(on: boolean): void {
+    if (this.safety === on) return;
+    this.safety = on;
+    this.update();
+  }
+  getSafety(): boolean {
+    return this.safety;
+  }
+  /** The parts that burnt out, with why. */
+  burntParts(): Array<{ id: string; why: string }> {
+    return [...this.burnt].map(([id, why]) => ({ id, why }));
+  }
+  /** Put new parts in for the burnt ones. */
+  replaceBurnt(): void {
+    if (!this.burnt.size) return;
+    this.burnt.clear();
+    this.update();
+  }
+
   /** Back to power-on: every pin unused, buttons released. Switch and potentiometer positions stay. */
   reset(): void {
     this.drives.clear();
@@ -672,7 +707,8 @@ export class CircuitSimulator implements LiveBoard {
     for (const p of this.circuit.parts) {
       const input = this.inputs.get(p.id) ?? 0;
       // Practice faults (7f): a broken part passes no current; a shorted one joins its first two legs.
-      if (p.fault === 'open') continue;
+      // A part that burnt out (Safety mode off) is open too.
+      if (p.fault === 'open' || this.burnt.has(p.id)) continue;
       if (p.fault === 'short') {
         const legs = faultLegs(p);
         if (legs) els.push({ type: 'R', id: p.id, a: legs[0], b: legs[1], ohms: 0.05 });
@@ -871,18 +907,26 @@ export class CircuitSimulator implements LiveBoard {
     const mA = (id: string) => (sol.amps[id] ?? 0) * 1000;
 
     const parts: Record<string, PartState> = {};
+    /** Parts that burn out in this solve (Safety mode off); the circuit is solved again without them. */
+    const burnNow: Array<[string, string]> = [];
     for (const p of this.circuit.parts) {
       const input = this.inputs.get(p.id) ?? 0;
       let s: PartState;
       switch (p.kind) {
-        case 'resistor':
+        case 'resistor': {
           s = { volts: v(p.a) - v(p.b), milliamps: mA(p.id), level: 0 };
+          // A common resistor is rated ¼ W: more turns it hot, then open.
+          const watts = Math.abs(s.volts * s.milliamps) / 1000;
+          if (watts > RESISTOR_MAX_W && !this.safety && !this.burnt.has(p.id)) burnNow.push([p.id, `${p.label} burnt out: ${watts.toFixed(2)} W is more than a ${RESISTOR_MAX_W} W resistor takes.`]);
+          else if (watts > RESISTOR_MAX_W) s.problem = `${p.label}: ${watts.toFixed(2)} W is more than a ${RESISTOR_MAX_W} W resistor takes. It would get hot and burn out. Use a bigger resistance.`;
           break;
+        }
         case 'led': {
           const i = mA(p.id);
           // The eye is far from linear; a square root makes 2 mA look clearly lit, as it does in real life.
           s = { volts: v(p.anode) - v(p.cathode), milliamps: i, level: Math.min(Math.sqrt(Math.max(i, 0) / 20), 1) };
-          if (i > LED_MAX_MA) s.problem = `${p.label}: ${Math.round(i)} mA is too much and would damage it. It needs a resistor in series.`;
+          if (i > LED_MAX_MA && !this.safety && !this.burnt.has(p.id)) burnNow.push([p.id, `${p.label} burnt out: ${currentText(i)} went through it with no resistor to limit the current. Put a resistor (220 Ω) in series, then replace it.`]);
+          else if (i > LED_MAX_MA) s.problem = `${p.label}: ${currentText(i)} is too much and would damage it. It needs a resistor in series.`;
           break;
         }
         case 'button':
@@ -928,7 +972,8 @@ export class CircuitSimulator implements LiveBoard {
           const i = (['r', 'g', 'b'] as const).map((c) => mA(`${p.id}:${c}`));
           const rgb = i.map((x) => Math.min(Math.sqrt(Math.max(x, 0) / 20), 1)) as [number, number, number];
           s = { volts: Math.max(v(p.r), v(p.g), v(p.b)) - v(p.cathode), milliamps: i.reduce((a, b) => a + Math.max(b, 0), 0), level: Math.max(...rgb), rgb };
-          if (i.some((x) => x > LED_MAX_MA)) s.problem = `${p.label}: ${Math.round(Math.max(...i))} mA is too much for one colour and would damage it. Each colour leg needs its own resistor.`;
+          if (i.some((x) => x > LED_MAX_MA) && !this.safety && !this.burnt.has(p.id)) burnNow.push([p.id, `${p.label} burnt out: ${currentText(Math.max(...i))} through one colour. Each colour leg needs its own resistor; then replace it.`]);
+          else if (i.some((x) => x > LED_MAX_MA)) s.problem = `${p.label}: ${currentText(Math.max(...i))} is too much for one colour and would damage it. Each colour leg needs its own resistor.`;
           break;
         }
         case 'servo': {
@@ -1036,15 +1081,25 @@ export class CircuitSimulator implements LiveBoard {
           s = { volts: v(p.pos) - v(p.neg), milliamps: amps, level: 1 };
           // A pack of AA cells gives far more current than a 9 V battery before it is in trouble.
           const pack = p.volts !== undefined;
-          if (amps > (pack ? 4000 : 1000)) s.problem = `${p.label}: ${(amps / 1000).toFixed(1)} A flows: its + and − are joined (a short circuit). The battery gets hot and runs flat in minutes.`;
+          if (amps > (pack ? 4000 : 1000)) {
+            s.problem = `${p.label}: ${(amps / 1000).toFixed(1)} A flows: its + and − are joined (a short circuit). The battery gets hot and runs flat in minutes.`;
+            if (!this.safety) s.hot = true;
+          }
           else if (!pack && amps > 300) s.problem = `${p.label}: ${Math.round(amps)} mA is more than a 9 V battery gives for long; it sags and runs flat quickly.`;
           break;
         }
       }
+      const burntWhy = this.burnt.get(p.id);
+      if (burntWhy) s = { volts: s.volts, milliamps: 0, level: 0, burnt: true, problem: burntWhy, ...(s.rgb ? { rgb: [0, 0, 0] as [number, number, number] } : {}) };
       if (s.problem) problems.push(s.problem);
       // A faulty part (7f) does not light, sound or turn, whatever current a short carries through it.
       if (p.fault) s = { ...s, level: 0, ...(s.rgb ? { rgb: [0, 0, 0] as [number, number, number] } : {}) };
       parts[p.id] = s;
+    }
+
+    if (burnNow.length) {
+      for (const [id, why] of burnNow) this.burnt.set(id, why);
+      return this.compute();
     }
 
     const pins: Record<string, PinState> = {};

@@ -3378,3 +3378,82 @@ test('ONLINE GOOGLE: the desktop app signs in with Google in the system browser 
     rmSync(data, { recursive: true, force: true });
   }
 });
+
+test('BENCH TOOLS: Safety mode burns an LED with no resistor; room light, measure, notes, X-ray, schematic, parts to buy and a picture', async () => {
+  test.setTimeout(120_000);
+  const w = (id: string, from: string, to: string) => ({ id, from, to, colour: '#212121' });
+  // An LED straight across 5 V and GND (no resistor), and a light sensor.
+  const circuit = {
+    version: 1 as const,
+    board: true,
+    breadboard: true,
+    parts: [
+      { id: 'led-1', kind: 'led' as const, row: 0, col: 5, rotation: 0 as const, colour: 'red' as const },
+      { id: 'ldr-1', kind: 'ldr' as const, row: 0, col: 20, rotation: 0 as const },
+    ],
+    wires: [w('w1', 'pin:5V', 'bb:b5'), w('w2', 'pin:GND', 'bb:b6')],
+  };
+  const dir = mkdtempSync(join(tmpdir(), 'tariro-tools-'));
+  const file = join(dir, 'Tools.tsp');
+  writeFileSync(file, encodeProject({ ...newProject({ board: 'arduino-uno', workspace: { blocks: { languageVersion: 0, blocks: [] } }, appVersion: pkg.version, name: 'Bench tools' }), circuit }));
+  await stubDialog('open', file);
+  await page.getByTestId('file-menu').click();
+  await page.getByTestId('menu-open').click();
+  await expect(page.getByTestId('project-name')).toHaveValue('Bench tools');
+  await page.getByTestId('bench-toggle').click();
+  const canvas = page.getByTestId('bench-canvas');
+  await expect(canvas).toBeVisible({ timeout: 20_000 });
+
+  // Safety on (the default): a warning only. Off: the LED burns out and says why; on again and replaced, it is back.
+  await expect(page.getByTestId('bench-tool-safety')).toContainText('Safety on');
+  await expect(page.getByTestId('bench-burnt')).toHaveCount(0);
+  await page.getByTestId('bench-tool-safety').click();
+  await expect(page.getByTestId('bench-tool-safety')).toContainText('Safety off');
+  await expect(page.getByTestId('bench-burnt')).toContainText('burnt out');
+  await page.getByTestId('bench-tool-safety').click();
+  await page.getByTestId('bench-replace-burnt').click();
+  await expect(page.getByTestId('bench-burnt')).toHaveCount(0);
+
+  // The room: one light level for every light sensor.
+  await page.getByTestId('bench-tool-room').click();
+  await page.getByTestId('bench-room-light').fill('0.1');
+  await expect(page.getByTestId('bench-room')).toContainText('10 %');
+  await page.getByTestId('bench-tool-room').click();
+
+  // Measure: two clicks on the bench, a distance.
+  const box = (await canvas.boundingBox())!;
+  await page.getByTestId('bench-tool-measure').click();
+  await page.mouse.click(box.x + box.width * 0.4, box.y + box.height * 0.6);
+  await page.mouse.click(box.x + box.width * 0.6, box.y + box.height * 0.6);
+  await expect(page.getByTestId('bench-hint')).toContainText('mm between the two points');
+
+  // A note pinned to the bench, kept in the project.
+  await page.getByTestId('bench-tool-note').click();
+  await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.55);
+  await page.getByTestId('bench-note-text').fill('GND goes here');
+  await page.getByTestId('bench-note-add').click();
+  await expect(page.getByTestId('bench-note')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+
+  // X-ray and the schematic beside the bench.
+  await page.getByTestId('bench-xray').click();
+  await expect(page.getByTestId('bench-xray')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('bench-schematic-toggle').click();
+  await expect(page.getByTestId('bench-schematic')).toBeVisible();
+
+  // Build it for real: an LED and a light sensor are both in the IoT Kit; the Uno is bought on its own.
+  await page.getByTestId('bench-tool-shop').click();
+  await expect(page.getByTestId('bench-shop-item').filter({ hasText: 'LED' }).first()).toBeVisible();
+  await expect(page.getByTestId('bench-shop-kit').first()).toContainText('IoT Kit');
+  await expect(page.getByTestId('bench-shop')).toContainText('Not in a Tariro kit yet: Arduino Uno');
+  await page.keyboard.press('Escape');
+  await page.mouse.click(5, 5);
+
+  // A picture of the bench, saved where the learner chooses.
+  const png = join(dir, 'bench.png');
+  await stubDialog('save', png);
+  await page.getByTestId('bench-snapshot').click();
+  await expect.poll(() => existsSync(png)).toBe(true);
+  expect(readFileSync(png).subarray(1, 4).toString()).toBe('PNG');
+  rmSync(dir, { recursive: true, force: true });
+});

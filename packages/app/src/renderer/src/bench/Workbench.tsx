@@ -43,7 +43,15 @@ import {
   Maximize,
   Minimize,
   Component,
+  Ruler,
+  StickyNote,
+  Shield,
+  ShieldOff,
+  ShoppingCart,
+  Eye,
+  Camera,
 } from '../ui/icons';
+import { BurntBanner, NotesPanel, RoomPanel, SchematicPanel, ShoppingDialog } from './BenchExtras';
 import {
   type Obstacle,
   type Fixture,
@@ -317,6 +325,13 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
   // full screen is not allowed (a phone's web view). Esc, F or the button gives the room back.
   const benchRoot = useRef<HTMLDivElement>(null);
   const [fullScreen, setFullScreen] = useState(false);
+  // Tools from other benches: X-ray, the schematic beside the bench, measuring, notes, the room, parts to buy.
+  const [xray, setXray] = useState(false);
+  const [schematicOpen, setSchematicOpen] = useState(false);
+  const [roomOpen, setRoomOpen] = useState(false);
+  const [shopOpen, setShopOpen] = useState(false);
+  const [measurePts, setMeasurePts] = useState<Array<{ x: number; y: number; z: number }>>([]);
+  const [notePending, setNotePending] = useState<{ x: number; y: number; z: number } | null>(null);
   const toggleFullScreen = useCallback(() => {
     if (fullScreen || document.fullscreenElement) {
       setFullScreen(false);
@@ -459,6 +474,10 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
           pickArmPart: (id, part) => armPartPicked.current?.(part, id),
           plugServo: (armId, joint, pin) => plugRef.current(armId, joint, pin),
           pickLead: (kitId, lead) => leadPicked.current?.(kitId, lead),
+          pointAt: (what, p) => {
+            if (what === 'measure') setMeasurePts((pts) => (pts.length >= 2 ? [p] : [...pts, p]));
+            else setNotePending(p);
+          },
           endPlug: () => {
             setMode({ kind: 'select' });
             setNotice('Plug put down. Drag a servo onto the blue PCA9685 board to plug it in.');
@@ -488,6 +507,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
       // Test hook: where a hole or pin is on screen, so automated tests can click it in 3D.
       (window as unknown as { __tariroBench?: unknown }).__tariroBench = {
         screenOf: (id: string) => scene.current?.screenOf(id),
+        lights: () => scene.current?.lightLevels(),
         screenOfBoard: () => scene.current?.screenOfBoard(),
         legMarkers: () => scene.current?.legMarkerHoles(),
         partLegs: () => scene.current?.partLegHoles(),
@@ -555,6 +575,13 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
   useEffect(() => scene.current?.setSelection(selected), [selected, layout]);
   // Placing a probe takes over the bench until the point is chosen.
   useEffect(() => scene.current?.setMode(probeSlot ? { kind: 'probe' } : mode), [mode, probeSlot]);
+  // The measuring marks show only while the Measure tool is in use.
+  const shownPts = useMemo(() => (mode.kind === 'measure' ? measurePts : []), [mode.kind, measurePts]);
+  const measured = useMemo(() => (shownPts.length === 2 ? Math.hypot(shownPts[0]!.x - shownPts[1]!.x, shownPts[0]!.y - shownPts[1]!.y, shownPts[0]!.z - shownPts[1]!.z) : undefined), [shownPts]);
+  useEffect(() => void scene.current?.setMeasure(shownPts), [shownPts]);
+  useEffect(() => scene.current?.setNotes(layout?.notes ?? []), [layout?.notes]);
+  useEffect(() => scene.current?.setXray(xray), [xray]);
+  useEffect(() => scene.current?.setRoomLight(layout?.room?.light ?? 1), [layout?.room?.light]);
   useEffect(() => scene.current?.setSimulation(sim.state, sim.running));
 
   // A project opened (or a board chosen in the toolbar) with the board on the breadboard: move it aside,
@@ -1102,6 +1129,11 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
       else if (e.key === 'f' || e.key === 'F') toggleFullScreen();
       else if (e.key === 'Escape' && fullScreen) toggleFullScreen();
       else if (e.key === 'w' || e.key === 'W') setMode((m) => (m.kind === 'wire' ? { kind: 'select' } : { kind: 'wire', colour: wireColourRef.current }));
+      else if (e.key === 'm' || e.key === 'M') {
+        setMeasurePts([]);
+        setMode((m) => (m.kind === 'measure' ? { kind: 'select' } : { kind: 'measure' }));
+      }
+      else if (e.key === 'x' || e.key === 'X') setXray((x) => !x);
       else if (e.key === 'Escape') {
         setProbeSlot(null);
         setMode({ kind: 'select' });
@@ -1323,6 +1355,55 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
             ))}
           </div>
         )}
+        <button
+          type="button"
+          className={`bench-tool ${mode.kind === 'measure' ? 'active' : ''}`}
+          onClick={() => {
+            setMeasurePts([]);
+            setMode(mode.kind === 'measure' ? { kind: 'select' } : { kind: 'measure' });
+          }}
+          aria-pressed={mode.kind === 'measure'}
+          data-tip="Measure: click two points on the bench to see how far apart they are"
+          data-keys="M"
+          data-testid="bench-tool-measure"
+        >
+          <Ruler className="icon" aria-hidden="true" />
+          <span>Measure</span>
+        </button>
+        <button
+          type="button"
+          className={`bench-tool ${mode.kind === 'note' ? 'active' : ''}`}
+          onClick={() => {
+            setNotePending(null);
+            setMode(mode.kind === 'note' ? { kind: 'select' } : { kind: 'note' });
+          }}
+          aria-pressed={mode.kind === 'note'}
+          data-tip="Pin a note to the bench: a step, a hint, what goes where"
+          data-testid="bench-tool-note"
+        >
+          <StickyNote className="icon" aria-hidden="true" />
+          <span>Note</span>
+        </button>
+        <span className="bench-heading">This bench</span>
+        <button type="button" className={`bench-tool ${roomOpen ? 'active' : ''}`} onClick={() => setRoomOpen((o) => !o)} aria-pressed={roomOpen} data-tip="The room: how bright it is and how wet the soil is, for every sensor" data-testid="bench-tool-room">
+          <Sun className="icon" aria-hidden="true" />
+          <span>Room</span>
+        </button>
+        <button
+          type="button"
+          className={`bench-tool ${layout.safety === false ? 'active warn' : ''}`}
+          onClick={() => update({ ...live.current.layout, safety: live.current.layout.safety === false ? true : false })}
+          aria-pressed={layout.safety === false}
+          data-tip={layout.safety === false ? 'Safety mode is off: parts pushed too far burn out, as real ones do. Click to turn it on' : 'Safety mode is on: too much current is only a warning. Click to turn it off and let parts burn out'}
+          data-testid="bench-tool-safety"
+        >
+          {layout.safety === false ? <ShieldOff className="icon" aria-hidden="true" /> : <Shield className="icon" aria-hidden="true" />}
+          <span>{layout.safety === false ? 'Safety off' : 'Safety on'}</span>
+        </button>
+        <button type="button" className="bench-tool" onClick={() => setShopOpen(true)} data-tip="Build it for real: the parts on this bench, and the Tariro kits that have them" data-testid="bench-tool-shop">
+          <ShoppingCart className="icon" aria-hidden="true" />
+          <span>Build it for real</span>
+        </button>
       </aside>
       ) : (
         <button type="button" className="btn small bench-reopen left" onClick={() => setPartsOpen(true)} data-tip="Open the parts list" data-testid="bench-parts-open">
@@ -1417,6 +1498,26 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
               {label}
             </button>
           ))}
+          <span className="bench-view-sep" />
+          <button type="button" className={`btn small ghost icon-only${xray ? ' on' : ''}`} onClick={() => setXray((x) => !x)} aria-pressed={xray} aria-label="X-ray" data-tip="X-ray: see through parts and boards to the wires and holes behind them" data-keys="X" data-testid="bench-xray">
+            <Eye className="icon sm" />
+          </button>
+          <button type="button" className={`btn small ghost icon-only${schematicOpen ? ' on' : ''}`} onClick={() => setSchematicOpen((o) => !o)} aria-pressed={schematicOpen} aria-label="Schematic" data-tip="The schematic of this bench, beside it" data-testid="bench-schematic-toggle">
+            <CircuitBoard className="icon sm" />
+          </button>
+          <button
+            type="button"
+            className="btn small ghost icon-only"
+            onClick={() => {
+              const png = scene.current?.snapshot();
+              if (png) void window.studio.media.save('workbench.png', png).then((r) => r && 'path' in r && setNotice(`Picture saved: ${r.path}`));
+            }}
+            aria-label="Save a picture of the bench"
+            data-tip="Save a picture of the bench (PNG), for a worksheet or a report"
+            data-testid="bench-snapshot"
+          >
+            <Camera className="icon sm" />
+          </button>
         </div>
       )}
 
@@ -1451,6 +1552,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
         </button>
       )}
       <aside className="bench-props" aria-label="Properties" data-testid="bench-props" hidden={!propsOpen}>
+        {propsOpen && <BurntBanner sim={sim} inline />}
         <button type="button" className="btn ghost icon-only small bench-props-close" onClick={() => setPropsOpen(false)} aria-label="Close the details panel" data-tip="Close the details panel to see more of the bench" data-testid="bench-props-close">
           <X className="icon sm" />
         </button>
@@ -2082,6 +2184,40 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
           }}
         />
       )}
+      {!propsOpen && <BurntBanner sim={sim} />}
+      {roomOpen && (
+        <RoomPanel
+          room={layout.room}
+          onChange={(room) => {
+            const { room: _old, ...rest } = live.current.layout;
+            void _old;
+            update(room ? { ...rest, room } : rest);
+          }}
+          onClose={() => setRoomOpen(false)}
+        />
+      )}
+      {mode.kind === 'note' && (
+        <NotesPanel
+          notes={layout.notes ?? []}
+          pending={notePending}
+          onAdd={(text) => {
+            if (!notePending) return;
+            const l = live.current.layout;
+            const used = new Set((l.notes ?? []).map((n) => n.id));
+            let n = 1;
+            while (used.has(`note${n}`)) n++;
+            update({ ...l, notes: [...(l.notes ?? []), { id: `note${n}`, ...notePending, text }] });
+            setNotePending(null);
+          }}
+          onRemove={(id) => {
+            const l = live.current.layout;
+            update({ ...l, notes: (l.notes ?? []).filter((x) => x.id !== id) });
+          }}
+          onClose={() => setMode({ kind: 'select' })}
+        />
+      )}
+      {schematicOpen && <SchematicPanel sim={sim} board={board} onClose={() => setSchematicOpen(false)} />}
+      {shopOpen && <ShoppingDialog layout={layout} board={board} onClose={() => setShopOpen(false)} />}
       <p className="bench-hint" role="status" data-testid="bench-hint">
         {notice ??
           hover ??
@@ -2095,6 +2231,12 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
               ? 'Click the point to probe. Drag to look around; Esc cancels.'
               : mode.kind === 'wire'
               ? 'Click a hole or a board pin to start the wire, then click where it ends.'
+            : mode.kind === 'measure'
+              ? measured !== undefined
+                ? `${measured.toFixed(1)} mm between the two points (${(measured / 10).toFixed(1)} cm). Click again to measure something else.`
+                : 'Measure: click a point, then another. Esc stops measuring.'
+            : mode.kind === 'note'
+              ? 'Note: click the bench where the note goes, then write it.'
               : touchScreen()
                 ? 'Drag with one finger to look around; pinch to zoom, two fingers to slide.'
                 : 'Drag with the left button to look around, right button to slide, wheel to zoom.')}

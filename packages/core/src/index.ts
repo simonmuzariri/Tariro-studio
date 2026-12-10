@@ -35,6 +35,7 @@ export * from './upload/stk500.js';
 export * from './upload/runner.js';
 export * from './upload/micropython.js';
 export * from './sim/layout.js';
+export * from './sim/kits.js';
 export * from './sim/check.js';
 export * from './sim/schematic.js';
 export * from './diagnose.js';

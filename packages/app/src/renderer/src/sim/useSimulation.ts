@@ -84,6 +84,17 @@ export function useSimulation({ workspace, board, layout, log, onBlock, blocked,
   // does not reset switches and sliders.
   const circuitKey = JSON.stringify(circuit);
   const sim = useMemo(() => new CircuitSimulator(circuit, board), [circuitKey, board]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The bench's Safety mode (off: parts burn out) and its room (every light and soil sensor reads it).
+  const safety = layout?.safety !== false;
+  const roomLight = layout?.room?.light;
+  const roomSoil = layout?.room?.soil;
+  useEffect(() => sim.setSafety(safety), [sim, safety]);
+  useEffect(() => {
+    for (const p of sim.circuit.parts) {
+      if (p.kind === 'ldr' && roomLight !== undefined) sim.setInput(p.id, roomLight);
+      if (p.kind === 'soil-moisture' && roomSoil !== undefined) sim.setInput(p.id, roomSoil);
+    }
+  }, [sim, roomLight, roomSoil]);
   const [, repaint] = useState(0);
   const [running, setRunning] = useState(false);
   const [outcome, setOutcome] = useState<{ ok: boolean; message: string } | null>(null);

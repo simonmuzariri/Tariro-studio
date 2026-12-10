@@ -96,7 +96,7 @@ import { buildPartObject, type PartObject } from './customPartModel';
 import { fastenRotation } from './fasten';
 import { buildWorkbench } from './workbenchModel';
 
-export type BenchMode = { kind: 'select' } | { kind: 'place'; part: PlaceableKind } | { kind: 'wire'; colour: string } | { kind: 'probe' } | { kind: 'plug'; armId: string; joint: LeadName };
+export type BenchMode = { kind: 'select' } | { kind: 'place'; part: PlaceableKind } | { kind: 'wire'; colour: string } | { kind: 'probe' } | { kind: 'plug'; armId: string; joint: LeadName } | { kind: 'measure' } | { kind: 'note' };
 
 /** An instrument probe touching a connection point. */
 export interface Probe {
@@ -166,6 +166,8 @@ export interface BenchEvents {
   pickLead?(fixtureId: string, lead: LeadName): void;
   /** Plug mode: the learner clicked away from the PCA9685, putting the plug down. */
   endPlug?(): void;
+  /** Measure or note mode: the point on the bench the learner clicked (mm; y is the height of what is there). */
+  pointAt?(mode: 'measure' | 'note', p: { x: number; y: number; z: number }): void;
 }
 
 /** Which of the arm blocks' joints drives each of the Servo Mini Arm's servos (it has no wrist, joint 3). */
@@ -254,6 +256,13 @@ export class BenchScene {
   /** Rings on the holes a part's legs will go into, while it is placed or dragged. */
   private readonly legMarkers: THREE.Mesh[] = [];
   private keyLight: THREE.DirectionalLight | null = null;
+  private skyLight: THREE.HemisphereLight | null = null;
+  /** Measure tool: its marks, line and label. */
+  private readonly measureRoot = new THREE.Group();
+  /** Notes pinned to the bench. */
+  private readonly notesRoot = new THREE.Group();
+  private xray = false;
+  private markDown: { x: number; y: number; mode: 'measure' | 'note' } | null = null;
   private quality: BenchQuality = 'high';
   private readonly startMarker: THREE.Mesh;
   private readonly probesRoot = new THREE.Group();
@@ -375,7 +384,9 @@ export class BenchScene {
     pmrem.dispose();
 
     // Light: soft sky fill and one key light with shadows, like a desk lamp.
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x404858, 1.2));
+    const sky = new THREE.HemisphereLight(0xffffff, 0x404858, 1.2);
+    this.scene.add(sky);
+    this.skyLight = sky;
     const key = new THREE.DirectionalLight(0xffffff, 2.2);
     key.position.set(-80, 220, 140);
     key.castShadow = true;
@@ -399,7 +410,7 @@ export class BenchScene {
     this.carInner.add(this.boardPivot, this.carParts);
     this.carPivot.add(this.carInner);
     this.rebuildBreadboard();
-    this.scene.add(this.breadboardGroup, this.carPivot, this.partsRoot, this.wiresRoot, this.handlesRoot, this.fixturesRoot, this.fixtureWires, this.armCables, this.heldCable, this.channelNumbers);
+    this.scene.add(this.breadboardGroup, this.carPivot, this.partsRoot, this.wiresRoot, this.handlesRoot, this.fixturesRoot, this.fixtureWires, this.armCables, this.heldCable, this.channelNumbers, this.measureRoot, this.notesRoot);
     this.rebuildBoard();
 
     const ring = (colour: number) => {
@@ -504,15 +515,23 @@ export class BenchScene {
 
   setLayout(layout: CircuitLayout, force = false): void {
     // Only the obstacles or the kits changed (one was dragged, added or removed): move them, nothing else is rebuilt.
-    const { obstacles: _now, fixtures: _fNow, ...restNow } = layout;
-    const { obstacles: _before, fixtures: _fBefore, ...restBefore } = this.layout;
-    const onlyThose = JSON.stringify(restNow) === JSON.stringify(restBefore) && JSON.stringify([_now, _fNow]) !== JSON.stringify([_before, _fBefore]);
+    // Notes, the room and Safety mode are not shown by the models: changing only them rebuilds nothing.
+    const { obstacles: _now, fixtures: _fNow, notes: _nNow, room: _rNow, safety: _sNow, ...restNow } = layout;
+    const { obstacles: _before, fixtures: _fBefore, notes: _nBefore, room: _rBefore, safety: _sBefore, ...restBefore } = this.layout;
+    void [_nNow, _rNow, _sNow, _nBefore, _rBefore, _sBefore];
+    const same = JSON.stringify(restNow) === JSON.stringify(restBefore);
+    if (!force && this.built && same && JSON.stringify([_now, _fNow]) === JSON.stringify([_before, _fBefore])) {
+      this.layout = layout;
+      return;
+    }
+    const onlyThose = same && JSON.stringify([_now, _fNow]) !== JSON.stringify([_before, _fBefore]);
     if (!force && this.built && onlyThose) {
       this.layout = layout;
       for (const { mesh } of this.obstacles) this.partsRoot.remove(mesh);
       this.buildObstacles();
       this.syncFixtures();
       this.applySelection();
+      if (this.xray) this.applyXray();
       return;
     }
     this.built = true;
@@ -565,6 +584,7 @@ export class BenchScene {
     this.rebuildWires();
     this.applySelection();
     this.updateParts();
+    if (this.xray) this.applyXray();
   }
 
   /** A pump's hose runs to the plant pot on the bench (the first one), to water its soil. */
@@ -1217,6 +1237,202 @@ export class BenchScene {
     this.camera.position.copy(this.controls.target).add(dirs[preset].normalize().multiplyScalar(dist));
     this.controls.update();
     this.requestRender();
+  }
+
+  // ───────────────────────── measure, notes, X-ray, room, picture ─────────────────────────
+
+  /** The point on what is under the pointer (a part, the board, a kit), or on the table. */
+  private benchPoint(cx: number, cy: number): THREE.Vector3 | undefined {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    this.raycaster.setFromCamera(new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1), this.camera);
+    const roots = [this.partsRoot, this.carPivot, this.breadboardGroup, this.fixturesRoot, this.wiresRoot].filter((o) => o.visible);
+    const hit = this.raycaster.intersectObjects(roots, true).find((h) => (h.object as THREE.Mesh).isMesh);
+    if (hit) return hit.point.clone();
+    const p = new THREE.Vector3();
+    return this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), p) ? p : undefined;
+  }
+
+  /** A text label that always faces the camera, `height` mm tall. */
+  private label(text: string, opts: { height?: number; bg?: string; fg?: string } = {}): THREE.Sprite {
+    const font = 'bold 44px "Nunito Variable", system-ui, sans-serif';
+    const c = document.createElement('canvas');
+    const ctx = c.getContext('2d')!;
+    ctx.font = font;
+    const lines = text.split('\n').slice(0, 4);
+    const w = Math.ceil(Math.max(...lines.map((l) => ctx.measureText(l).width))) + 36;
+    const lineH = 54;
+    c.width = Math.min(w, 1400);
+    c.height = lines.length * lineH + 22;
+    ctx.font = font;
+    ctx.fillStyle = opts.bg ?? '#15181e';
+    ctx.beginPath();
+    ctx.roundRect(0, 0, c.width, c.height, 14);
+    ctx.fill();
+    ctx.fillStyle = opts.fg ?? '#ffffff';
+    ctx.textBaseline = 'top';
+    lines.forEach((l, i) => ctx.fillText(l, 18, 14 + i * lineH));
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+    const h = opts.height ?? 9;
+    sprite.scale.set((h * c.width) / c.height, h, 1);
+    sprite.renderOrder = 10;
+    return sprite;
+  }
+
+  private clearGroup(g: THREE.Group): void {
+    g.traverse((o) => {
+      const m = o as THREE.Mesh & THREE.Sprite;
+      m.geometry?.dispose();
+      const mat = m.material as THREE.Material & { map?: THREE.Texture };
+      mat?.map?.dispose();
+      mat?.dispose?.();
+    });
+    g.clear();
+  }
+
+  /** Measure tool: marks on the points clicked; between two, a line and its length in mm. */
+  setMeasure(points: Array<{ x: number; y: number; z: number }>): number | undefined {
+    this.clearGroup(this.measureRoot);
+    const red = new THREE.MeshBasicMaterial({ color: 0xe50914, depthTest: false });
+    for (const p of points) {
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(1.6, 16, 12), red);
+      dot.position.set(p.x, p.y, p.z);
+      dot.renderOrder = 9;
+      this.measureRoot.add(dot);
+    }
+    let mm: number | undefined;
+    if (points.length === 2) {
+      const [a, b] = points.map((p) => new THREE.Vector3(p.x, p.y, p.z)) as [THREE.Vector3, THREE.Vector3];
+      mm = a.distanceTo(b);
+      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a, b]), new THREE.LineBasicMaterial({ color: 0xe50914, depthTest: false }));
+      line.renderOrder = 9;
+      this.measureRoot.add(line);
+      const tag = this.label(`${mm.toFixed(1)} mm`, { bg: '#e50914' });
+      tag.position.copy(a.clone().add(b).multiplyScalar(0.5)).add(new THREE.Vector3(0, 8, 0));
+      this.measureRoot.add(tag);
+    }
+    this.requestRender();
+    return mm;
+  }
+
+  /** Notes pinned to the bench: a label on a thin post above its point. */
+  setNotes(notes: Array<{ id: string; x: number; y?: number; z: number; text: string }>, selected?: string | null): void {
+    this.clearGroup(this.notesRoot);
+    for (const n of notes) {
+      const y = n.y ?? 0;
+      const post = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(n.x, y, n.z), new THREE.Vector3(n.x, y + 26, n.z)]), new THREE.LineBasicMaterial({ color: 0x15181e, depthTest: false }));
+      post.renderOrder = 9;
+      const tag = this.label(n.text, n.id === selected ? { bg: '#e50914' } : { bg: '#fff7d6', fg: '#1d1a16' });
+      tag.center.set(0.5, 0);
+      tag.position.set(n.x, y + 26, n.z);
+      tag.userData['noteId'] = n.id;
+      this.notesRoot.add(post, tag);
+    }
+    this.requestRender();
+  }
+
+  /** X-ray: parts, the board and kits see-through, so wires and holes behind them show. */
+  setXray(on: boolean): void {
+    this.xray = on;
+    this.applyXray();
+    this.requestRender();
+  }
+  private applyXray(): void {
+    const roots = [this.partsRoot, this.carParts, this.boardRoot, this.fixturesRoot];
+    for (const root of roots)
+      root.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        const own = m.userData['xrayOrig'] as THREE.Material | THREE.Material[] | undefined;
+        if (this.xray && !own) {
+          m.userData['xrayOrig'] = m.material;
+          const see = (mat: THREE.Material) => {
+            const c = mat.clone();
+            c.transparent = true;
+            c.opacity = 0.22;
+            c.depthWrite = false;
+            return c;
+          };
+          m.material = Array.isArray(m.material) ? m.material.map(see) : see(m.material);
+        } else if (!this.xray && own) {
+          (Array.isArray(m.material) ? m.material : [m.material]).forEach((x) => x.dispose());
+          m.material = own;
+          delete m.userData['xrayOrig'];
+        }
+      });
+    this.wiresRoot.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) m.renderOrder = this.xray ? 5 : 0;
+    });
+  }
+  getXray(): boolean {
+    return this.xray;
+  }
+
+  /** The room's light (0 dark … 1 full): the lamps dim with it, as the light sensors read it. */
+  setRoomLight(light: number): void {
+    const l = Math.min(Math.max(light, 0), 1);
+    if (this.skyLight) this.skyLight.intensity = 0.08 + 1.12 * l;
+    if (this.keyLight) this.keyLight.intensity = 0.1 + 2.1 * l;
+    this.scene.environmentIntensity = 0.05 + 0.55 * l;
+    // Much of the bench (printed and textured surfaces) is not lit by the lamps: the view dims with the room too.
+    this.renderer.domElement.style.filter = l < 0.999 ? `brightness(${(0.3 + 0.7 * l).toFixed(2)})` : '';
+    this.requestRender();
+  }
+
+  /** The lamps' brightness now (for tests). */
+  lightLevels(): { sky: number; key: number; environment: number } {
+    return { sky: this.skyLight?.intensity ?? 0, key: this.keyLight?.intensity ?? 0, environment: this.scene.environmentIntensity };
+  }
+
+  /** A picture of the bench as it is now (PNG bytes). */
+  snapshot(): Uint8Array {
+    this.renderer.render(this.scene, this.camera);
+    const url = this.renderer.domElement.toDataURL('image/png');
+    const bin = atob(url.slice(url.indexOf(',') + 1));
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  /** Burnt parts look charred (Safety mode off). Materials are copied first: other parts share them. */
+  private showBurnt(v: PartView, burnt: boolean): void {
+    v.group.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const orig = m.userData['burnOrig'] as THREE.Material | undefined;
+      if (burnt && !orig && !Array.isArray(m.material)) {
+        m.userData['burnOrig'] = m.material;
+        const c = (m.material as THREE.MeshStandardMaterial).clone();
+        if (c.color) c.color.multiplyScalar(0.18).add(new THREE.Color(0x1a120c));
+        if (c.emissive) c.emissive.set(0x000000);
+        m.material = c;
+      } else if (!burnt && orig) {
+        (m.material as THREE.Material).dispose();
+        m.material = orig;
+        delete m.userData['burnOrig'];
+      }
+    });
+    let smoke = v.group.getObjectByName('burnt-smoke');
+    if (burnt && !smoke) {
+      smoke = new THREE.Group();
+      smoke.name = 'burnt-smoke';
+      const grey = new THREE.MeshBasicMaterial({ color: 0x6b6b6b, transparent: true, opacity: 0.35, depthWrite: false });
+      [
+        [0, 9, 0, 2.6],
+        [1.6, 13, 0.6, 3.2],
+        [-0.8, 17, -0.4, 3.8],
+      ].forEach(([x, y, z, r]) => {
+        const puff = new THREE.Mesh(new THREE.SphereGeometry(r!, 12, 10), grey);
+        puff.position.set(x!, y!, z!);
+        smoke!.add(puff);
+      });
+      v.group.add(smoke);
+    } else if (!burnt && smoke) {
+      v.group.remove(smoke);
+      this.disposeGroup(smoke);
+    }
   }
 
   /** A breadboard hole where the breadboard is now. */
@@ -2418,6 +2634,7 @@ export class BenchScene {
     for (const [id, v] of this.views) {
       const s = this.state?.parts[id];
       v.update(s, this.running);
+      this.showBurnt(v, !!s?.burnt);
       const kind = this.layout.parts.find((p) => p.id === id)?.kind;
       if ((kind === 'buzzer' || kind === 'dc-motor') && (s?.level ?? 0) !== 0) anim = true;
       if (kind === 'speed-sensor' && (s?.amount ?? 0) > 0) anim = true; // the disc turns
@@ -2785,6 +3002,11 @@ export class BenchScene {
 
   private onDown = (e: PointerEvent): void => {
     if (e.button !== 0) return;
+    if (this.mode.kind === 'measure' || this.mode.kind === 'note') {
+      // Decided on release, so dragging to look around does not drop a mark.
+      this.markDown = { x: e.clientX, y: e.clientY, mode: this.mode.kind };
+      return;
+    }
     if (this.mode.kind === 'plug') {
       // Push the servo's plug onto the channel clicked (a click elsewhere leaves it in the hand).
       const mode = this.mode;
@@ -3087,6 +3309,16 @@ export class BenchScene {
 
   private onUp = (e: PointerEvent): void => {
     this.controls.enabled = true;
+    if (this.markDown) {
+      const d = this.markDown;
+      this.markDown = null;
+      // A click (not a drag to look around) drops a measuring mark or a note there.
+      if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 5) {
+        const p = this.benchPoint(e.clientX, e.clientY);
+        if (p) this.events.pointAt?.(d.mode, { x: Math.round(p.x * 10) / 10, y: Math.round(Math.max(p.y, 0) * 10) / 10, z: Math.round(p.z * 10) / 10 });
+      }
+      return;
+    }
     if (this.cableDrag) {
       const d = this.cableDrag;
       this.cableDrag = null;

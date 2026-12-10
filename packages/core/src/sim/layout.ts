@@ -334,6 +334,14 @@ export function parseFixtureConn(id: string): { fixtureId: string; pin: string }
 export const BATTERY_PACK_OPEN_VOLTS = 6.4;
 const BATTERY_PACK_OHMS = 0.6;
 
+export const BenchNoteSchema = z.object({
+  id: z.string().regex(/^note\d{1,6}$/),
+  x: z.number().min(-3000).max(3000),
+  z: z.number().min(-3000).max(3000),
+  /** Height above the table, mm: a note on a part sits on top of it. */
+  y: z.number().min(0).max(1000).optional(),
+  text: z.string().min(1).max(200),
+});
 export const CircuitLayoutSchema = z.object({
   version: z.literal(1),
   /**
@@ -361,7 +369,17 @@ export const CircuitLayoutSchema = z.object({
    * any computer, with or without the learner's library.
    */
   customParts: z.array(CustomPartSchema).max(16).optional(),
+  /** Notes pinned to the bench (a teacher's "GND goes here"), at a point on the table, mm. */
+  notes: z.array(BenchNoteSchema).max(40).optional(),
+  /**
+   * The room the bench is in: how bright it is (0 dark … 1 full sun) and how wet the soil in the pot is
+   * (0 … 1). Every light sensor and soil sensor on the bench reads it. Missing: each sensor's own slider.
+   */
+  room: z.object({ light: z.number().min(0).max(1), soil: z.number().min(0).max(1) }).optional(),
+  /** Safety mode off: parts pushed past their limits burn out (see CircuitSimulator.setSafety). Missing: on. */
+  safety: z.boolean().optional(),
 });
+export type BenchNote = z.infer<typeof BenchNoteSchema>;
 export type PlacedPart = z.infer<typeof PlacedPartSchema>;
 export type Wire = z.infer<typeof WireSchema>;
 export type CircuitLayout = z.infer<typeof CircuitLayoutSchema>;

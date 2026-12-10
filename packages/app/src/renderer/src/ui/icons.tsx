@@ -160,6 +160,13 @@ export const Type = icon('type', <><rect className={D2} x="2.5" y="2.5" width="1
 /** Tariro Online: a cloud with an arrow up (signed out: the cloud alone, with a slash when offline). */
 export const CloudUser = icon('cloud', <><path className={D2} d="M7 19a5 5 0 01-.6-9.96A6.5 6.5 0 0118.8 8.1 4.5 4.5 0 0118 19z" /><circle cx="12" cy="11.6" r="2.4" /><path d="M7.8 18.6a4.3 4.3 0 018.4 0z" /></>);
 export const CloudOff = icon('cloud-off', <><path className={D2} d="M7 19a5 5 0 01-.6-9.96A6.5 6.5 0 0118.8 8.1 4.5 4.5 0 0118 19z" /><path d="M3.3 4.7l1.4-1.4 16 16-1.4 1.4z" /></>);
+/** Workbench tools: measure, notes, Safety mode, parts to buy. */
+export const Ruler = icon('ruler', <><rect className={D2} x="2" y="7" width="20" height="10" rx="2" /><path d="M6 7v4M10 7v6M14 7v4M18 7v6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></>);
+export const StickyNote = icon('sticky-note', <><path className={D2} d="M4 4h16v11l-5 5H4z" /><path d="M15 20v-5h5z" /><path d="M7.5 8.5h9M7.5 12h6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></>);
+export const Shield = icon('shield', <><path className={D2} d="M12 2l8 3v6c0 5-3.4 9.2-8 11-4.6-1.8-8-6-8-11V5z" /><path d="M8.5 12l2.5 2.5 4.5-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></>);
+export const ShieldOff = icon('shield-off', <><path className={D2} d="M12 2l8 3v6c0 5-3.4 9.2-8 11-4.6-1.8-8-6-8-11V5z" /><path d="M9 9l6 6M15 9l-6 6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></>);
+export const ShoppingCart = icon('cart', <><path className={D2} d="M5 6h16l-2 8H7z" /><path d="M2 3h3l3 13h11" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /><circle cx="9" cy="20" r="1.8" /><circle cx="17" cy="20" r="1.8" /></>);
+
 /** A raised hand (live classes). */
 export const Hand = icon('hand', <><path className={D2} d="M7 11V5.5a1.5 1.5 0 013 0V10h.5V3.5a1.5 1.5 0 013 0V10h.5V4.5a1.5 1.5 0 013 0V11h.5V7.5a1.5 1.5 0 013 0V14a8 8 0 01-8 8h-.6a7 7 0 01-5.6-2.8L3.4 15a1.6 1.6 0 012.5-2z" /><path d="M10 10V5.5M13.5 10V3.5M17 11V4.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></>);
 export const Bot = icon('bot', <><rect x="10.8" y="1.5" width="2.4" height="4" rx="1.2" /><circle cx="12" cy="2.5" r="1.8" /><rect className={D2} x="3" y="6" width="18" height="14" rx="5" /><rect x="6" y="9" width="12" height="7" rx="3.5" /><circle cx="9.5" cy="12.5" r="1.4" fill="#fff" /><circle cx="14.5" cy="12.5" r="1.4" fill="#fff" /></>);

@@ -1888,3 +1888,37 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
   .pc-where { height: auto; }
   .pc-where button { min-height: 40px; }
 }
+
+/* Workbench extras: room, notes, schematic, parts to buy, burnt parts */
+.bench-float { position: absolute; z-index: 6; top: 8px; left: 184px; width: 280px; max-height: calc(100% - 68px); display: flex; flex-direction: column; gap: 10px; padding: 12px; overflow: auto; border-radius: var(--r-lg); background: var(--surface-0); border: 1px solid var(--border); box-shadow: var(--shadow-2); font-size: var(--fs-sm); }
+.bench-float > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.bench-float > header b { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-md); }
+.bench-float .bench-field input[type='range'] { width: 100%; accent-color: var(--brand); }
+.bench-float .bench-field > span { display: flex; align-items: center; gap: 6px; }
+.bench-float .bench-field small { color: var(--muted); font-weight: 500; }
+.bench-float .bench-value { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--text); }
+.bench-note-form { display: flex; gap: 6px; }
+.bench-note-form input { flex: 1; min-width: 0; height: 30px; padding: 0 8px; border-radius: var(--r-sm); border: 1.5px solid var(--border-strong); background: var(--surface-0); color: var(--text); font: inherit; }
+.bench-note-form input:focus { outline: 2px solid var(--brand); outline-offset: 1px; }
+.bench-note-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--r-md); }
+.bench-note-list li { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 4px 4px 10px; }
+.bench-note-list li + li { border-top: 1px solid var(--border); }
+.bench-schematic { width: min(520px, calc(100% - 520px)); min-width: 280px; top: auto; bottom: 52px; height: min(46%, 380px); }
+.bench-schematic-body { flex: 1; min-height: 0; overflow: auto; }
+.bench-schematic-body svg { max-width: 100%; height: auto; }
+.bench-tool.active.warn .icon { color: var(--danger); }
+.bench-view-tools .btn.on { background: var(--surface-3); color: var(--brand-text); }
+.bench-burnt { position: absolute; z-index: 7; top: 60px; left: 50%; transform: translateX(-50%); max-width: min(560px, calc(100% - 420px)); display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 14px; border-radius: var(--r-lg); background: var(--danger-bg); color: var(--danger-text); border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent); box-shadow: var(--shadow-2); font-size: var(--fs-sm); line-height: 1.4; }
+.bench-burnt .btn { flex: none; }
+.modal.bench-shop { width: min(640px, calc(100vw - 24px)); max-height: calc(100vh - 48px); overflow: auto; padding: 20px 24px 24px; display: flex; flex-direction: column; gap: 12px; }
+.bench-shop > header { display: flex; align-items: center; justify-content: space-between; }
+.bench-shop h2 { display: inline-flex; align-items: center; gap: 8px; margin: 0; font-size: var(--fs-xl); }
+.bench-shop h3 { margin: 8px 0 0; font-size: var(--fs-lg); }
+.bench-shop-table { width: 100%; border-collapse: collapse; font-size: var(--fs-md); }
+.bench-shop-table td { padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.bench-shop-table td.num { width: 44px; text-align: right; font-variant-numeric: tabular-nums; color: var(--text-2); }
+.bench-shop-kits { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.bench-shop-kits li { display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto auto; column-gap: 12px; align-items: center; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-md); }
+.bench-shop-kits li small { grid-column: 1; color: var(--muted); }
+.bench-shop-kits li .btn { grid-column: 2; grid-row: 1 / span 2; }
+.bench-burnt.inline { position: static; transform: none; max-width: none; flex-direction: column; align-items: stretch; gap: 8px; padding: 10px; box-shadow: none; }
