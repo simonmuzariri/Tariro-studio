@@ -25,7 +25,7 @@ export function Account() {
       <div className="account" style={{ paddingTop: 48 }}>
         <div>
           <Pin code="RST">Account</Pin>
-          <h1 style={{ marginTop: 12, fontSize: 36 }}>Your Tariro account</h1>
+          <h1 className="account-title">Your Tariro account</h1>
           <p style={{ marginTop: 12, color: 'var(--text-2)' }}>One account for this site and for Tariro Studio: projects online, your classes and live lessons, and the forum.</p>
           <ul style={{ marginTop: 16, color: 'var(--text-2)', paddingLeft: 20 }}>
             <li>Sign in with your username, your email, Google or GitHub (13 and over).</li>
