@@ -9,15 +9,21 @@ const setup = (a: string, b: string, kind = 'QUAD', enc = 'LEFT') => block('enc_
 const read = (what: string, enc = 'LEFT') => block('serial_print', { fields: { MODE: 'println' }, inputs: { VALUE: block('enc_read', { fields: { ENCODER: enc, WHAT: what } }) } });
 
 describe('Tariro Basic Components', () => {
-  it('is one built-in category on every board, listing encoders, sensors and simple outputs', () => {
+  it('is one built-in category on every board, with a Sensors category beside it', () => {
     for (const id of ['tariro', 'arduino-uno', 'arduino-mega', 'malkon-esp32s3']) {
       const cats = registry.toolboxFor(getBoard(id));
       const basic = cats.find((c) => c.id === 'basic')!;
       expect(basic.name).toBe('Basic Components');
       const types = basic.contents.flatMap((i) => (i.kind === 'block' ? [i.type] : []));
-      for (const t of ['basic_led', 'sensor_button_pressed', 'sensor_ultrasonic_cm', 'act_relay', 'enc_setup', 'enc_read', 'enc_compare', 'basic_pid']) expect(types).toContain(t);
-      // The old Sensors and Outputs categories are gone; Actuators is its own category.
-      expect(cats.map((c) => c.id)).not.toContain('sensors');
+      for (const t of ['basic_led', 'sensor_button_pressed', 'act_relay', 'basic_pid']) expect(types).toContain(t);
+      // Every sensor, and the wheel encoders, sit in their own Sensors category; Actuators is its own category too.
+      const sensors = cats.find((c) => c.id === 'sensors')!;
+      expect(sensors.name).toBe('Sensors');
+      const sensorTypes = sensors.contents.flatMap((i) => (i.kind === 'block' ? [i.type] : []));
+      for (const t of ['sensor_ultrasonic_cm', 'sensor_detect', 'sensor_analog_level', 'enc_setup', 'enc_read', 'enc_compare']) {
+        expect(sensorTypes).toContain(t);
+        expect(types).not.toContain(t);
+      }
       expect(cats.find((c) => c.id === 'actuators')?.name).toBe('Actuators');
     }
     for (const id of ['basic', 'sensors', 'actuators']) expect(BUILT_IN_EXTENSIONS.has(id)).toBe(true);

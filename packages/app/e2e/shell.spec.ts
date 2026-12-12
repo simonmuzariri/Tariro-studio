@@ -810,8 +810,8 @@ test('UI: Ctrl+R verifies and the status badge follows the build', async () => {
 
 // ───────────────────────── Expansion phase 2: components, encoders, actuators ─────────────────────────
 
-test('P2: Basic Components holds the encoder blocks, and a bad encoder pin is explained', async () => {
-  await page.locator('.blocklyToolboxCategory', { hasText: 'Basic Components' }).click();
+test('P2: Sensors holds the encoder blocks, and a bad encoder pin is explained', async () => {
+  await page.locator('.blocklyToolboxCategory', { hasText: 'Sensors' }).click();
   const flyout = page.locator('svg.blocklyFlyout:not(.blocklyTrashcanFlyout)');
   await expect(flyout).toContainText('Rotary encoders');
   await expect(flyout).toContainText('pulses per turn');

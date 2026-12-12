@@ -585,6 +585,8 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 .bench-view-tools .btn.icon-only { align-self: center; }
 .bench-view-btn { justify-content: center; min-width: 40px; padding: 0 6px; }
 .bench-view-sep { height: 1px; margin: 4px 2px; background: var(--border-strong); }
+/* The one button a narrow bench shows in place of the view tools (see the container query below). */
+.bench-view-toggle { display: none; }
 /* With a robot car: put obstacles in its way, also while it drives. */
 .bench-obstacles { position: absolute; left: 184px; bottom: 52px; max-width: calc(100% - 184px - 72px); display: flex; align-items: center; gap: 2px; padding: 4px; overflow-x: auto; scrollbar-width: none; border-radius: var(--r-lg); }
 .bench-obstacles::-webkit-scrollbar { display: none; }
@@ -1478,9 +1480,21 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
   .bench-top .btn.small:not(.primary) { width: 28px; padding: 0; }
   .bench-top .btn.small.primary { padding: 0 10px; }
   .bench-top .bench-quality { width: 68px; padding: 0 2px; }
-  .bench-top, .bench-top.shifted, .bench-top.props-open { --bt-left: 8px; --bt-right: 8px; top: 52px; }
+  /* Parts and Details keep only their icons, so the toolbar fits on the same row between them. */
+  .bench-reopen { width: 32px; padding: 0; justify-content: center; }
+  .bench-reopen-label { display: none; }
+  .bench-top, .bench-top.shifted, .bench-top.props-open { --bt-left: 48px; --bt-right: 48px; top: 8px; gap: 2px; padding: 2px; }
   .bench-top .tb-sep { display: none; }
-  .bench-view-tools, .bench-view-tools.props-open { top: 108px; right: 8px; }
+  .bench-top .bench-quality { width: 56px; }
+  /* The view tools fold into one button; open, they are a slim column. */
+  .bench-view-tools, .bench-view-tools.props-open { top: 48px; right: 8px; gap: 0; padding: 2px; }
+  .bench-view-toggle { display: inline-flex; }
+  .bench-view-tools:not(.open) > :not(.bench-view-toggle) { display: none; }
+  .bench-view-tools .btn.small { height: 28px; min-height: 28px; }
+  .bench-view-tools .btn.icon-only { width: 28px; }
+  .bench-view-btn { min-width: 28px; padding: 0 2px; font-size: var(--fs-xs); }
+  .bench-view-sep { margin: 2px; }
+  .bench-hint { left: 6px; right: 6px; bottom: 6px; padding: 3px 8px; font-size: var(--fs-xs); line-height: 16px; }
   .bench-obstacles, .bench-obstacles.shifted { left: 8px; max-width: calc(100% - 16px); }
   .bench:has(.bench-props:not([hidden])) :is(.bench-view-tools, .bench-obstacles, .bench-hint) { display: none; }
 }

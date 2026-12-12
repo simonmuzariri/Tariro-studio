@@ -548,6 +548,8 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
 
   // The Parts list and the properties panel can be closed to see the whole bench (a robot car driving).
   const [partsOpen, storePartsOpen] = useStoredOpen('tariro.bench.parts');
+  /** On a narrow bench (a phone) the view tools fold into one button, to leave the bench room. */
+  const [viewToolsOpen, setViewToolsOpen] = useState(false);
   const [propsOpen, storePropsOpen] = useStoredOpen('tariro.bench.props');
   // On a phone one panel at a time: the parts list over the left, the details as a sheet at the bottom.
   const setPartsOpen = useCallback(
@@ -1406,9 +1408,9 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
         </button>
       </aside>
       ) : (
-        <button type="button" className="btn small bench-reopen left" onClick={() => setPartsOpen(true)} data-tip="Open the parts list" data-testid="bench-parts-open">
+        <button type="button" className="btn small bench-reopen left" onClick={() => setPartsOpen(true)} aria-label="Parts" data-tip="Open the parts list" data-testid="bench-parts-open">
           <PanelLeftOpen className="icon sm" />
-          Parts
+          <span className="bench-reopen-label">Parts</span>
         </button>
       )}
 
@@ -1469,7 +1471,18 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
       </div>
 
       {!instrumentsOpen && (
-        <div className={`bench-view-tools${propsOpen ? ' props-open' : ''}`} role="toolbar" aria-label="View" data-testid="bench-view-tools">
+        <div className={`bench-view-tools${propsOpen ? ' props-open' : ''}${viewToolsOpen ? ' open' : ''}`} role="toolbar" aria-label="View" data-testid="bench-view-tools">
+          <button
+            type="button"
+            className={`btn small ghost icon-only bench-view-toggle${viewToolsOpen ? ' on' : ''}`}
+            onClick={() => setViewToolsOpen((o) => !o)}
+            aria-expanded={viewToolsOpen}
+            aria-label={viewToolsOpen ? 'Fold the view tools' : 'View tools: zoom, front, top, side, 3D, X-ray'}
+            data-tip={viewToolsOpen ? 'Fold the view tools away' : 'View tools: zoom, front, top, side, 3D, X-ray, picture'}
+            data-testid="bench-view-toggle"
+          >
+            {viewToolsOpen ? <X className="icon sm" /> : <Box className="icon sm" />}
+          </button>
           <button
             type="button"
             className="btn small ghost icon-only"
@@ -1546,9 +1559,9 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
       )}
 
       {!propsOpen && !instrumentsOpen && (
-        <button type="button" className="btn small bench-reopen right" onClick={() => setPropsOpen(true)} data-tip="Open the details panel" data-testid="bench-props-open">
+        <button type="button" className="btn small bench-reopen right" onClick={() => setPropsOpen(true)} aria-label="Details" data-tip="Open the details panel" data-testid="bench-props-open">
           <PanelLeftOpen className="icon sm flip" />
-          Details
+          <span className="bench-reopen-label">Details</span>
         </button>
       )}
       <aside className="bench-props" aria-label="Properties" data-testid="bench-props" hidden={!propsOpen}>

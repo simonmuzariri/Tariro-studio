@@ -4,8 +4,8 @@
  * ultrasonic, TCS3200 colour sensor and MPU6050 motion sensor (raw I²C, no library).
  */
 import { sensorsMicroPython } from './micropython-components.js';
-import { ORDER, type EmitContext, type Emitter, type ExtensionManifest } from '@tariro-studio/core';
-import { adcMax, dropdown, include, pinArg, pinField, pinId, pinMode, STATEMENT } from './util.js';
+import { ORDER, type EmitContext, type Emitter, type ExperienceLevel, type ExtensionManifest } from '@tariro-studio/core';
+import { adcMax, dropdown, include, num, pinArg, pinField, pinId, pinMode, STATEMENT } from './util.js';
 import { colourLive, sensorsLive } from './live.js';
 
 const STYLE = 'sensors_blocks';
@@ -280,6 +280,9 @@ const emitters: Record<string, Emitter> = {
   }),
 };
 
+const b = (type: string, extra: { level?: ExperienceLevel } & Record<string, unknown> = {}) => ({ kind: 'block' as const, type, ...extra });
+const label = (text: string) => ({ kind: 'label' as const, text });
+
 export const sensorsExtension: ExtensionManifest = {
   id: 'sensors',
   name: 'Sensors',
@@ -300,7 +303,34 @@ export const sensorsExtension: ExtensionManifest = {
     sensor_colour_setup: 'Live mode cannot read a colour sensor: Firmata cannot time its pulses.',
     sensor_colour_read: 'Live mode cannot read a colour sensor: Firmata cannot time its pulses.',
   },
-  // Listed in the Basic Components category (basic.ts); this pack only owns the blocks.
-  toolbox: [],
+  // Its own category, so a learner finds every sensor in one place. The encoder blocks are owned by basic.ts.
+  toolbox: [
+    {
+      id: 'sensors',
+      name: 'Sensors',
+      style: 'sensors_category',
+      contents: [
+        label('Light, sound, soil and more'),
+        b('sensor_analog_level'),
+        b('sensor_detect'),
+        label('Distance'),
+        b('sensor_ultrasonic_cm'),
+        label('Weather and motion'),
+        b('sensor_dht', { level: 'intermediate' }),
+        b('sensor_mpu6050', { level: 'intermediate' }),
+        label('Colour'),
+        b('sensor_colour_setup', { level: 'intermediate' }),
+        b('sensor_colour_read', { level: 'intermediate' }),
+        label('Rotary encoders (wheel turns)'),
+        b('enc_setup', { level: 'intermediate' }),
+        b('enc_config', { level: 'advanced', inputs: { PPR: num(20), GEAR: num(1), DIAMETER: num(65) } }),
+        b('enc_read', { level: 'intermediate' }),
+        b('enc_reset', { level: 'intermediate' }),
+        b('enc_compare', { level: 'intermediate' }),
+        b('enc_absolute_analog', { level: 'advanced' }),
+        b('enc_as5600', { level: 'advanced' }),
+      ],
+    },
+  ],
 };
 

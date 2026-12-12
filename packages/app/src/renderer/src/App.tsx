@@ -65,6 +65,7 @@ import { LearnPanel } from './learn/LearnPanel';
 import { learning, useLearning } from './learn/learning';
 import { ReportDialog } from './learn/ReportDialog';
 import { HistoryDialog } from './project/HistoryDialog';
+import { installBackHandler } from './platform/back';
 import { StartScreen, type StartCard, type StartChoice } from './StartScreen';
 import { DiagnoseDialog } from './debug/Diagnose';
 import { debug } from './debug/debugger';
@@ -304,6 +305,20 @@ export function App() {
   // Shown when the app opens; not once a project has been opened (a .tsp file opened with the app, a recent one, or
   // work recovered after a crash). Work to recover is offered first: the start screen waits until that is answered.
   const startVisible = showStart && project.id === startProjectId && !proj.path && proj.recoveryChecked && proj.recoverable.length === 0 && !proj.confirm;
+  // The phone's Back button: close what is on top, then step back to the previous screen; on the
+  // start page, Back leaves the app (platform/back.ts and the Android MainActivity).
+  const backStep = useRef<() => boolean>(() => false);
+  useLayoutEffect(() => {
+    backStep.current = () => {
+      if (moreOpen) return setMoreOpen(false), true;
+      if (agentOpen) return setAgentOpen(false), true;
+      if (phonePane === 'side') return setPhonePane('main'), true;
+      if (bench && centre === 'bench') return setBench(false), true;
+      if (!startVisible && !homeOpen) return setHomeOpen(true), true;
+      return false;
+    };
+  });
+  useEffect(() => installBackHandler(() => backStep.current()), []);
   // A loaded project may use blocks from an extension it did not list; keep those in the toolbox too.
   const activeExtensions = useMemo(
     () => [...new Set([...project.extensions, ...program.extensions])].sort(),
