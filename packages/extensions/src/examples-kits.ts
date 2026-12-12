@@ -24,6 +24,33 @@ const servo = (pin: string, angle: number) => block('act_servo', { fields: { PIN
 const light = (l: string) => block('act_traffic_light', { fields: { RED: '10', YELLOW: '11', GREEN: '12', LIGHT: l } });
 const level = (sensor: string, pin: string) => block('sensor_analog_level', { fields: { SENSOR: sensor, PIN: pin } });
 const detect = (sensor: string, pin: string) => block('sensor_detect', { fields: { SENSOR: sensor, PIN: pin } });
+/**
+ * The IR alarm on the workbench, on a full-size breadboard so every part stands clear: the LED (with
+ * its resistor) and the buzzer at the left, as "Build from blocks" lays them out; the FC-51 at the
+ * front right, turned to face out over the table (OUT, GND and VCC in j32, j31 and j30).
+ */
+const IR_ALARM_LAYOUT: CircuitLayout = {
+  version: 1,
+  board: true,
+  breadboard: true,
+  breadboardSize: 'full',
+  parts: [
+    { id: 'resistor', kind: 'resistor', row: 1, col: 1, rotation: 0, ohms: 220 },
+    { id: 'led', kind: 'led', row: 2, col: 5, rotation: 0, colour: 'red' },
+    { id: 'buzzer', kind: 'buzzer', row: 2, col: 8, rotation: 0 },
+    { id: 'ir', kind: 'ir-obstacle', row: 9, col: 32, rotation: 180, rangeCm: 15 },
+  ],
+  wires: [
+    { id: 'w-led', from: 'pin:13', to: 'bb:a1', colour: '#1e88e5' },
+    { id: 'w-gnd', from: 'pin:GND', to: 'bb:top-30', colour: '#212121' },
+    { id: 'w-led-gnd', from: 'bb:d6', to: 'bb:top-6', colour: '#212121' },
+    { id: 'w-buzzer', from: 'pin:8', to: 'bb:a8', colour: '#fb8c00' },
+    { id: 'w-buzzer-gnd', from: 'bb:d11', to: 'bb:top-11', colour: '#212121' },
+    { id: 'w-ir-out', from: 'bb:i32', to: 'pin:7', colour: '#43a047' },
+    { id: 'w-ir-gnd', from: 'bb:i31', to: 'pin:GND', colour: '#212121' },
+    { id: 'w-ir-vcc', from: 'bb:i30', to: 'pin:5V', colour: '#e53935' },
+  ],
+};
 
 /** Starter kit: push button, traffic-light module, 7-segment display and buzzer. */
 const pedestrianCrossing: ExampleProject = {
@@ -99,6 +126,40 @@ const trafficLight: ExampleProject = {
         light('RED_YELLOW'),
         println(t('Red and yellow: get ready to go')),
         wait(1),
+      ),
+    ),
+  ]),
+};
+
+/**
+ * Starter kit: the IR obstacle sensor (FC-51) as an alarm, laid out on the workbench: VCC to 5V,
+ * GND to GND and OUT to pin 7; a red LED (with its 220 Ω resistor) on pin 13 and the buzzer on
+ * pin 8. While something is closer than the sensor's range, the LED lights and the buzzer beeps.
+ */
+const irAlarm: ExampleProject = {
+  name: 'ir-obstacle-alarm',
+  title: 'IR obstacle alarm',
+  description: 'The IR sensor shines invisible light and watches for it bouncing back. When something comes close, the LED lights, the buzzer beeps and the Serial Monitor says so.',
+  kit: 'Starter',
+  boards: ['malkon-one', 'arduino-uno'],
+  extensions: ['sensors'],
+  layout: IR_ALARM_LAYOUT,
+  workspace: workspace([
+    program(
+      println(t('IR alarm ready: bring your hand close to the sensor')),
+      forever(
+        ifThen(
+          detect('IR', '7'),
+          [
+            block('basic_led', { fields: { PIN: '13', STATE: 'ON' } }),
+            println(t('Something is in front of me!')),
+            block('basic_buzzer', { fields: { PIN: '8', STATE: 'ON' } }),
+            ms(100),
+            block('basic_buzzer', { fields: { PIN: '8', STATE: 'OFF' } }),
+            ms(100),
+          ],
+          [block('basic_led', { fields: { PIN: '13', STATE: 'OFF' } }), block('basic_buzzer', { fields: { PIN: '8', STATE: 'OFF' } }), ms(50)],
+        ),
       ),
     ),
   ]),
@@ -377,6 +438,7 @@ const wifiHello: ExampleProject = {
 
 export const KIT_EXAMPLES: ExampleProject[] = [
   trafficLight,
+  irAlarm,
   pedestrianCrossing,
   sensorReport,
   soilMoisture,
