@@ -96,6 +96,38 @@ Tariro Online end to end, with a teacher, a 10-year-old student and a phone. It 
   show.
 - **Lint:** `npx eslint packages scripts`.
 
+### Test builds for Linux and Android
+
+Last built 11 December 2026 from `m6-micropython`.
+
+```bash
+npm run package
+```
+Builds the Linux installers into `packages/app/release/`: `Tariro-Studio-0.1.0-x86_64.AppImage`
+(about 337 MB) and `tariro-studio_0.1.0_amd64.deb` (about 273 MB). It takes about 15 minutes.
+The packing step needs about 1.5 GB of free disk space.
+
+```bash
+cd packages/app && export JAVA_HOME=$HOME/Android/jdk ANDROID_HOME=$HOME/Android/sdk && npm run android:sync && cd android && ./gradlew assembleDebug
+```
+Builds the Android test APK: `packages/app/android/app/build/outputs/apk/debug/app-debug.apk`
+(about 119 MB, package `com.omorfotechlabs.tariro.studio`). Use the debug build for testing.
+`npm run android:apk` makes a release APK, but it has no signing key yet, so phones will not
+install it. The SDK (build-tools 35, android-36) and a JDK 21 are in `~/Android`. The system
+Java 25 is not used.
+
+- **Copies for testing** are in `~/Downloads`: `Tariro-Studio-0.1.0-x86_64.AppImage`,
+  `tariro-studio_0.1.0_amd64.deb` and `Tariro-Studio-0.1.0-debug.apk`.
+- **Installing on a phone:** `~/Android/sdk/platform-tools/adb install -r <apk>`. The phone
+  needs USB debugging on and a cable that carries data. Check with `lsusb` that the phone
+  appears. Without a cable, send the APK to the phone (Drive, email) or use wireless
+  debugging (`adb pair`, then `adb connect`). The APK has not been installed on a phone yet.
+- **Installing on Linux:** `sudo apt install ./tariro-studio_0.1.0_amd64.deb`, or make the
+  AppImage executable and run it.
+- **Disk space is short** (about 1.8 GB free on 11 December 2026). Delete the old
+  `packages/app/release/` before running `npm run package`. The npm cache (`~/.npm/_cacache`,
+  about 1 GB) can be cleared if more room is needed.
+
 ## 4. What was built in this stretch (newest first)
 
 | Commit | What |
