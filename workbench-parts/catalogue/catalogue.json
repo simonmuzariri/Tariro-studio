@@ -1,0 +1,505 @@
+{
+ "dht11-bare.glb": {
+  "key": "dht11",
+  "name": "DHT11 temperature & humidity",
+  "group": "Sensors",
+  "keywords": [
+   "temperature",
+   "humidity",
+   "dht",
+   "weather"
+  ],
+  "description": "DHT11 temperature and humidity sensor (bare, 4 pins)"
+ },
+ "dht11-module-ky015.glb": {
+  "key": "ky015",
+  "name": "DHT11 module (KY-015)",
+  "group": "Sensors",
+  "keywords": [
+   "temperature",
+   "humidity",
+   "dht",
+   "weather",
+   "module"
+  ],
+  "description": "DHT11 on a KY-015 board: S (data), VCC, GND"
+ },
+ "sound-sensor-lm393.glb": {
+  "key": "sound",
+  "name": "Sound sensor",
+  "group": "Sensors",
+  "keywords": [
+   "microphone",
+   "clap",
+   "noise",
+   "lm393"
+  ],
+  "description": "LM393 microphone sound sensor: OUT goes LOW on a loud sound",
+  "behaviour": {
+   "model": "digital-sensor",
+   "vcc": "VCC",
+   "gnd": "GND",
+   "out": "OUT",
+   "what": "sound"
+  }
+ },
+ "flame-sensor-lm393.glb": {
+  "key": "flame",
+  "name": "Flame sensor",
+  "group": "Sensors",
+  "keywords": [
+   "fire",
+   "ir",
+   "lm393"
+  ],
+  "description": "IR flame sensor: DO goes LOW when it sees a flame",
+  "behaviour": {
+   "model": "digital-sensor",
+   "vcc": "VCC",
+   "gnd": "GND",
+   "out": "DO",
+   "what": "flame"
+  }
+ },
+ "yl83-rain-plate.glb": {
+  "key": "rain-plate",
+  "name": "Rain plate (YL-83)",
+  "group": "Sensors",
+  "keywords": [
+   "rain",
+   "water",
+   "weather"
+  ],
+  "description": "YL-83 rain plate: wire P1/P2 to the YL-38 board's IN1/IN2"
+ },
+ "yl38-rain-module.glb": {
+  "key": "rain-board",
+  "name": "Rain sensor board (YL-38)",
+  "group": "Sensors",
+  "keywords": [
+   "rain",
+   "water",
+   "weather",
+   "lm393"
+  ],
+  "description": "YL-38 comparator board for the rain plate: AO and DO",
+  "behaviour": {
+   "model": "analog-sensor",
+   "vcc": "VCC",
+   "gnd": "GND",
+   "out": "AO",
+   "what": "wetness"
+  }
+ },
+ "water-level-sensor.glb": {
+  "key": "water-level",
+  "name": "Water level sensor",
+  "group": "Sensors",
+  "keywords": [
+   "water",
+   "liquid",
+   "depth",
+   "tank"
+  ],
+  "description": "Water level sensor: S rises as the water rises",
+  "behaviour": {
+   "model": "analog-sensor",
+   "vcc": "VCC",
+   "gnd": "GND",
+   "out": "S",
+   "what": "water level"
+  }
+ },
+ "ldr-module-lm393.glb": {
+  "key": "ldr-module",
+  "name": "Light sensor module (LDR)",
+  "group": "Sensors",
+  "keywords": [
+   "light",
+   "ldr",
+   "photoresistor",
+   "lm393"
+  ],
+  "description": "LDR light sensor module: AO and DO",
+  "behaviour": {
+   "model": "analog-sensor",
+   "vcc": "VCC",
+   "gnd": "GND",
+   "out": "AO",
+   "what": "light"
+  }
+ },
+ "ldr-gl5528.glb": {
+  "key": "ldr-bare",
+  "name": "Photoresistor GL5528",
+  "group": "Sensors",
+  "keywords": [
+   "light",
+   "ldr",
+   "photoresistor"
+  ],
+  "description": "Bare GL5528 photoresistor (LDR)"
+ },
+ "pir-hc-sr501.glb": {
+  "key": "pir",
+  "name": "PIR motion sensor (HC-SR501)",
+  "group": "Sensors",
+  "keywords": [
+   "motion",
+   "pir",
+   "movement",
+   "infrared"
+  ],
+  "description": "HC-SR501 PIR: OUT goes HIGH when something moves",
+  "behaviour": {
+   "model": "digital-sensor",
+   "vcc": "VCC",
+   "gnd": "GND",
+   "out": "OUT",
+   "what": "motion",
+   "activeHigh": true
+  }
+ },
+ "touch-ttp223.glb": {
+  "key": "touch",
+  "name": "Touch sensor (TTP223)",
+  "group": "Sensors",
+  "keywords": [
+   "touch",
+   "capacitive",
+   "button"
+  ],
+  "description": "TTP223 capacitive touch: IO goes HIGH while touched",
+  "behaviour": {
+   "model": "digital-sensor",
+   "vcc": "VCC",
+   "gnd": "GND",
+   "out": "IO",
+   "what": "touch",
+   "activeHigh": true
+  }
+ },
+ "oled-096-ssd1306.glb": {
+  "key": "oled",
+  "name": "OLED 0.96\" (SSD1306, I\u00b2C)",
+  "group": "Displays",
+  "keywords": [
+   "oled",
+   "screen",
+   "display",
+   "i2c",
+   "ssd1306"
+  ],
+  "description": "0.96 inch 128\u00d764 I\u00b2C OLED display"
+ },
+ "stepper-28byj48.glb": {
+  "key": "stepper-28byj48",
+  "name": "Stepper motor 28BYJ-48",
+  "group": "Motion",
+  "keywords": [
+   "stepper",
+   "motor",
+   "28byj"
+  ],
+  "description": "28BYJ-48 5 V geared stepper (plugs into the ULN2003 board)"
+ },
+ "uln2003-driver.glb": {
+  "key": "uln2003",
+  "name": "ULN2003 stepper driver",
+  "group": "Motion",
+  "keywords": [
+   "stepper",
+   "driver",
+   "uln2003"
+  ],
+  "description": "ULN2003 driver board for the 28BYJ-48 stepper"
+ },
+ "jst-xh5-plug.glb": {
+  "key": "jst-xh5",
+  "name": "JST XH 5-pin plug",
+  "group": "Motion",
+  "keywords": [
+   "jst",
+   "plug",
+   "connector",
+   "cable",
+   "stepper"
+  ],
+  "description": "The 28BYJ-48's 5-pin JST XH plug"
+ },
+ "nema17-17hs19.glb": {
+  "key": "nema17",
+  "name": "Stepper motor NEMA 17",
+  "group": "Motion",
+  "keywords": [
+   "stepper",
+   "motor",
+   "nema"
+  ],
+  "description": "NEMA 17 stepper motor"
+ },
+ "a4988-stepstick.glb": {
+  "key": "a4988",
+  "name": "A4988 stepper driver",
+  "group": "Motion",
+  "keywords": [
+   "stepper",
+   "driver",
+   "a4988",
+   "stepstick"
+  ],
+  "description": "A4988 StepStick driver for a NEMA 17"
+ },
+ "l298n-driver.glb": {
+  "key": "l298n",
+  "name": "L298N motor driver",
+  "group": "Motion",
+  "keywords": [
+   "motor",
+   "driver",
+   "h-bridge",
+   "l298n",
+   "dc"
+  ],
+  "description": "L298N dual H-bridge for two DC motors"
+ },
+ "relay-module-1ch.glb": {
+  "key": "relay-1",
+  "name": "Relay module (1 channel)",
+  "group": "Switching",
+  "keywords": [
+   "relay",
+   "switch",
+   "mains"
+  ],
+  "description": "5 V relay module, 1 channel"
+ },
+ "relay-module-2ch.glb": {
+  "key": "relay-2",
+  "name": "Relay module (2 channels)",
+  "group": "Switching",
+  "keywords": [
+   "relay",
+   "switch",
+   "mains"
+  ],
+  "description": "5 V relay module, 2 channels"
+ },
+ "relay-module-4ch.glb": {
+  "key": "relay-4",
+  "name": "Relay module (4 channels)",
+  "group": "Switching",
+  "keywords": [
+   "relay",
+   "switch",
+   "mains"
+  ],
+  "description": "5 V relay module, 4 channels"
+ },
+ "esp8266-nodemcu-v2.glb": {
+  "key": "nodemcu",
+  "name": "ESP8266 NodeMCU",
+  "group": "Boards",
+  "keywords": [
+   "esp8266",
+   "nodemcu",
+   "wifi",
+   "board"
+  ],
+  "description": "ESP8266 NodeMCU v2 board"
+ },
+ "esp32-devkit-v1.glb": {
+  "key": "esp32-devkit",
+  "name": "ESP32 DevKit V1",
+  "group": "Boards",
+  "keywords": [
+   "esp32",
+   "devkit",
+   "wifi",
+   "bluetooth",
+   "board"
+  ],
+  "description": "ESP32 DevKit V1 (30 pins)"
+ },
+ "esp32-s3-supermini.glb": {
+  "key": "esp32-s3-mini",
+  "name": "ESP32-S3 Super Mini",
+  "group": "Boards",
+  "keywords": [
+   "esp32",
+   "s3",
+   "supermini",
+   "board"
+  ],
+  "description": "ESP32-S3 Super Mini board"
+ },
+ "xiao-esp32c3.glb": {
+  "key": "xiao-c3",
+  "name": "XIAO ESP32-C3",
+  "group": "Boards",
+  "keywords": [
+   "esp32",
+   "c3",
+   "xiao",
+   "board"
+  ],
+  "description": "XIAO-format ESP32-C3 board"
+ },
+ "esp32-cam.glb": {
+  "key": "esp32-cam",
+  "name": "ESP32-CAM",
+  "group": "Boards",
+  "keywords": [
+   "esp32",
+   "camera",
+   "cam",
+   "board"
+  ],
+  "description": "ESP32-CAM camera board"
+ },
+ "esp32-cam-mb.glb": {
+  "key": "esp32-cam-mb",
+  "name": "ESP32-CAM-MB programmer",
+  "group": "Boards",
+  "keywords": [
+   "esp32",
+   "camera",
+   "cam",
+   "programmer",
+   "usb"
+  ],
+  "description": "USB programmer the ESP32-CAM plugs into"
+ },
+ "bench-psu-30v5a.glb": {
+  "key": "bench-psu",
+  "name": "Bench power supply 30 V 5 A",
+  "group": "Power & tools",
+  "keywords": [
+   "power",
+   "supply",
+   "psu",
+   "bench"
+  ],
+  "description": "30 V / 5 A bench power supply"
+ },
+ "multimeter-tm117.glb": {
+  "key": "multimeter",
+  "name": "Multimeter",
+  "group": "Power & tools",
+  "keywords": [
+   "multimeter",
+   "meter",
+   "dmm",
+   "volt"
+  ],
+  "description": "Handheld multimeter with test leads"
+ },
+ "tactile-12mm-black.glb": {
+  "key": "tactile-black",
+  "name": "Tactile button 12 mm (black)",
+  "group": "Basics",
+  "keywords": [
+   "button",
+   "push",
+   "tactile",
+   "switch",
+   "black"
+  ],
+  "description": "12 mm tactile push button, black cap",
+  "behaviour": {
+   "model": "switch",
+   "a": "1A",
+   "b": "2A"
+  }
+ },
+ "tactile-12mm-blue.glb": {
+  "key": "tactile-blue",
+  "name": "Tactile button 12 mm (blue)",
+  "group": "Basics",
+  "keywords": [
+   "button",
+   "push",
+   "tactile",
+   "switch",
+   "blue"
+  ],
+  "description": "12 mm tactile push button, blue cap",
+  "behaviour": {
+   "model": "switch",
+   "a": "1A",
+   "b": "2A"
+  }
+ },
+ "tactile-12mm-green.glb": {
+  "key": "tactile-green",
+  "name": "Tactile button 12 mm (green)",
+  "group": "Basics",
+  "keywords": [
+   "button",
+   "push",
+   "tactile",
+   "switch",
+   "green"
+  ],
+  "description": "12 mm tactile push button, green cap",
+  "behaviour": {
+   "model": "switch",
+   "a": "1A",
+   "b": "2A"
+  }
+ },
+ "tactile-12mm-red.glb": {
+  "key": "tactile-red",
+  "name": "Tactile button 12 mm (red)",
+  "group": "Basics",
+  "keywords": [
+   "button",
+   "push",
+   "tactile",
+   "switch",
+   "red"
+  ],
+  "description": "12 mm tactile push button, red cap",
+  "behaviour": {
+   "model": "switch",
+   "a": "1A",
+   "b": "2A"
+  }
+ },
+ "tactile-12mm-white.glb": {
+  "key": "tactile-white",
+  "name": "Tactile button 12 mm (white)",
+  "group": "Basics",
+  "keywords": [
+   "button",
+   "push",
+   "tactile",
+   "switch",
+   "white"
+  ],
+  "description": "12 mm tactile push button, white cap",
+  "behaviour": {
+   "model": "switch",
+   "a": "1A",
+   "b": "2A"
+  }
+ },
+ "tactile-12mm-yellow.glb": {
+  "key": "tactile-yellow",
+  "name": "Tactile button 12 mm (yellow)",
+  "group": "Basics",
+  "keywords": [
+   "button",
+   "push",
+   "tactile",
+   "switch",
+   "yellow"
+  ],
+  "description": "12 mm tactile push button, yellow cap",
+  "behaviour": {
+   "model": "switch",
+   "a": "1A",
+   "b": "2A"
+  }
+ }
+}

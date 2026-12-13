@@ -8,6 +8,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { CustomPart, MaterialKind, PartAsset, PartPin, Shape, TextureKind } from '@tariro-studio/core';
+import { catalogueModelUrl } from './catalogue';
+import { loadGlb } from './glb';
 
 export interface PartObject {
   /** The whole part (its frame). */
@@ -180,13 +182,18 @@ export function shapeGeometry(s: Shape): THREE.BufferGeometry {
 
 /** An imported model (GLB), scaled to fill the shape's box and centred on it. */
 async function loadMesh(a: PartAsset, s: Shape, into: THREE.Group, mat: THREE.Material | undefined): Promise<void> {
-  // Parsed from the bytes the part carries: fetching a data: URL is refused by the app's content
-  // security policy (connect-src), and there is nothing to fetch anyway.
-  const bin = atob(a.data);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  const gltf = await new GLTFLoader().parseAsync(bytes.buffer, '');
-  const model = gltf.scene;
+  // A catalogue part's model ships with the app (the project names it and carries no copy).
+  const shipped = catalogueModelUrl(a);
+  let model: THREE.Object3D;
+  if (shipped) model = (await loadGlb(shipped)).clone(true);
+  else {
+    // Parsed from the bytes the part carries: fetching a data: URL is refused by the app's content
+    // security policy (connect-src), and there is nothing to fetch anyway.
+    const bin = atob(a.data);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    model = (await new GLTFLoader().parseAsync(bytes.buffer, '')).scene;
+  }
   const box = new THREE.Box3().setFromObject(model);
   const size = box.getSize(new THREE.Vector3());
   const centre = box.getCenter(new THREE.Vector3());

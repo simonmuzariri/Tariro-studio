@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   Box,
   Cable,
@@ -143,6 +143,7 @@ import { isPhoneLayout } from '../ui/phone';
 import { GRIPPER_CLOSED_DEG, GRIPPER_OPEN_DEG } from './fixtureModels';
 import PartCreator from '../parts/PartCreator';
 import { listParts, onLibraryChange, type LibraryEntry } from '../parts/partLibrary';
+import { CATALOGUE_GROUPS, catalogueDef, catalogueThumb, searchCatalogue, type CatalogueEntry } from './catalogue';
 
 interface Props {
   board: BoardDefinition;
@@ -551,6 +552,22 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
   /** On a narrow bench (a phone) the view tools fold into one button, to leave the bench room. */
   const [viewToolsOpen, setViewToolsOpen] = useState(false);
   const [propsOpen, storePropsOpen] = useStoredOpen('tariro.bench.props');
+  // Searching the parts list: every word typed must be in a part's name (or a catalogue part's keywords).
+  const [partQuery, setPartQuery] = useState('');
+  const searching = partQuery.trim() !== '';
+  const partMatches = (name: string) => partQuery.toLowerCase().split(/\s+/).filter(Boolean).every((w) => name.toLowerCase().includes(w));
+  const catalogueHits = useMemo(() => searchCatalogue(partQuery), [partQuery]);
+  // A tap on the bench (not a drag to look around) folds the parts list away, on a phone and on a computer.
+  const tapStart = useRef<{ x: number; y: number } | null>(null);
+  const benchPointerDown = (e: ReactPointerEvent) => {
+    tapStart.current = e.isPrimary ? { x: e.clientX, y: e.clientY } : null;
+  };
+  const benchPointerUp = (e: ReactPointerEvent) => {
+    const s = tapStart.current;
+    tapStart.current = null;
+    if (!s || !partsOpen || Math.hypot(e.clientX - s.x, e.clientY - s.y) > 8) return;
+    storePartsOpen(false, false);
+  };
   // On a phone one panel at a time: the parts list over the left, the details as a sheet at the bottom.
   const setPartsOpen = useCallback(
     (o: boolean) => {
@@ -1176,7 +1193,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
 
   return (
     <div ref={benchRoot} className={`bench${instrumentsOpen ? ' inst-open' : ''}${fullScreen ? ' full' : ''}`} data-testid="workbench" data-full={fullScreen}>
-      <div ref={host} className="bench-view" />
+      <div ref={host} className="bench-view" onPointerDown={benchPointerDown} onPointerUp={benchPointerUp} onPointerCancel={() => (tapStart.current = null)} />
       {failed && (
         <p className="bench-failed">
           <TriangleAlert className="icon" aria-hidden="true" />
@@ -1192,6 +1209,17 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
             <X className="icon sm" />
           </button>
         </span>
+        <input
+          type="search"
+          className="bench-search"
+          value={partQuery}
+          onChange={(e) => setPartQuery(e.target.value)}
+          onKeyDown={(e) => e.key === 'Escape' && setPartQuery('')}
+          placeholder="Search parts…"
+          aria-label="Search parts"
+          data-testid="bench-part-search"
+        />
+        {searching && !PALETTE_GROUPS.some(([, items]) => items.some(([, , n]) => partMatches(n))) && catalogueHits.length === 0 && <p className="bench-search-none">No part called “{partQuery.trim()}”.</p>}
         <label className="bench-pick">
           <span className="bench-pick-label">
             <CircuitBoard className="icon" aria-hidden="true" />
@@ -1243,7 +1271,11 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
             <option value="full">830 holes</option>
           </select>
         </label>
-        {PALETTE_GROUPS.map(([group, items]) => (
+        {PALETTE_GROUPS.map(([group, all]) => {
+          const items = all.filter(([, , n]) => !searching || partMatches(n));
+          const more = catalogueHits.filter((e) => e.group === group);
+          if (!items.length && !more.length) return null;
+          return (
           <Fragment key={group}>
             <span className="bench-heading">{group}</span>
             {items.map(([kind, Icon, name]) => (
@@ -1261,8 +1293,26 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
                 <span>{name}</span>
               </button>
             ))}
+            {more.map((e) => (
+              <CatalogueButton key={e.key} entry={e} disabled={sim.running} onAdd={() => insertCustom(catalogueDef(e))} />
+            ))}
           </Fragment>
-        ))}
+          );
+        })}
+        {CATALOGUE_GROUPS.filter((g) => !PALETTE_GROUPS.some(([n]) => n === g)).map((group) => {
+          const list = catalogueHits.filter((e) => e.group === group);
+          if (!list.length) return null;
+          return (
+            <Fragment key={group}>
+              <span className="bench-heading">{group}</span>
+              {list.map((e) => (
+                <CatalogueButton key={e.key} entry={e} disabled={sim.running} onAdd={() => insertCustom(catalogueDef(e))} />
+              ))}
+            </Fragment>
+          );
+        })}
+        {!searching && (
+        <>
         <span className="bench-heading">Robot cars</span>
         <button type="button" className="bench-tool" onClick={() => addPart('chassis')} disabled={sim.running} data-tip="Add a robot car chassis: the board goes on its deck, with two motors" data-testid="bench-add-chassis">
           <Bot className="icon" aria-hidden="true" />
@@ -1307,12 +1357,14 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
             </button>
           );
         })}
+        </>
+        )}
         <span className="bench-heading">My parts</span>
         <button type="button" className="bench-tool" onClick={() => setCreator({})} disabled={sim.running} data-tip="Make your own part: a sensor, a motor mount, a wheel, an enclosure…" data-testid="bench-part-creator">
           <Component className="icon" aria-hidden="true" />
           <span>Part Creator</span>
         </button>
-        {library.map(({ part: def }) => (
+        {library.filter(({ part: def }) => !searching || partMatches(def.name)).map(({ part: def }) => (
           <button key={def.id} type="button" className="bench-tool" onClick={() => insertCustom(def)} disabled={sim.running} data-tip={`${PART_CATEGORY_NAMES[def.category]}, version ${def.version}: put it on the bench`} data-testid="bench-add-custom">
             <Box className="icon" aria-hidden="true" />
             <span>{def.name}</span>
@@ -2363,7 +2415,7 @@ const narrowScreen = isPhoneLayout;
 const touchScreen = () => window.matchMedia?.('(pointer: coarse)').matches === true;
 
 /** A panel's open or closed state, remembered on this computer (open unless closed before; closed to begin with on a phone). */
-function useStoredOpen(key: string): [boolean, (open: boolean) => void] {
+function useStoredOpen(key: string): [boolean, (open: boolean, remember?: boolean) => void] {
   const [open, setOpen] = useState(() => {
     try {
       const stored = localStorage.getItem(key);
@@ -2373,8 +2425,9 @@ function useStoredOpen(key: string): [boolean, (open: boolean) => void] {
     }
   });
   const set = useCallback(
-    (o: boolean) => {
+    (o: boolean, remember = true) => {
       setOpen(o);
+      if (!remember) return;
       try {
         localStorage.setItem(key, o ? 'open' : 'closed');
       } catch {
@@ -2662,5 +2715,16 @@ function FastenControl({ def, fasten, disabled }: { def: CustomPart; fasten: Fas
         Fasten
       </button>
     </div>
+  );
+}
+
+/** A catalogue part in the parts list: its picture and name; a click puts it on the bench. */
+function CatalogueButton({ entry, disabled, onAdd }: { entry: CatalogueEntry; disabled: boolean; onAdd(): void }) {
+  const src = catalogueThumb(entry);
+  return (
+    <button type="button" className="bench-tool bench-tool-pic" onClick={onAdd} disabled={disabled} data-tip={`${entry.description || entry.name}: put it on the bench`} data-testid={`bench-add-cat-${entry.key}`}>
+      {src ? <img src={src} alt="" className="bench-thumb" loading="lazy" draggable={false} /> : <Box className="icon" aria-hidden="true" />}
+      <span>{entry.name}</span>
+    </button>
   );
 }
