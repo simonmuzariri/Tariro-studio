@@ -1,7 +1,7 @@
 # Session reference: where Tariro Studio stands
 
 A handover for the next working session: what was built, what was decided, how the project
-runs, and what is still open. It is a summary of the work up to 10 December 2026. For the
+runs, and what is still open. It is a summary of the work up to 14 December 2026. For the
 details, read the commits and the documents it points to.
 
 To pick up from here, start a new session with: "Read docs/SESSION_REFERENCE.md and carry on."
@@ -132,6 +132,7 @@ Java 25 is not used.
 
 | Commit | What |
 |---|---|
+| `60d8216` | **Part catalogue on the workbench (14 December 2026):** 35 parts from the tariro-workbench-parts skill, a parts search with pictures, and a tap on the bench folds the parts list. See section 5a. |
 | `58cf642` | **Workbench features after BenchTwin and CrumbSim:** see section 5. |
 | `c5a2d39` | **Website redesign** in the style of BenchTwin, Tinkercad and CrumbSim: see section 6. |
 | `d7e5c6b` | **Teacher and student screens:** a dark live-class "studio bar" for the teacher, a docked live view for students (video, the teacher's blocks, Raise hand), and a calmer Tariro Online panel (My projects, Forum, School, Moderation). The "8 to 18" label was removed from the landing page. |
@@ -168,6 +169,51 @@ Earlier work in the same conversation, all committed:
 - **Ideas noted but not built:** an FFT on the oscilloscope (CrumbSim); live-checked learning
   challenges in tiers (CrumbSim) or lessons that check each step (BenchTwin); KiCad and netlist
   export; bench size and snap settings.
+
+## 5a. The part catalogue (`60d8216`, 14 December 2026)
+
+What the user asked for: every part from the **tariro-workbench-parts** skill on the
+workbench; a search for parts, each with a picture; and the parts list folding away when the
+bench is tapped, on the phone and on the desktop, without changing the workbench's existing
+components.
+
+- **The parts (35):** DHT11 bare and KY-015, sound, flame, YL-83 rain plate and YL-38 board,
+  water level, LDR module and bare GL5528, HC-SR501 PIR, TTP223 touch, 0.96" SSD1306 OLED,
+  28BYJ-48 stepper, ULN2003, JST XH 5-pin plug, NEMA 17, A4988, L298N, relay modules (1, 2
+  and 4 channels), ESP8266 NodeMCU, ESP32 DevKit V1, ESP32-S3 Super Mini, XIAO ESP32-C3,
+  ESP32-CAM and ESP32-CAM-MB, a 30 V 5 A bench PSU, a multimeter, and the 12 mm tactile
+  button in six colours.
+- **Where they are:** the models are in `workbench-parts/catalogue/` (about 39 MB, with
+  textures shrunk to 512 px), the pictures are in `workbench-parts/catalogue/thumbs/`, and
+  `catalogue.json` there holds each part's name, group, keywords and behaviour.
+- **How they reach the bench:** `bench/catalogue.ts` turns each part into a Part Creator part
+  (`kind: 'custom'` kit) with one imported model. The project does not carry the model: its
+  asset is named `catalogue:<file>` with empty data, and `customPartModel.ts` loads the file
+  that ships with the app. Pins come from the models' `pin_*` anchors. Parts stand on the
+  table in front of the breadboard and are wired with the Wire tool; they do not plug into
+  the breadboard.
+- **Simulated:** PIR, touch, flame and sound sensors are digital sensors. The LDR module, water
+  level and YL-38 board are analog sensors. The tactile buttons are switches. The boards,
+  drivers, relays, motors, OLED, DHT11 and tools are models with pins only.
+- **Parts list:** a search box (name, group and keywords), group headings (Sensors, Displays,
+  Motion, Switching, Boards, Power & tools, Basics), and a picture beside each catalogue part.
+  The existing components keep their icons. A tap on the bench (not a drag) closes the list.
+  That close is not remembered, so a computer opens the list again at the next start.
+- **Adding or changing a part:** build its `.glb` with the skill, copy it into
+  `workbench-parts/catalogue/` (lower-case, dashes), add it to `catalogue.json`, then run
+  `CHROME=/usr/bin/google-chrome node scripts/workbench-catalogue.mjs`. That writes the
+  pictures and `packages/app/src/renderer/src/bench/catalogueData.ts`. Playwright's own
+  Chromium is not installed on this PC, so the script needs `CHROME`.
+- **Building the skill's parts on this PC:** `pip install --break-system-packages trimesh
+  manifold3d pygltflib`. Change the scripts' `/home/claude/tariro_parts` paths to a local
+  folder. `NotoSansCJK-Medium.ttc` is missing here: use `NotoSansCJK-Bold.ttc` (the flame,
+  rain and stepper scripts need it).
+- **Checked:** typecheck and lint pass. In the web build (`npm run build:web`, served by the
+  `tariro-online` preview at `http://localhost:8787/app/`) the search, the pictures and the
+  tap-to-fold work. The browser pane has no WebGL, so the parts were **not** seen on the 3D
+  bench there: check them in a real browser or the desktop app.
+- **Git:** this PC has no git name or email. The commit used the repository's earlier author,
+  Omorfo Tech Labs.
 
 ## 6. The website (`packages/site`)
 
@@ -226,6 +272,12 @@ whether to label or hide them.
    first answers, because of the page's security policy.
 8. **School and Moderation pages** were restyled but not seen in a screenshot. They need a
    school or admin account.
+
+9. **Part catalogue:** see the parts on the 3D bench in a real browser or the desktop app;
+   rebuild the desktop installers (`npm run package`) and the Android app (section 3), which
+   were started and then stopped. The catalogue adds about 39 MB to both. Possible next steps:
+   behaviours for the boards, drivers, relays and OLED, and breadboard plugging for the
+   3-pin modules.
 
 ## 10. Documents to read for more
 
