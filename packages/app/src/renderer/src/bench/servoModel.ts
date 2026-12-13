@@ -9,7 +9,7 @@
  * model's own lead and plug are hidden: the bench draws the plug in the breadboard and its cable.
  */
 import * as THREE from 'three';
-import modelUrl from '../assets/parts/mg90s-servo.glb?url';
+import modelUrl from '@workbench-parts/mg90s-servo.glb?url';
 import { loadGlb } from './glb';
 
 const SHAFT_X = 5.3;

@@ -18,13 +18,13 @@
  *   prongs at +z) is drawn on its own, in a pot of soil.
  */
 import * as THREE from 'three';
-import fc51Url from '../assets/parts/fc51-ir-sensor.glb?url';
-import sonarUrl from '../assets/parts/hc-sr04.glb?url';
-import slotUrl from '../assets/parts/slot-speed-sensor.glb?url';
-import batteryUrl from '../assets/parts/battery-9v.glb?url';
-import snapUrl from '../assets/parts/battery-snap.glb?url';
-import trafficUrl from '../assets/parts/traffic-light.glb?url';
-import soilUrl from '../assets/parts/soil-moisture.glb?url';
+import fc51Url from '@workbench-parts/fc51-ir-sensor.glb?url';
+import sonarUrl from '@workbench-parts/hc-sr04.glb?url';
+import slotUrl from '@workbench-parts/slot-speed-sensor.glb?url';
+import batteryUrl from '@workbench-parts/battery-9v.glb?url';
+import snapUrl from '@workbench-parts/battery-snap.glb?url';
+import trafficUrl from '@workbench-parts/traffic-light.glb?url';
+import soilUrl from '@workbench-parts/soil-moisture.glb?url';
 import { loadGlb } from './glb';
 
 /** How deep a pin goes into a breadboard hole. */

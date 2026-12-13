@@ -10,7 +10,7 @@
  */
 import * as THREE from 'three';
 import { CHASSIS } from '@tariro-studio/core';
-import modelUrl from '../assets/parts/robot-chassis.glb?url';
+import modelUrl from '@workbench-parts/robot-chassis.glb?url';
 import { loadGlb } from './glb';
 
 export type Side = 'A' | 'B';

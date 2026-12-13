@@ -9,7 +9,7 @@
  * are hidden; the bench draws the red and black wires to the holes instead.
  */
 import * as THREE from 'three';
-import modelUrl from '../assets/parts/tt-motor-wheel.glb?url';
+import modelUrl from '@workbench-parts/tt-motor-wheel.glb?url';
 import { loadGlb } from './glb';
 
 /** Model: from the wheel centre to the motor terminals along the gearbox, and between the two. */

@@ -11,9 +11,9 @@
  */
 import * as THREE from 'three';
 import { ARM_PARTS, type ArmJointName, type ArmPart, type Fixture, type LeadName } from '@tariro-studio/core';
-import armUrl from '../assets/parts/servo-mini-arm.glb?url';
-import pcaUrl from '../assets/parts/pca9685.glb?url';
-import armBaseUrl from '../assets/parts/servo-mini-arm-base.glb?url';
+import armUrl from '@workbench-parts/servo-mini-arm.glb?url';
+import pcaUrl from '@workbench-parts/pca9685.glb?url';
+import armBaseUrl from '@workbench-parts/servo-mini-arm-base.glb?url';
 import { loadGlb } from './glb';
 import { buildServoModel } from './servoModel';
 

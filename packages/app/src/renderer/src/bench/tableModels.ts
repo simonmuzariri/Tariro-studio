@@ -14,10 +14,10 @@
  */
 import * as THREE from 'three';
 import type { LcdView, PartState } from '@tariro-studio/core';
-import lcdUrl from '../assets/parts/lcd1602-i2c.glb?url';
-import pumpUrl from '../assets/parts/mini-water-pump.glb?url';
-import colourUrl from '../assets/parts/tcs3200.glb?url';
-import soilUrl from '../assets/parts/soil-moisture.glb?url';
+import lcdUrl from '@workbench-parts/lcd1602-i2c.glb?url';
+import pumpUrl from '@workbench-parts/mini-water-pump.glb?url';
+import colourUrl from '@workbench-parts/tcs3200.glb?url';
+import soilUrl from '@workbench-parts/soil-moisture.glb?url';
 import { loadGlb } from './glb';
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);

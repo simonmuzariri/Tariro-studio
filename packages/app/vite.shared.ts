@@ -75,5 +75,7 @@ export const rendererShared: UserConfig = {
   publicDir: blocklyMedia,
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   plugins: [react(), pyodideAssets()],
+  // The workbench's 3D part models live in workbench-parts/ at the repository root.
+  resolve: { alias: { '@workbench-parts': resolve(__dirname, '../../workbench-parts') } },
   worker: { format: 'es' },
 };
