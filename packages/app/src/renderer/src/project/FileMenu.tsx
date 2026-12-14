@@ -25,6 +25,8 @@ const mod = isMac ? '⌘' : 'Ctrl+';
 /** File menu (in-app, so it looks the same on Windows and Linux) plus its keyboard shortcuts. */
 export function FileMenu(p: Props) {
   const [open, setOpen] = useState(false);
+  /** The parts' examples (one or more for every part on the bench) are many: they open on their own. */
+  const [partsOpen, setPartsOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const handlers = useRef(p);
   useEffect(() => {
@@ -92,7 +94,7 @@ export function FileMenu(p: Props) {
               ))}
             </>
           )}
-          {kits.map((kit) => (
+          {kits.filter((kit) => kit !== 'Parts').map((kit) => (
             <div key={kit}>
               <div className="menu-heading">{t('file.examples', { kit })}</div>
               {EXAMPLES.filter((e) => e.kit === kit).map((ex) => (
@@ -100,6 +102,15 @@ export function FileMenu(p: Props) {
               ))}
             </div>
           ))}
+          <button type="button" role="menuitem" className="menu-item menu-fold" aria-expanded={partsOpen} onClick={() => setPartsOpen((o) => !o)} data-testid="menu-part-examples">
+            <BookOpen className="icon" aria-hidden="true" />
+            <span>{t('file.partExamples', { count: String(EXAMPLES.filter((e) => e.kit === 'Parts').length) })}</span>
+            <ChevronDown className="icon menu-fold-chev" aria-hidden="true" />
+          </button>
+          {partsOpen &&
+            EXAMPLES.filter((e) => e.kit === 'Parts').map((ex) => (
+              <MenuItem key={ex.name} icon={BookOpen} label={ex.title} hint={ex.description} onClick={run(() => p.onExample(ex))} testId={`example-${ex.name}`} />
+            ))}
         </div>
       )}
     </div>

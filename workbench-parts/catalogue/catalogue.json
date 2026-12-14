@@ -9,7 +9,13 @@
    "dht",
    "weather"
   ],
-  "description": "DHT11 temperature and humidity sensor (bare, 4 pins)"
+  "description": "DHT11 temperature and humidity sensor (bare, 4 pins)",
+  "behaviour": {
+   "model": "dht",
+   "vcc": "VCC",
+   "data": "DATA",
+   "gnd": "GND"
+  }
  },
  "dht11-module-ky015.glb": {
   "key": "ky015",
@@ -22,7 +28,13 @@
    "weather",
    "module"
   ],
-  "description": "DHT11 on a KY-015 board: S (data), VCC, GND"
+  "description": "DHT11 on a KY-015 board: S (data), VCC, GND",
+  "behaviour": {
+   "model": "dht",
+   "vcc": "VCC",
+   "data": "DATA",
+   "gnd": "GND"
+  }
  },
  "sound-sensor-lm393.glb": {
   "key": "sound",
@@ -40,7 +52,8 @@
    "vcc": "VCC",
    "gnd": "GND",
    "out": "OUT",
-   "what": "sound"
+   "what": "sound",
+   "activeHigh": true
   }
  },
  "flame-sensor-lm393.glb": {
@@ -138,7 +151,12 @@
    "ldr",
    "photoresistor"
   ],
-  "description": "Bare GL5528 photoresistor (LDR)"
+  "description": "Bare GL5528 photoresistor (LDR)",
+  "behaviour": {
+   "model": "ldr",
+   "a": "1",
+   "b": "2"
+  }
  },
  "pir-hc-sr501.glb": {
   "key": "pir",
@@ -181,7 +199,7 @@
  },
  "oled-096-ssd1306.glb": {
   "key": "oled",
-  "name": "OLED 0.96\" (SSD1306, I\u00b2C)",
+  "name": "OLED 0.96\" (SSD1306, I²C)",
   "group": "Displays",
   "keywords": [
    "oled",
@@ -190,7 +208,14 @@
    "i2c",
    "ssd1306"
   ],
-  "description": "0.96 inch 128\u00d764 I\u00b2C OLED display"
+  "description": "0.96 inch 128×64 I²C OLED display",
+  "behaviour": {
+   "model": "oled",
+   "vcc": "VCC",
+   "gnd": "GND",
+   "sda": "SDA",
+   "scl": "SCL"
+  }
  },
  "stepper-28byj48.glb": {
   "key": "stepper-28byj48",
@@ -212,7 +237,16 @@
    "driver",
    "uln2003"
   ],
-  "description": "ULN2003 driver board for the 28BYJ-48 stepper"
+  "description": "ULN2003 driver board for the 28BYJ-48 stepper",
+  "behaviour": {
+   "model": "stepper-4",
+   "in1": "IN1",
+   "in2": "IN2",
+   "in3": "IN3",
+   "in4": "IN4",
+   "vcc": "VCC",
+   "gnd": "GND"
+  }
  },
  "jst-xh5-plug.glb": {
   "key": "jst-xh5",
@@ -248,7 +282,15 @@
    "a4988",
    "stepstick"
   ],
-  "description": "A4988 StepStick driver for a NEMA 17"
+  "description": "A4988 StepStick driver for a NEMA 17",
+  "behaviour": {
+   "model": "step-dir",
+   "step": "STEP",
+   "dir": "DIR",
+   "en": "EN",
+   "vcc": "VDD",
+   "gnd": "GND"
+  }
  },
  "l298n-driver.glb": {
   "key": "l298n",
@@ -261,7 +303,22 @@
    "l298n",
    "dc"
   ],
-  "description": "L298N dual H-bridge for two DC motors"
+  "description": "L298N dual H-bridge for two DC motors",
+  "behaviour": {
+   "model": "motor-driver",
+   "in1": "IN1",
+   "in2": "IN2",
+   "out1": "OUT1",
+   "out2": "OUT2",
+   "vcc": "VIN",
+   "gnd": "GND",
+   "ena": "ENA",
+   "in3": "IN3",
+   "in4": "IN4",
+   "enb": "ENB",
+   "out3": "OUT3",
+   "out4": "OUT4"
+  }
  },
  "relay-module-1ch.glb": {
   "key": "relay-1",
@@ -272,7 +329,17 @@
    "switch",
    "mains"
   ],
-  "description": "5 V relay module, 1 channel"
+  "description": "5 V relay module, 1 channel",
+  "behaviour": {
+   "model": "relay",
+   "in": "S",
+   "vcc": "VCC",
+   "gnd": "GND",
+   "com": "K1_COM",
+   "no": "K1_NO",
+   "nc": "K1_NC",
+   "activeHigh": true
+  }
  },
  "relay-module-2ch.glb": {
   "key": "relay-2",
@@ -283,7 +350,24 @@
    "switch",
    "mains"
   ],
-  "description": "5 V relay module, 2 channels"
+  "description": "5 V relay module, 2 channels",
+  "behaviour": {
+   "model": "relay",
+   "in": "IN1",
+   "vcc": "VCC",
+   "gnd": "GND",
+   "com": "K1_COM",
+   "no": "K1_NO",
+   "nc": "K1_NC",
+   "more": [
+    {
+     "in": "IN2",
+     "com": "K2_COM",
+     "no": "K2_NO",
+     "nc": "K2_NC"
+    }
+   ]
+  }
  },
  "relay-module-4ch.glb": {
   "key": "relay-4",
@@ -294,7 +378,36 @@
    "switch",
    "mains"
   ],
-  "description": "5 V relay module, 4 channels"
+  "description": "5 V relay module, 4 channels",
+  "behaviour": {
+   "model": "relay",
+   "in": "IN1",
+   "vcc": "VCC",
+   "gnd": "GND",
+   "com": "K1_COM",
+   "no": "K1_NO",
+   "nc": "K1_NC",
+   "more": [
+    {
+     "in": "IN2",
+     "com": "K2_COM",
+     "no": "K2_NO",
+     "nc": "K2_NC"
+    },
+    {
+     "in": "IN3",
+     "com": "K3_COM",
+     "no": "K3_NO",
+     "nc": "K3_NC"
+    },
+    {
+     "in": "IN4",
+     "com": "K4_COM",
+     "no": "K4_NO",
+     "nc": "K4_NC"
+    }
+   ]
+  }
  },
  "esp8266-nodemcu-v2.glb": {
   "key": "nodemcu",
@@ -380,7 +493,13 @@
    "psu",
    "bench"
   ],
-  "description": "30 V / 5 A bench power supply"
+  "description": "30 V / 5 A bench power supply",
+  "behaviour": {
+   "model": "battery",
+   "pos": "POS",
+   "neg": "NEG",
+   "volts": 5
+  }
  },
  "multimeter-tm117.glb": {
   "key": "multimeter",
@@ -500,6 +619,336 @@
    "model": "switch",
    "a": "1A",
    "b": "2A"
+  }
+ },
+ "tt-gear-motor.glb": {
+  "key": "tt-motor",
+  "name": "TT gear motor",
+  "group": "Motion",
+  "keywords": [
+   "motor",
+   "dc",
+   "gear",
+   "yellow",
+   "tt",
+   "robot",
+   "wheel"
+  ],
+  "description": "TT 1:48 gear motor (3–6 V), the yellow robot-car motor",
+  "behaviour": {
+   "model": "motor",
+   "pos": "M1",
+   "neg": "M2"
+  }
+ },
+ "wheel-65mm.glb": {
+  "key": "wheel-65",
+  "name": "Wheel 65 mm",
+  "group": "Motion",
+  "keywords": [
+   "wheel",
+   "tyre",
+   "tire",
+   "robot",
+   "car"
+  ],
+  "description": "65 mm rubber wheel for a TT motor"
+ },
+ "encoder-disc-20.glb": {
+  "key": "encoder-disc",
+  "name": "Encoder disc (20 slots)",
+  "group": "Motion",
+  "keywords": [
+   "encoder",
+   "disc",
+   "slots",
+   "speed",
+   "odometry"
+  ],
+  "description": "20-slot encoder disc for a slot speed sensor"
+ },
+ "battery-holder-4aa.glb": {
+  "key": "battery-4aa",
+  "name": "4 × AA battery holder",
+  "group": "Power & tools",
+  "keywords": [
+   "battery",
+   "aa",
+   "holder",
+   "power",
+   "6v"
+  ],
+  "description": "Four AA cells in series: 6 V (4.8 V with rechargeables)",
+  "behaviour": {
+   "model": "battery",
+   "pos": "BAT+",
+   "neg": "BAT-",
+   "volts": 6
+  }
+ },
+ "rgb-led-module-5mm.glb": {
+  "key": "rgb-module",
+  "name": "RGB LED module (5 mm)",
+  "group": "Basics",
+  "keywords": [
+   "rgb",
+   "led",
+   "colour",
+   "color",
+   "module",
+   "ky-016"
+  ],
+  "description": "5 mm common-cathode RGB LED on a board with a 150 Ω resistor per colour",
+  "behaviour": {
+   "model": "rgb",
+   "r": "R",
+   "g": "G",
+   "b": "B",
+   "common": "GND",
+   "ohms": 150
+  }
+ },
+ "rgb-led-module-5050.glb": {
+  "key": "rgb-5050",
+  "name": "RGB LED module (SMD 5050)",
+  "group": "Basics",
+  "keywords": [
+   "rgb",
+   "led",
+   "colour",
+   "color",
+   "module",
+   "5050",
+   "smd"
+  ],
+  "description": "SMD 5050 RGB LED board (no resistors: add 220 Ω on each colour)",
+  "behaviour": {
+   "model": "rgb",
+   "r": "R",
+   "g": "G",
+   "b": "B",
+   "common": "GND"
+  }
+ },
+ "rgb-led-5mm-bare.glb": {
+  "key": "rgb-bare",
+  "name": "RGB LED (4 legs)",
+  "group": "Basics",
+  "keywords": [
+   "rgb",
+   "led",
+   "colour",
+   "color",
+   "common cathode"
+  ],
+  "description": "5 mm common-cathode RGB LED: each colour leg needs its own resistor",
+  "behaviour": {
+   "model": "rgb",
+   "r": "R",
+   "g": "G",
+   "b": "B",
+   "common": "GND"
+  }
+ },
+ "led-5mm-red.glb": {
+  "key": "led-red",
+  "name": "Red LED (5 mm)",
+  "group": "Basics",
+  "keywords": [
+   "led",
+   "red",
+   "light",
+   "5mm"
+  ],
+  "description": "Red 5 mm diffused LED",
+  "behaviour": {
+   "model": "light",
+   "anode": "A",
+   "cathode": "K",
+   "colour": "red"
+  }
+ },
+ "led-5mm-green.glb": {
+  "key": "led-green",
+  "name": "Green LED (5 mm)",
+  "group": "Basics",
+  "keywords": [
+   "led",
+   "green",
+   "light",
+   "5mm"
+  ],
+  "description": "Green 5 mm diffused LED",
+  "behaviour": {
+   "model": "light",
+   "anode": "A",
+   "cathode": "K",
+   "colour": "green"
+  }
+ },
+ "led-5mm-blue.glb": {
+  "key": "led-blue",
+  "name": "Blue LED (5 mm)",
+  "group": "Basics",
+  "keywords": [
+   "led",
+   "blue",
+   "light",
+   "5mm"
+  ],
+  "description": "Blue 5 mm LED",
+  "behaviour": {
+   "model": "light",
+   "anode": "A",
+   "cathode": "K",
+   "colour": "blue"
+  }
+ },
+ "led-5mm-yellow.glb": {
+  "key": "led-yellow",
+  "name": "Yellow LED (5 mm)",
+  "group": "Basics",
+  "keywords": [
+   "led",
+   "yellow",
+   "light",
+   "5mm"
+  ],
+  "description": "Yellow 5 mm diffused LED",
+  "behaviour": {
+   "model": "light",
+   "anode": "A",
+   "cathode": "K",
+   "colour": "yellow"
+  }
+ },
+ "led-5mm-white.glb": {
+  "key": "led-white",
+  "name": "White LED (5 mm)",
+  "group": "Basics",
+  "keywords": [
+   "led",
+   "white",
+   "light",
+   "5mm"
+  ],
+  "description": "White 5 mm water-clear LED",
+  "behaviour": {
+   "model": "light",
+   "anode": "A",
+   "cathode": "K",
+   "colour": "white"
+  }
+ },
+ "led-5mm-warm-white.glb": {
+  "key": "led-warm",
+  "name": "Warm white LED (5 mm)",
+  "group": "Basics",
+  "keywords": [
+   "led",
+   "warm",
+   "white",
+   "light",
+   "5mm"
+  ],
+  "description": "Warm white 5 mm LED",
+  "behaviour": {
+   "model": "light",
+   "anode": "A",
+   "cathode": "K",
+   "colour": "white"
+  }
+ },
+ "led-5mm-bicolour.glb": {
+  "key": "led-bicolour",
+  "name": "Bi-colour LED (red/green)",
+  "group": "Basics",
+  "keywords": [
+   "led",
+   "bicolour",
+   "bicolor",
+   "red",
+   "green"
+  ],
+  "description": "Two-lead red/green LED: one colour each way round",
+  "behaviour": {
+   "model": "light",
+   "anode": "A",
+   "cathode": "K",
+   "colour": "red"
+  }
+ },
+ "led-5mm-ir.glb": {
+  "key": "led-ir",
+  "name": "Infrared LED (5 mm)",
+  "group": "Basics",
+  "keywords": [
+   "led",
+   "infrared",
+   "ir",
+   "remote"
+  ],
+  "description": "940 nm infrared LED: invisible to the eye, a phone camera sees it",
+  "behaviour": {
+   "model": "light",
+   "anode": "A",
+   "cathode": "K",
+   "colour": "red"
+  }
+ },
+ "led-5mm-uv.glb": {
+  "key": "led-uv",
+  "name": "UV LED (5 mm)",
+  "group": "Basics",
+  "keywords": [
+   "led",
+   "uv",
+   "ultraviolet",
+   "purple"
+  ],
+  "description": "Ultraviolet 5 mm LED",
+  "behaviour": {
+   "model": "light",
+   "anode": "A",
+   "cathode": "K",
+   "colour": "blue"
+  }
+ },
+ "led-smd-2835.glb": {
+  "key": "led-2835",
+  "name": "SMD 2835 LED",
+  "group": "Basics",
+  "keywords": [
+   "led",
+   "smd",
+   "2835",
+   "white"
+  ],
+  "description": "White SMD 2835 LED",
+  "behaviour": {
+   "model": "light",
+   "anode": "A",
+   "cathode": "K",
+   "colour": "white"
+  }
+ },
+ "led-cob.glb": {
+  "key": "led-cob",
+  "name": "COB LED (5 W)",
+  "group": "Basics",
+  "keywords": [
+   "led",
+   "cob",
+   "power",
+   "light",
+   "white"
+  ],
+  "description": "5 W chip-on-board LED (switch it with a transistor or relay)",
+  "behaviour": {
+   "model": "light",
+   "anode": "A",
+   "cathode": "K",
+   "colour": "white"
   }
  }
 }

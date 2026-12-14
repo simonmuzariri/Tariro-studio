@@ -289,7 +289,8 @@ function Library({ onOpen, onInsert, onClose, note, setNote }: { onOpen(p: Custo
 /** What a template comes with, in a few words ("3 pins, digital sensor"). */
 function templateSummary(t: Pick<CustomPart, 'pins' | 'behaviour' | 'shapes'>): string {
   if (t.behaviour.model === 'none') return t.pins.length ? `${t.pins.length} pins` : `${t.shapes.length} shapes, no electronics`;
-  const what = { switch: 'switch', 'digital-sensor': 'digital sensor', 'analog-sensor': 'analog sensor', light: 'light', sound: 'buzzer', motor: 'DC motor', servo: 'servo' }[t.behaviour.model];
+  const short: Partial<Record<BehaviourModel, string>> = { switch: 'switch', 'digital-sensor': 'digital sensor', 'analog-sensor': 'analog sensor', light: 'light', sound: 'buzzer', motor: 'DC motor', servo: 'servo' };
+  const what = short[t.behaviour.model] ?? BEHAVIOUR_NAMES[t.behaviour.model].toLowerCase();
   return `${t.pins.length} pins, ${what}`;
 }
 

@@ -50,7 +50,7 @@ const fmt = (v: number) => (Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 1
 
 /** A model's readings as the blocks read them: analog as 0–1 of full scale, digital as 0 or 1. */
 async function readInputs(io: LiveBoard, board: BoardDefinition, m: DataModel): Promise<number[]> {
-  const full = board.family === 'avr' ? 1023 : 4095;
+  const full = board.family === 'avr' || board.family === 'esp8266' ? 1023 : 4095;
   const x: number[] = [];
   for (const inp of m.inputs) {
     const a = /^A(\d+)$/.exec(inp.pin);

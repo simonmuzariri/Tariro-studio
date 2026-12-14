@@ -538,7 +538,8 @@ export class BenchScene {
     if (force) this.place = { ...this.place, x: Number.NaN };
     // A motor stands outside the usual view (in front of the breadboard, or beside the board on
     // its screw terminals): when the first one appears there, widen the view to show it.
-    const frame = (l: CircuitLayout) => (l.parts.some((p) => p.kind === 'chassis') ? 3 : l.parts.some((p) => p.terminal) ? 2 : this.hasMotor(l) ? 1 : 0) + (l.breadboardSize === 'full' ? 0.5 : 0);
+    // Kits and parts on the table (a catalogue sensor, a servo) stand in front of it too: the first ones widen it as well.
+    const frame = (l: CircuitLayout) => (l.parts.some((p) => p.kind === 'chassis') ? 3 : l.parts.some((p) => p.terminal) ? 2 : this.hasMotor(l) ? 1 : 0) + (l.breadboardSize === 'full' ? 0.5 : 0) + (l.fixtures?.length ? 4 : 0);
     const wider = frame(layout) > frame(this.layout);
     this.layout = layout;
     // The board stands on the table, on the robot car's deck when there is a chassis, or in the breadboard.
@@ -1153,7 +1154,7 @@ export class BenchScene {
     for (const { f, custom } of this.fixtures.values()) {
       if (!custom) continue;
       const st = this.running ? this.state?.parts[f.id] : undefined;
-      custom.part.setActivity({ level: st?.level ?? 0, angle: st?.angle }, dt);
+      custom.part.setActivity({ level: st?.level ?? 0, angle: st?.angle, rgb: st?.rgb, oled: st?.oled }, dt);
       any = true;
     }
     if (any) this.requestRender();
@@ -1181,9 +1182,10 @@ export class BenchScene {
       this.camera.position.set(cx, dist * 0.78, cz + dist * 0.62);
       this.controls.target.set(cx, 20, cz);
     } else if (this.layout.parts.some((p) => p.kind === 'chassis')) {
-      // The robot car behind the breadboard, with the board on its deck.
-      this.camera.position.set(0, 400, 215);
-      this.controls.target.set(0, 20, -75);
+      // The robot car behind the breadboard, with the board on its deck; the 4WD car is bigger and taller.
+      const big = this.layout.parts.some((p) => p.kind === 'chassis' && p.fourWheel);
+      this.camera.position.set(0, big ? 500 : 400, big ? 300 : 215);
+      this.controls.target.set(0, big ? 40 : 20, -75);
     } else if (this.layout.parts.some((p) => p.terminal)) {
       // Motors beside the board, on its screw terminals.
       this.camera.position.set(62, 390, 245);
@@ -1387,6 +1389,69 @@ export class BenchScene {
   }
 
   /** A picture of the bench as it is now (PNG bytes). */
+  /**
+   * A picture of one thing on the bench on its own (for the parts list's pictures): a part, a kit or the
+   * board, framed from the front at an angle on a clear background, as a PNG data URL.
+   */
+  thumbnail(id: string, size = 256): string | undefined {
+    const target = id === BOARD_ID ? this.boardPivot : (this.views.get(id)?.group ?? this.fixtures.get(id)?.view.group);
+    if (!target) return undefined;
+    const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+    try {
+      r.setSize(size, size);
+      r.setClearColor(0x000000, 0);
+      r.toneMapping = THREE.ACESFilmicToneMapping;
+      r.outputColorSpace = THREE.SRGBColorSpace;
+      const scene = new THREE.Scene();
+      const pmrem = new THREE.PMREMGenerator(r);
+      scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+      sun.position.set(0.5, 1, 0.7);
+      scene.add(sun);
+      // Borrow the part for one render, where it is, then put it back.
+      const parent = target.parent;
+      target.updateWorldMatrix(true, true);
+      const world = target.matrixWorld.clone();
+      const holder = new THREE.Group();
+      holder.matrixAutoUpdate = false;
+      holder.matrix.copy(world);
+      const local = { p: target.position.clone(), q: target.quaternion.clone(), s: target.scale.clone() };
+      target.position.set(0, 0, 0);
+      target.quaternion.identity();
+      target.scale.set(1, 1, 1);
+      holder.add(target);
+      scene.add(holder);
+      scene.updateMatrixWorld(true);
+      // Framed on the solid parts only: see-through helpers (a sensor's beam, a range) would make it tiny.
+      const box = new THREE.Box3();
+      holder.traverseVisible((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh || o.userData['helper']) return;
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        if (mats.every((x) => x.transparent && x.opacity < 0.35)) return;
+        box.expandByObject(m, true);
+      });
+      if (box.isEmpty()) box.setFromObject(holder);
+      const sphere = box.getBoundingSphere(new THREE.Sphere());
+      const cam = new THREE.PerspectiveCamera(26, 1, sphere.radius / 50, sphere.radius * 20);
+      const dir = new THREE.Vector3(0.55, 0.75, 1).normalize();
+      cam.position.copy(sphere.center).addScaledVector(dir, (sphere.radius / Math.sin(THREE.MathUtils.degToRad(13))) * 1.02);
+      cam.lookAt(sphere.center);
+      r.render(scene, cam);
+      const url = r.domElement.toDataURL('image/png');
+      holder.remove(target);
+      target.position.copy(local.p);
+      target.quaternion.copy(local.q);
+      target.scale.copy(local.s);
+      parent?.add(target);
+      pmrem.dispose();
+      return url;
+    } finally {
+      r.dispose();
+      this.requestRender();
+    }
+  }
+
   snapshot(): Uint8Array {
     this.renderer.render(this.scene, this.camera);
     const url = this.renderer.domElement.toDataURL('image/png');
@@ -1871,7 +1936,7 @@ export class BenchScene {
       this.requestRender();
       return;
     }
-    if ((model === 'pico' || model === 'devkitc') && !this.modelFailed) {
+    if ((model === 'pico' || model === 'devkitc' || model === 'esp32-devkit-v1' || model === 'nodemcu' || model === 's3-supermini' || model === 'xiao-c3' || model === 'esp32-cam') && !this.modelFailed) {
       const glb = buildBoardModel(
         model,
         () => this.requestRender(),
@@ -2394,7 +2459,8 @@ export class BenchScene {
       const car = buildChassis((root) => {
         root.traverse((o) => (o.userData['partId'] = p.id));
         this.applySelection();
-      });
+        this.requestRender();
+      }, !!p.fourWheel);
       group.add(car.group);
       // Its battery on the deck behind the board. On the Tariro board its leads go into the board's
       // battery input (3.7–12 V), a screw terminal on the board's back edge, entered from behind.
@@ -2403,7 +2469,8 @@ export class BenchScene {
         const at = smrsMm(px, 697);
         return new THREE.Vector3(at.x, PCB_Y + 1.6 + 5, CHASSIS.boardZ - CHASSIS.z + at.z + 1);
       };
-      car.group.add(
+      // The 4WD kit carries its own 4 × AA holder between its plates.
+      if (!p.fourWheel) car.group.add(
         buildCarBattery(
           (root) => {
             root.traverse((o) => (o.userData['partId'] = p.id));

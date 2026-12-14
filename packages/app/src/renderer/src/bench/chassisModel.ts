@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 import { CHASSIS } from '@tariro-studio/core';
 import modelUrl from '@workbench-parts/robot-chassis.glb?url';
+import model4wdUrl from '@workbench-parts/robot-car-4wd.glb?url';
 import { loadGlb } from './glb';
 
 export type Side = 'A' | 'B';
@@ -46,7 +47,19 @@ export interface ChassisView {
   turns(side: Side): number;
 }
 
-export function buildChassis(onReady: (root: THREE.Object3D) => void): ChassisView {
+/**
+ * The 4WD kit (robot-car-4wd.glb, from the tariro-workbench-parts skill): metres, Y up, its front
+ * towards +x, the origin midway between the four axles (32.5 mm above the ground). Each wheel has an
+ * `axle_*` anchor whose extras list the wheel's meshes and its side; the left pair is Motor A.
+ * Where its motor wires come out, in the bench's car frame (front −z), before the model is lifted.
+ */
+const TERMINALS_4WD: Record<Side, { red: THREE.Vector3; black: THREE.Vector3 }> = {
+  A: { red: new THREE.Vector3(-30, 6, -40), black: new THREE.Vector3(-30, 0, -40) },
+  B: { red: new THREE.Vector3(30, 6, -40), black: new THREE.Vector3(30, 0, -40) },
+};
+
+export function buildChassis(onReady: (root: THREE.Object3D) => void, fourWheel = false): ChassisView {
+  if (fourWheel) return build4wd(onReady);
   const group = new THREE.Group();
   group.position.set(0, CHASSIS.deckHeight, CHASSIS.z);
   const wheels: Partial<Record<Side, { node: THREE.Object3D; sign: number }>> = {};
@@ -121,6 +134,76 @@ export function buildChassis(onReady: (root: THREE.Object3D) => void): ChassisVi
       angle[side] += speed * MAX_TURNS_PER_SECOND * Math.PI * 2 * dt;
       const w = wheels[side];
       if (w) w.node.rotation.x = w.sign * angle[side];
+    },
+    turns: (side) => angle[side] / (Math.PI * 2),
+    speed: (side) => speeds[side],
+  };
+}
+
+/** The 4WD robot car: all four wheels turn, the left pair with Motor A and the right pair with Motor B. */
+function build4wd(onReady: (root: THREE.Object3D) => void): ChassisView {
+  const group = new THREE.Group();
+  group.position.set(0, CHASSIS.deckHeight, CHASSIS.z);
+  // The car's wheels stand on the table: the model's ground is 32.5 mm under its origin.
+  const lift = -CHASSIS.deckHeight + 32.5;
+  const wheels: Record<Side, Array<{ node: THREE.Object3D; sign: number; base: number }>> = { A: [], B: [] };
+  const angle: Record<Side, number> = { A: 0, B: 0 };
+  const speeds: Record<Side, number> = { A: 0, B: 0 };
+  loadGlb(model4wdUrl).then(
+    (scene) => {
+      const copy = scene.clone(true);
+      copy.scale.setScalar(1000);
+      // Its front (+x) to the bench car's front (−z).
+      copy.rotation.y = Math.PI / 2;
+      copy.position.y = lift;
+      group.add(copy);
+      group.updateWorldMatrix(true, true);
+      const axles: THREE.Object3D[] = [];
+      copy.traverse((o) => {
+        if (/^axle_/.test(o.name)) axles.push(o);
+      });
+      for (const axle of axles) {
+        const extras = axle.userData as { side?: string; nodes?: string[] };
+        const side: Side = extras.side === 'right' ? 'B' : 'A';
+        // A pivot at the axle, turning about it; the wheel's meshes move onto it where they are.
+        const pivot = new THREE.Group();
+        axle.parent!.add(pivot);
+        pivot.position.copy(axle.position);
+        pivot.quaternion.copy(axle.quaternion);
+        pivot.updateWorldMatrix(true, false);
+        for (const name of extras.nodes ?? []) {
+          const mesh = copy.getObjectByName(name);
+          if (mesh) pivot.attach(mesh);
+        }
+        // The axle runs across the car (the model's z): find which way a positive turn rolls the wheel forward.
+        const centre = pivot.getWorldPosition(new THREE.Vector3());
+        const top = pivot.worldToLocal(centre.clone().add(new THREE.Vector3(0, 30, 0)));
+        const before = pivot.localToWorld(top.clone());
+        pivot.rotation.z += 0.01;
+        pivot.updateWorldMatrix(true, false);
+        const after = pivot.localToWorld(top.clone());
+        pivot.rotation.z -= 0.01;
+        pivot.updateWorldMatrix(true, false);
+        // Rolling forward, the top of a wheel moves forwards (−z in the car's frame), like the car.
+        wheels[side].push({ node: pivot, base: pivot.rotation.z, sign: group.worldToLocal(after.clone()).z - group.worldToLocal(before.clone()).z < 0 ? 1 : -1 });
+      }
+      onReady(copy);
+    },
+    (e: unknown) => console.warn('The 4WD chassis model did not load:', e),
+  );
+  return {
+    group,
+    terminals(side) {
+      group.updateMatrix();
+      const t = TERMINALS_4WD[side];
+      return { red: t.red.clone().applyMatrix4(group.matrix), black: t.black.clone().applyMatrix4(group.matrix) };
+    },
+    setSpeed(side, speed) {
+      speeds[side] = speed;
+    },
+    spin(side, speed, dt) {
+      angle[side] += speed * MAX_TURNS_PER_SECOND * Math.PI * 2 * dt;
+      for (const w of wheels[side]) w.node.rotation.z = w.base + w.sign * angle[side];
     },
     turns: (side) => angle[side] / (Math.PI * 2),
     speed: (side) => speeds[side],

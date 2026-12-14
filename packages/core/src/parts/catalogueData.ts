@@ -3,7 +3,7 @@
  * workbench-parts/catalogue/ with a picture in its thumbs/ folder. Made by scripts/workbench-catalogue.mjs
  * from the models (sizes in millimetres, pins from their `pin_*` anchors): do not edit by hand.
  */
-import type { PartBehaviour, PartPin } from '@tariro-studio/core';
+import type { PartBehaviour, PartPin } from './customPart.js';
 
 export interface CatalogueEntry {
   /** The model's file name in workbench-parts/catalogue/. */
@@ -19,7 +19,7 @@ export interface CatalogueEntry {
   behaviour: PartBehaviour;
 }
 
-export const CATALOGUE_GROUPS: string[] = ["Motion","Power & tools","Sensors","Boards","Displays","Switching","Basics"];
+export const CATALOGUE_GROUPS: string[] = ["Motion","Power & tools","Sensors","Boards","Basics","Displays","Switching"];
 
 export const CATALOGUE: CatalogueEntry[] = [
  {
@@ -202,7 +202,59 @@ export const CATALOGUE: CatalogueEntry[] = [
    }
   ],
   "behaviour": {
-   "model": "none"
+   "model": "step-dir",
+   "step": "STEP",
+   "dir": "DIR",
+   "en": "EN",
+   "vcc": "VDD",
+   "gnd": "GND"
+  }
+ },
+ {
+  "file": "battery-holder-4aa.glb",
+  "key": "battery-4aa",
+  "name": "4 × AA battery holder",
+  "group": "Power & tools",
+  "keywords": [
+   "battery",
+   "aa",
+   "holder",
+   "power",
+   "6v"
+  ],
+  "description": "Four AA cells in series: 6 V (4.8 V with rechargeables)",
+  "size": [
+   121.8,
+   15,
+   62
+  ],
+  "pins": [
+   {
+    "id": "BAT+",
+    "name": "BAT+",
+    "role": "signal",
+    "position": [
+     60.1,
+     2,
+     -24.2
+    ]
+   },
+   {
+    "id": "BAT-",
+    "name": "BAT-",
+    "role": "signal",
+    "position": [
+     60.1,
+     2,
+     24.2
+    ]
+   }
+  ],
+  "behaviour": {
+   "model": "battery",
+   "pos": "BAT+",
+   "neg": "BAT-",
+   "volts": 6
   }
  },
  {
@@ -255,7 +307,10 @@ export const CATALOGUE: CatalogueEntry[] = [
    }
   ],
   "behaviour": {
-   "model": "none"
+   "model": "battery",
+   "pos": "POS",
+   "neg": "NEG",
+   "volts": 5
   }
  },
  {
@@ -318,7 +373,10 @@ export const CATALOGUE: CatalogueEntry[] = [
    }
   ],
   "behaviour": {
-   "model": "none"
+   "model": "dht",
+   "vcc": "VCC",
+   "data": "DATA",
+   "gnd": "GND"
   }
  },
  {
@@ -371,6 +429,32 @@ export const CATALOGUE: CatalogueEntry[] = [
     ]
    }
   ],
+  "behaviour": {
+   "model": "dht",
+   "vcc": "VCC",
+   "data": "DATA",
+   "gnd": "GND"
+  }
+ },
+ {
+  "file": "encoder-disc-20.glb",
+  "key": "encoder-disc",
+  "name": "Encoder disc (20 slots)",
+  "group": "Motion",
+  "keywords": [
+   "encoder",
+   "disc",
+   "slots",
+   "speed",
+   "odometry"
+  ],
+  "description": "20-slot encoder disc for a slot speed sensor",
+  "size": [
+   25,
+   25,
+   3
+  ],
+  "pins": [],
   "behaviour": {
    "model": "none"
   }
@@ -1661,7 +1745,19 @@ export const CATALOGUE: CatalogueEntry[] = [
    }
   ],
   "behaviour": {
-   "model": "none"
+   "model": "motor-driver",
+   "in1": "IN1",
+   "in2": "IN2",
+   "out1": "OUT1",
+   "out2": "OUT2",
+   "vcc": "VIN",
+   "gnd": "GND",
+   "ena": "ENA",
+   "in3": "IN3",
+   "in4": "IN4",
+   "enb": "ENB",
+   "out3": "OUT3",
+   "out4": "OUT4"
   }
  },
  {
@@ -1703,7 +1799,9 @@ export const CATALOGUE: CatalogueEntry[] = [
    }
   ],
   "behaviour": {
-   "model": "none"
+   "model": "ldr",
+   "a": "1",
+   "b": "2"
   }
  },
  {
@@ -1771,6 +1869,515 @@ export const CATALOGUE: CatalogueEntry[] = [
    "gnd": "GND",
    "out": "AO",
    "what": "light"
+  }
+ },
+ {
+  "file": "led-5mm-bicolour.glb",
+  "key": "led-bicolour",
+  "name": "Bi-colour LED (red/green)",
+  "group": "Basics",
+  "keywords": [
+   "led",
+   "bicolour",
+   "bicolor",
+   "red",
+   "green"
+  ],
+  "description": "Two-lead red/green LED: one colour each way round",
+  "size": [
+   5.5,
+   35.6,
+   5.8
+  ],
+  "pins": [
+   {
+    "id": "A",
+    "name": "A",
+    "role": "signal",
+    "position": [
+     1.1,
+     0,
+     0
+    ]
+   },
+   {
+    "id": "K",
+    "name": "K",
+    "role": "signal",
+    "position": [
+     -1.4,
+     2,
+     0
+    ]
+   }
+  ],
+  "behaviour": {
+   "model": "light",
+   "anode": "A",
+   "cathode": "K",
+   "colour": "red"
+  }
+ },
+ {
+  "file": "led-5mm-blue.glb",
+  "key": "led-blue",
+  "name": "Blue LED (5 mm)",
+  "group": "Basics",
+  "keywords": [
+   "led",
+   "blue",
+   "light",
+   "5mm"
+  ],
+  "description": "Blue 5 mm LED",
+  "size": [
+   5.5,
+   35.6,
+   5.8
+  ],
+  "pins": [
+   {
+    "id": "A",
+    "name": "A",
+    "role": "signal",
+    "position": [
+     1.1,
+     0,
+     0
+    ]
+   },
+   {
+    "id": "K",
+    "name": "K",
+    "role": "signal",
+    "position": [
+     -1.4,
+     2,
+     0
+    ]
+   }
+  ],
+  "behaviour": {
+   "model": "light",
+   "anode": "A",
+   "cathode": "K",
+   "colour": "blue"
+  }
+ },
+ {
+  "file": "led-5mm-green.glb",
+  "key": "led-green",
+  "name": "Green LED (5 mm)",
+  "group": "Basics",
+  "keywords": [
+   "led",
+   "green",
+   "light",
+   "5mm"
+  ],
+  "description": "Green 5 mm diffused LED",
+  "size": [
+   5.5,
+   35.6,
+   5.8
+  ],
+  "pins": [
+   {
+    "id": "A",
+    "name": "A",
+    "role": "signal",
+    "position": [
+     1.1,
+     0,
+     0
+    ]
+   },
+   {
+    "id": "K",
+    "name": "K",
+    "role": "signal",
+    "position": [
+     -1.4,
+     2,
+     0
+    ]
+   }
+  ],
+  "behaviour": {
+   "model": "light",
+   "anode": "A",
+   "cathode": "K",
+   "colour": "green"
+  }
+ },
+ {
+  "file": "led-5mm-ir.glb",
+  "key": "led-ir",
+  "name": "Infrared LED (5 mm)",
+  "group": "Basics",
+  "keywords": [
+   "led",
+   "infrared",
+   "ir",
+   "remote"
+  ],
+  "description": "940 nm infrared LED: invisible to the eye, a phone camera sees it",
+  "size": [
+   5.5,
+   35.6,
+   5.8
+  ],
+  "pins": [
+   {
+    "id": "A",
+    "name": "A",
+    "role": "signal",
+    "position": [
+     1.1,
+     0,
+     0
+    ]
+   },
+   {
+    "id": "K",
+    "name": "K",
+    "role": "signal",
+    "position": [
+     -1.4,
+     2,
+     0
+    ]
+   }
+  ],
+  "behaviour": {
+   "model": "light",
+   "anode": "A",
+   "cathode": "K",
+   "colour": "red"
+  }
+ },
+ {
+  "file": "led-5mm-red.glb",
+  "key": "led-red",
+  "name": "Red LED (5 mm)",
+  "group": "Basics",
+  "keywords": [
+   "led",
+   "red",
+   "light",
+   "5mm"
+  ],
+  "description": "Red 5 mm diffused LED",
+  "size": [
+   5.5,
+   35.6,
+   5.8
+  ],
+  "pins": [
+   {
+    "id": "A",
+    "name": "A",
+    "role": "signal",
+    "position": [
+     1.1,
+     0,
+     0
+    ]
+   },
+   {
+    "id": "K",
+    "name": "K",
+    "role": "signal",
+    "position": [
+     -1.4,
+     2,
+     0
+    ]
+   }
+  ],
+  "behaviour": {
+   "model": "light",
+   "anode": "A",
+   "cathode": "K",
+   "colour": "red"
+  }
+ },
+ {
+  "file": "led-5mm-uv.glb",
+  "key": "led-uv",
+  "name": "UV LED (5 mm)",
+  "group": "Basics",
+  "keywords": [
+   "led",
+   "uv",
+   "ultraviolet",
+   "purple"
+  ],
+  "description": "Ultraviolet 5 mm LED",
+  "size": [
+   5.5,
+   35.6,
+   5.8
+  ],
+  "pins": [
+   {
+    "id": "A",
+    "name": "A",
+    "role": "signal",
+    "position": [
+     1.1,
+     0,
+     0
+    ]
+   },
+   {
+    "id": "K",
+    "name": "K",
+    "role": "signal",
+    "position": [
+     -1.4,
+     2,
+     0
+    ]
+   }
+  ],
+  "behaviour": {
+   "model": "light",
+   "anode": "A",
+   "cathode": "K",
+   "colour": "blue"
+  }
+ },
+ {
+  "file": "led-5mm-warm-white.glb",
+  "key": "led-warm",
+  "name": "Warm white LED (5 mm)",
+  "group": "Basics",
+  "keywords": [
+   "led",
+   "warm",
+   "white",
+   "light",
+   "5mm"
+  ],
+  "description": "Warm white 5 mm LED",
+  "size": [
+   5.5,
+   35.6,
+   5.8
+  ],
+  "pins": [
+   {
+    "id": "A",
+    "name": "A",
+    "role": "signal",
+    "position": [
+     1.1,
+     0,
+     0
+    ]
+   },
+   {
+    "id": "K",
+    "name": "K",
+    "role": "signal",
+    "position": [
+     -1.4,
+     2,
+     0
+    ]
+   }
+  ],
+  "behaviour": {
+   "model": "light",
+   "anode": "A",
+   "cathode": "K",
+   "colour": "white"
+  }
+ },
+ {
+  "file": "led-5mm-white.glb",
+  "key": "led-white",
+  "name": "White LED (5 mm)",
+  "group": "Basics",
+  "keywords": [
+   "led",
+   "white",
+   "light",
+   "5mm"
+  ],
+  "description": "White 5 mm water-clear LED",
+  "size": [
+   5.5,
+   35.6,
+   5.8
+  ],
+  "pins": [
+   {
+    "id": "A",
+    "name": "A",
+    "role": "signal",
+    "position": [
+     1.1,
+     0,
+     0
+    ]
+   },
+   {
+    "id": "K",
+    "name": "K",
+    "role": "signal",
+    "position": [
+     -1.4,
+     2,
+     0
+    ]
+   }
+  ],
+  "behaviour": {
+   "model": "light",
+   "anode": "A",
+   "cathode": "K",
+   "colour": "white"
+  }
+ },
+ {
+  "file": "led-5mm-yellow.glb",
+  "key": "led-yellow",
+  "name": "Yellow LED (5 mm)",
+  "group": "Basics",
+  "keywords": [
+   "led",
+   "yellow",
+   "light",
+   "5mm"
+  ],
+  "description": "Yellow 5 mm diffused LED",
+  "size": [
+   5.5,
+   35.6,
+   5.8
+  ],
+  "pins": [
+   {
+    "id": "A",
+    "name": "A",
+    "role": "signal",
+    "position": [
+     1.1,
+     0,
+     0
+    ]
+   },
+   {
+    "id": "K",
+    "name": "K",
+    "role": "signal",
+    "position": [
+     -1.4,
+     2,
+     0
+    ]
+   }
+  ],
+  "behaviour": {
+   "model": "light",
+   "anode": "A",
+   "cathode": "K",
+   "colour": "yellow"
+  }
+ },
+ {
+  "file": "led-cob.glb",
+  "key": "led-cob",
+  "name": "COB LED (5 W)",
+  "group": "Basics",
+  "keywords": [
+   "led",
+   "cob",
+   "power",
+   "light",
+   "white"
+  ],
+  "description": "5 W chip-on-board LED (switch it with a transistor or relay)",
+  "size": [
+   20,
+   1.8,
+   20
+  ],
+  "pins": [
+   {
+    "id": "A",
+    "name": "A",
+    "role": "signal",
+    "position": [
+     8,
+     1.3,
+     8
+    ]
+   },
+   {
+    "id": "K",
+    "name": "K",
+    "role": "signal",
+    "position": [
+     -8,
+     1.3,
+     -8
+    ]
+   }
+  ],
+  "behaviour": {
+   "model": "light",
+   "anode": "A",
+   "cathode": "K",
+   "colour": "white"
+  }
+ },
+ {
+  "file": "led-smd-2835.glb",
+  "key": "led-2835",
+  "name": "SMD 2835 LED",
+  "group": "Basics",
+  "keywords": [
+   "led",
+   "smd",
+   "2835",
+   "white"
+  ],
+  "description": "White SMD 2835 LED",
+  "size": [
+   3.6,
+   1,
+   2.8
+  ],
+  "pins": [
+   {
+    "id": "A",
+    "name": "A",
+    "role": "signal",
+    "position": [
+     1,
+     0.1,
+     0
+    ]
+   },
+   {
+    "id": "K",
+    "name": "K",
+    "role": "signal",
+    "position": [
+     -1.2,
+     0.1,
+     0
+    ]
+   }
+  ],
+  "behaviour": {
+   "model": "light",
+   "anode": "A",
+   "cathode": "K",
+   "colour": "white"
   }
  },
  {
@@ -1908,7 +2515,11 @@ export const CATALOGUE: CatalogueEntry[] = [
    }
   ],
   "behaviour": {
-   "model": "none"
+   "model": "oled",
+   "vcc": "VCC",
+   "gnd": "GND",
+   "sda": "SDA",
+   "scl": "SCL"
   }
  },
  {
@@ -2048,7 +2659,14 @@ export const CATALOGUE: CatalogueEntry[] = [
    }
   ],
   "behaviour": {
-   "model": "none"
+   "model": "relay",
+   "in": "S",
+   "vcc": "VCC",
+   "gnd": "GND",
+   "com": "K1_COM",
+   "no": "K1_NO",
+   "nc": "K1_NC",
+   "activeHigh": true
   }
  },
  {
@@ -2200,7 +2818,21 @@ export const CATALOGUE: CatalogueEntry[] = [
    }
   ],
   "behaviour": {
-   "model": "none"
+   "model": "relay",
+   "in": "IN1",
+   "vcc": "VCC",
+   "gnd": "GND",
+   "com": "K1_COM",
+   "no": "K1_NO",
+   "nc": "K1_NC",
+   "more": [
+    {
+     "in": "IN2",
+     "com": "K2_COM",
+     "no": "K2_NO",
+     "nc": "K2_NC"
+    }
+   ]
   }
  },
  {
@@ -2432,7 +3064,241 @@ export const CATALOGUE: CatalogueEntry[] = [
    }
   ],
   "behaviour": {
-   "model": "none"
+   "model": "relay",
+   "in": "IN1",
+   "vcc": "VCC",
+   "gnd": "GND",
+   "com": "K1_COM",
+   "no": "K1_NO",
+   "nc": "K1_NC",
+   "more": [
+    {
+     "in": "IN2",
+     "com": "K2_COM",
+     "no": "K2_NO",
+     "nc": "K2_NC"
+    },
+    {
+     "in": "IN3",
+     "com": "K3_COM",
+     "no": "K3_NO",
+     "nc": "K3_NC"
+    },
+    {
+     "in": "IN4",
+     "com": "K4_COM",
+     "no": "K4_NO",
+     "nc": "K4_NC"
+    }
+   ]
+  }
+ },
+ {
+  "file": "rgb-led-5mm-bare.glb",
+  "key": "rgb-bare",
+  "name": "RGB LED (4 legs)",
+  "group": "Basics",
+  "keywords": [
+   "rgb",
+   "led",
+   "colour",
+   "color",
+   "common cathode"
+  ],
+  "description": "5 mm common-cathode RGB LED: each colour leg needs its own resistor",
+  "size": [
+   5.8,
+   36.6,
+   5.5
+  ],
+  "pins": [
+   {
+    "id": "R",
+    "name": "R",
+    "role": "signal",
+    "position": [
+     0,
+     2,
+     1.7
+    ]
+   },
+   {
+    "id": "GND",
+    "name": "GND",
+    "role": "ground",
+    "position": [
+     0,
+     0,
+     0.5
+    ]
+   },
+   {
+    "id": "G",
+    "name": "G",
+    "role": "ground",
+    "position": [
+     0,
+     3,
+     -0.8
+    ]
+   },
+   {
+    "id": "B",
+    "name": "B",
+    "role": "signal",
+    "position": [
+     0,
+     3,
+     -2.1
+    ]
+   }
+  ],
+  "behaviour": {
+   "model": "rgb",
+   "r": "R",
+   "g": "G",
+   "b": "B",
+   "common": "GND"
+  }
+ },
+ {
+  "file": "rgb-led-module-5050.glb",
+  "key": "rgb-5050",
+  "name": "RGB LED module (SMD 5050)",
+  "group": "Basics",
+  "keywords": [
+   "rgb",
+   "led",
+   "colour",
+   "color",
+   "module",
+   "5050",
+   "smd"
+  ],
+  "description": "SMD 5050 RGB LED board (no resistors: add 220 Ω on each colour)",
+  "size": [
+   24.5,
+   5.5,
+   15
+  ],
+  "pins": [
+   {
+    "id": "GND",
+    "name": "-",
+    "role": "ground",
+    "position": [
+     12.2,
+     4.3,
+     -3.8
+    ]
+   },
+   {
+    "id": "B",
+    "name": "B",
+    "role": "signal",
+    "position": [
+     12.2,
+     4.3,
+     -1.3
+    ]
+   },
+   {
+    "id": "G",
+    "name": "G",
+    "role": "ground",
+    "position": [
+     12.2,
+     4.3,
+     1.3
+    ]
+   },
+   {
+    "id": "R",
+    "name": "R",
+    "role": "signal",
+    "position": [
+     12.2,
+     4.3,
+     3.8
+    ]
+   }
+  ],
+  "behaviour": {
+   "model": "rgb",
+   "r": "R",
+   "g": "G",
+   "b": "B",
+   "common": "GND"
+  }
+ },
+ {
+  "file": "rgb-led-module-5mm.glb",
+  "key": "rgb-module",
+  "name": "RGB LED module (5 mm)",
+  "group": "Basics",
+  "keywords": [
+   "rgb",
+   "led",
+   "colour",
+   "color",
+   "module",
+   "ky-016"
+  ],
+  "description": "5 mm common-cathode RGB LED on a board with a 150 Ω resistor per colour",
+  "size": [
+   24.5,
+   14.8,
+   15
+  ],
+  "pins": [
+   {
+    "id": "GND",
+    "name": "-",
+    "role": "ground",
+    "position": [
+     12.2,
+     4.3,
+     -3.8
+    ]
+   },
+   {
+    "id": "B",
+    "name": "B",
+    "role": "signal",
+    "position": [
+     12.2,
+     4.3,
+     -1.3
+    ]
+   },
+   {
+    "id": "G",
+    "name": "G",
+    "role": "ground",
+    "position": [
+     12.2,
+     4.3,
+     1.3
+    ]
+   },
+   {
+    "id": "R",
+    "name": "R",
+    "role": "signal",
+    "position": [
+     12.2,
+     4.3,
+     3.8
+    ]
+   }
+  ],
+  "behaviour": {
+   "model": "rgb",
+   "r": "R",
+   "g": "G",
+   "b": "B",
+   "common": "GND",
+   "ohms": 150
   }
  },
  {
@@ -2489,7 +3355,8 @@ export const CATALOGUE: CatalogueEntry[] = [
    "vcc": "VCC",
    "gnd": "GND",
    "out": "OUT",
-   "what": "sound"
+   "what": "sound",
+   "activeHigh": true
   }
  },
  {
@@ -2967,6 +3834,54 @@ export const CATALOGUE: CatalogueEntry[] = [
   }
  },
  {
+  "file": "tt-gear-motor.glb",
+  "key": "tt-motor",
+  "name": "TT gear motor",
+  "group": "Motion",
+  "keywords": [
+   "motor",
+   "dc",
+   "gear",
+   "yellow",
+   "tt",
+   "robot",
+   "wheel"
+  ],
+  "description": "TT 1:48 gear motor (3–6 V), the yellow robot-car motor",
+  "size": [
+   67.5,
+   22.5,
+   38.8
+  ],
+  "pins": [
+   {
+    "id": "M1",
+    "name": "M+",
+    "role": "signal",
+    "position": [
+     33.2,
+     16.3,
+     0
+    ]
+   },
+   {
+    "id": "M2",
+    "name": "M-",
+    "role": "signal",
+    "position": [
+     33.2,
+     6.3,
+     0
+    ]
+   }
+  ],
+  "behaviour": {
+   "model": "motor",
+   "pos": "M1",
+   "neg": "M2"
+  }
+ },
+ {
   "file": "uln2003-driver.glb",
   "key": "uln2003",
   "name": "ULN2003 stepper driver",
@@ -3095,7 +4010,13 @@ export const CATALOGUE: CatalogueEntry[] = [
    }
   ],
   "behaviour": {
-   "model": "none"
+   "model": "stepper-4",
+   "in1": "IN1",
+   "in2": "IN2",
+   "in3": "IN3",
+   "in4": "IN4",
+   "vcc": "VCC",
+   "gnd": "GND"
   }
  },
  {
@@ -3153,6 +4074,29 @@ export const CATALOGUE: CatalogueEntry[] = [
    "gnd": "GND",
    "out": "S",
    "what": "water level"
+  }
+ },
+ {
+  "file": "wheel-65mm.glb",
+  "key": "wheel-65",
+  "name": "Wheel 65 mm",
+  "group": "Motion",
+  "keywords": [
+   "wheel",
+   "tyre",
+   "tire",
+   "robot",
+   "car"
+  ],
+  "description": "65 mm rubber wheel for a TT motor",
+  "size": [
+   65,
+   65,
+   26
+  ],
+  "pins": [],
+  "behaviour": {
+   "model": "none"
   }
  },
  {

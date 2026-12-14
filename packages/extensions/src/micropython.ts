@@ -182,14 +182,16 @@ export function pinObject(ctx: EmitContext, n: string, mode: 'OUT' | 'IN' | 'IN_
 // no attenuation: the same numbers are scaled, so a block does the same on both boards.
 
 const rp2 = (ctx: EmitContext) => ctx.board.family === 'rp2040';
+/** The ESP8266's MicroPython: one ADC (ADC(0), read() 0–1024), no attenuation. */
+const esp8266 = (ctx: EmitContext) => ctx.board.family === 'esp8266';
 /** Set a PWM's duty from a whole number 0–1023 (`duty` is an int expression). */
 export const setDuty = (ctx: EmitContext, obj: string, duty: string): string => (rp2(ctx) ? `${obj}.duty_u16((${duty}) * 64)` : `${obj}.duty(${duty})`);
 /** A new PWM output, starting off. */
 export const newPwm = (ctx: EmitContext, pin: string, freq: string): string => (rp2(ctx) ? `PWM(Pin(${pin}), freq=${freq}, duty_u16=0)` : `PWM(Pin(${pin}), freq=${freq}, duty=0)`);
 /** An ADC on a pin, reading the full 0–3.3 V. */
-export const newAdc = (ctx: EmitContext, name: string, pin: string): string => (rp2(ctx) ? `${name} = ADC(Pin(${pin}))` : `${name} = ADC(Pin(${pin}))\n${name}.atten(ADC.ATTN_11DB)`);
+export const newAdc = (ctx: EmitContext, name: string, pin: string): string => (esp8266(ctx) ? `${name} = ADC(0)` : rp2(ctx) ? `${name} = ADC(Pin(${pin}))` : `${name} = ADC(Pin(${pin}))\n${name}.atten(ADC.ATTN_11DB)`);
 /** An ADC reading, 0–4095. */
-export const adcRead = (ctx: EmitContext, name: string): string => (rp2(ctx) ? `(${name}.read_u16() >> 4)` : `${name}.read()`);
+export const adcRead = (ctx: EmitContext, name: string): string => (esp8266(ctx) ? `min(${name}.read() * 4, 4095)` : rp2(ctx) ? `(${name}.read_u16() >> 4)` : `${name}.read()`);
 
 export function pwmObject(ctx: EmitContext, n: string): string {
   imp(ctx, 'from machine import Pin, PWM');

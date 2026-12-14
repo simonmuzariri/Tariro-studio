@@ -2,7 +2,7 @@
  * Wi-Fi for ESP32 boards (IoT kit): connect, status, IP address and a simple HTTP GET.
  * The network name and password are stored in the project file in plain text.
  */
-import { ORDER, type Emitter, type ExtensionManifest } from '@tariro-studio/core';
+import { ORDER, type EmitContext, type Emitter, type ExtensionManifest } from '@tariro-studio/core';
 import { include, serialBegin, STATEMENT, txt, valueIn } from './util.js';
 import { iotMicroPython } from './micropython.js';
 
@@ -41,11 +41,14 @@ const blocks: ExtensionManifest['blocks'] = [
   },
 ];
 
+/** Wi-Fi's header: WiFi.h on an ESP32, ESP8266WiFi.h on an ESP8266. */
+const wifiHeader = (ctx: EmitContext): void => include(ctx, ctx.board.family === 'esp8266' ? 'ESP8266WiFi.h' : 'WiFi.h');
+
 const emitters: Record<string, Emitter> = {
   wifi_connect: {
     kind: 'statement',
     emit: (ctx) => {
-      include(ctx, 'WiFi.h');
+      wifiHeader(ctx);
       serialBegin(ctx);
       ctx.contribute({
         section: 'functions',
@@ -70,7 +73,7 @@ const emitters: Record<string, Emitter> = {
     kind: 'value',
     type: 'boolean',
     emit: (ctx) => {
-      include(ctx, 'WiFi.h');
+      wifiHeader(ctx);
       return ['WiFi.status() == WL_CONNECTED', ORDER.EQUALITY];
     },
   },
@@ -78,7 +81,7 @@ const emitters: Record<string, Emitter> = {
     kind: 'value',
     type: 'string',
     emit: (ctx) => {
-      include(ctx, 'WiFi.h');
+      wifiHeader(ctx);
       return ['WiFi.localIP().toString()', ORDER.POSTFIX];
     },
   },
@@ -86,8 +89,8 @@ const emitters: Record<string, Emitter> = {
     kind: 'value',
     type: 'string',
     emit: (ctx) => {
-      include(ctx, 'WiFi.h');
-      include(ctx, 'HTTPClient.h');
+      wifiHeader(ctx);
+      include(ctx, ctx.board.family === 'esp8266' ? 'ESP8266HTTPClient.h' : 'HTTPClient.h');
       ctx.contribute({
         section: 'functions',
         key: 'iot:http',
@@ -97,7 +100,7 @@ const emitters: Record<string, Emitter> = {
           'String tariroHttpGet(String url) {',
           '  if (WiFi.status() != WL_CONNECTED) return "";',
           '  HTTPClient http;',
-          '  http.begin(url);',
+          ...(ctx.board.family === 'esp8266' ? ['  WiFiClient client;', '  http.begin(client, url);'] : ['  http.begin(url);']),
           '  int code = http.GET();',
           `  String body = code == 200 ? http.getString() : String("");`,
           '  http.end();',
@@ -116,8 +119,8 @@ export const iotExtension: ExtensionManifest = {
   version: '0.1.0',
   category: 'iot',
   kits: ['IoT'],
-  description: 'Connect an ESP32 board to Wi-Fi and fetch data from the web.',
-  boards: ['malkon-esp32s3', 'esp32-s3-devkitc'],
+  description: 'Connect an ESP32 or ESP8266 board to Wi-Fi and fetch data from the web.',
+  boards: ['malkon-esp32s3', 'esp32-s3-devkitc', 'esp32-devkit-v1', 'esp8266-nodemcu', 'esp32-s3-supermini', 'xiao-esp32c3', 'esp32-cam'],
   blocks,
   emitters: { arduino: emitters, micropython: iotMicroPython },
   toolbox: [

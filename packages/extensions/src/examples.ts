@@ -12,7 +12,7 @@ export interface ExampleProject {
   title: string;
   description: string;
   /** Kit the example belongs to (shown as a group in the menu). */
-  kit: 'Starter' | 'Robotics' | 'IoT';
+  kit: 'Starter' | 'Robotics' | 'IoT' | 'Parts';
   /** First board is the one the example opens with; all listed boards are compile-tested. */
   boards: string[];
   /** Extensions (beyond the board's built-ins) the example turns on. */
@@ -184,5 +184,6 @@ import { AI_EXAMPLES, AUTONOMY_EXAMPLES } from './examples-ai.js';
 import { DEBUG_EXAMPLES } from './examples-debug.js';
 import { SMART_EXAMPLES } from './examples-smart.js';
 import { VISION_EXAMPLES } from './examples-vision.js';
+import { PARTS_EXAMPLES } from './examples-parts.js';
 
-export const EXAMPLES: ExampleProject[] = [blink, tariroMotors, nightLight, ...KIT_EXAMPLES, ...ROBOTICS_EXAMPLES, ...AUTONOMY_EXAMPLES, ...AI_EXAMPLES, ...SMART_EXAMPLES, ...VISION_EXAMPLES, ...DEBUG_EXAMPLES];
+export const EXAMPLES: ExampleProject[] = [blink, tariroMotors, nightLight, ...KIT_EXAMPLES, ...ROBOTICS_EXAMPLES, ...AUTONOMY_EXAMPLES, ...AI_EXAMPLES, ...SMART_EXAMPLES, ...VISION_EXAMPLES, ...DEBUG_EXAMPLES, ...PARTS_EXAMPLES];

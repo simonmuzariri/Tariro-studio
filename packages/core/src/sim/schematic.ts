@@ -128,6 +128,49 @@ function legsOf(p: Part): Array<[string, string]> {
         ['R', p.r],
         ['GND', p.gnd],
       ];
+    case 'relay':
+      return [
+        ['IN', p.input],
+        ['VCC', p.vcc],
+        ['GND', p.gnd],
+        ['COM', p.com],
+        ['NO', p.no],
+        ['NC', p.nc],
+      ];
+    case 'driver-channel':
+      return [
+        ['IN1', p.in1],
+        ['IN2', p.in2],
+        ...(p.en ? ([['EN', p.en]] as Array<[string, string]>) : []),
+        ['OUT1', p.out1],
+        ['OUT2', p.out2],
+        ['VS', p.vcc],
+        ['GND', p.gnd],
+      ];
+    case 'stepper-driver':
+      return [
+        ['IN1', p.ins[0]],
+        ['IN2', p.ins[1]],
+        ['IN3', p.ins[2]],
+        ['IN4', p.ins[3]],
+        ['VCC', p.vcc],
+        ['GND', p.gnd],
+      ];
+    case 'step-dir':
+      return [
+        ['STEP', p.step],
+        ['DIR', p.dir],
+        ...(p.en ? ([['EN', p.en]] as Array<[string, string]>) : []),
+        ['VDD', p.vcc],
+        ['GND', p.gnd],
+      ];
+    case 'dht':
+      return [
+        ['VCC', p.vcc],
+        ['DATA', p.data],
+        ['GND', p.gnd],
+      ];
+    case 'oled':
     case 'lcd':
     case 'pca9685':
       return [

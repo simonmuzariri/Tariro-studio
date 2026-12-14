@@ -150,6 +150,51 @@ export const BehaviourSchema = z.discriminatedUnion('model', [
   z.object({ model: z.literal('motor'), pos: PinRef, neg: PinRef, shape: Id.optional() }),
   /** Points where its signal says, as a hobby servo; `shape` turns about the part's up axis. */
   z.object({ model: z.literal('servo'), signal: PinRef, vcc: PinRef, gnd: PinRef, shape: Id.optional() }),
+  /** An RGB LED (common cathode): R, G and B light with the current through them; `ohms` = the board's resistor on each colour. */
+  z.object({ model: z.literal('rgb'), r: PinRef, g: PinRef, b: PinRef, common: PinRef, ohms: z.number().min(0).max(100_000).optional() }),
+  /** A battery or a supply: `volts` between + and −. */
+  z.object({ model: z.literal('battery'), pos: PinRef, neg: PinRef, volts: z.number().min(0.5).max(30) }),
+  /** A light-dependent resistor between its two legs (its resistance falls as the light rises). */
+  z.object({ model: z.literal('ldr'), a: PinRef, b: PinRef }),
+  /**
+   * A relay module: IN switches the relay (HIGH on `activeHigh` boards, else LOW), which joins COM to NO
+   * (else COM to NC). `more` = the other channels of a 2- or 4-channel board.
+   */
+  z.object({
+    model: z.literal('relay'),
+    in: PinRef,
+    vcc: PinRef,
+    gnd: PinRef,
+    com: PinRef,
+    no: PinRef,
+    nc: PinRef,
+    activeHigh: z.boolean().optional(),
+    more: z.array(z.object({ in: PinRef, com: PinRef, no: PinRef, nc: PinRef })).max(7).optional(),
+  }),
+  /** A dual H-bridge (L298N): IN1/IN2 (and EN) drive OUT1/OUT2; IN3/IN4 (and ENB) drive OUT3/OUT4. VCC is the motor supply. */
+  z.object({
+    model: z.literal('motor-driver'),
+    in1: PinRef,
+    in2: PinRef,
+    out1: PinRef,
+    out2: PinRef,
+    vcc: PinRef,
+    gnd: PinRef,
+    ena: PinRef.optional(),
+    in3: PinRef.optional(),
+    in4: PinRef.optional(),
+    enb: PinRef.optional(),
+    out3: PinRef.optional(),
+    out4: PinRef.optional(),
+  }),
+  /** A ULN2003 board with a 28BYJ-48: IN1–IN4 in sequence turn the motor (4096 half-steps a turn). */
+  z.object({ model: z.literal('stepper-4'), in1: PinRef, in2: PinRef, in3: PinRef, in4: PinRef, vcc: PinRef, gnd: PinRef }),
+  /** A STEP/DIR driver (A4988) with its motor: one step for each pulse on STEP (200 a turn). */
+  z.object({ model: z.literal('step-dir'), step: PinRef, dir: PinRef, vcc: PinRef, gnd: PinRef, en: PinRef.optional() }),
+  /** A DHT11 temperature and humidity sensor. */
+  z.object({ model: z.literal('dht'), vcc: PinRef, data: PinRef, gnd: PinRef }),
+  /** An SSD1306 OLED on I²C. */
+  z.object({ model: z.literal('oled'), vcc: PinRef, gnd: PinRef, sda: PinRef, scl: PinRef }),
 ]);
 export type PartBehaviour = z.infer<typeof BehaviourSchema>;
 export type BehaviourModel = PartBehaviour['model'];
@@ -162,6 +207,15 @@ export const BEHAVIOUR_NAMES: Record<BehaviourModel, string> = {
   sound: 'Buzzer',
   motor: 'DC motor',
   servo: 'Servo',
+  rgb: 'RGB LED',
+  battery: 'Battery or supply',
+  ldr: 'Light-dependent resistor',
+  relay: 'Relay module',
+  'motor-driver': 'Motor driver (H-bridge)',
+  'stepper-4': 'Stepper on a ULN2003 driver',
+  'step-dir': 'Stepper on a STEP/DIR driver',
+  dht: 'Temperature and humidity sensor (DHT11)',
+  oled: 'OLED display (I²C)',
 };
 /** The pins each behaviour is wired through, with what each one is for. */
 export const BEHAVIOUR_PINS: Record<BehaviourModel, Array<{ key: string; label: string; role: PinRole }>> = {
@@ -196,6 +250,61 @@ export const BEHAVIOUR_PINS: Record<BehaviourModel, Array<{ key: string; label: 
     { key: 'signal', label: 'Signal', role: 'pwm-in' },
     { key: 'vcc', label: 'V+', role: 'power' },
     { key: 'gnd', label: 'GND', role: 'ground' },
+  ],
+  rgb: [
+    { key: 'r', label: 'Red', role: 'signal' },
+    { key: 'g', label: 'Green', role: 'signal' },
+    { key: 'b', label: 'Blue', role: 'signal' },
+    { key: 'common', label: 'Common (−)', role: 'ground' },
+  ],
+  battery: [
+    { key: 'pos', label: '+', role: 'power' },
+    { key: 'neg', label: '−', role: 'ground' },
+  ],
+  ldr: [
+    { key: 'a', label: 'Leg 1', role: 'signal' },
+    { key: 'b', label: 'Leg 2', role: 'signal' },
+  ],
+  relay: [
+    { key: 'in', label: 'IN', role: 'signal' },
+    { key: 'vcc', label: 'VCC', role: 'power' },
+    { key: 'gnd', label: 'GND', role: 'ground' },
+    { key: 'com', label: 'COM', role: 'signal' },
+    { key: 'no', label: 'NO', role: 'signal' },
+    { key: 'nc', label: 'NC', role: 'signal' },
+  ],
+  'motor-driver': [
+    { key: 'in1', label: 'IN1', role: 'signal' },
+    { key: 'in2', label: 'IN2', role: 'signal' },
+    { key: 'out1', label: 'OUT1', role: 'signal' },
+    { key: 'out2', label: 'OUT2', role: 'signal' },
+    { key: 'vcc', label: 'Motor supply', role: 'power' },
+    { key: 'gnd', label: 'GND', role: 'ground' },
+  ],
+  'stepper-4': [
+    { key: 'in1', label: 'IN1', role: 'signal' },
+    { key: 'in2', label: 'IN2', role: 'signal' },
+    { key: 'in3', label: 'IN3', role: 'signal' },
+    { key: 'in4', label: 'IN4', role: 'signal' },
+    { key: 'vcc', label: 'VCC', role: 'power' },
+    { key: 'gnd', label: 'GND', role: 'ground' },
+  ],
+  'step-dir': [
+    { key: 'step', label: 'STEP', role: 'signal' },
+    { key: 'dir', label: 'DIR', role: 'signal' },
+    { key: 'vcc', label: 'VDD', role: 'power' },
+    { key: 'gnd', label: 'GND', role: 'ground' },
+  ],
+  dht: [
+    { key: 'vcc', label: 'VCC', role: 'power' },
+    { key: 'data', label: 'DATA', role: 'signal' },
+    { key: 'gnd', label: 'GND', role: 'ground' },
+  ],
+  oled: [
+    { key: 'vcc', label: 'VCC', role: 'power' },
+    { key: 'gnd', label: 'GND', role: 'ground' },
+    { key: 'sda', label: 'SDA', role: 'i2c-sda' },
+    { key: 'scl', label: 'SCL', role: 'i2c-scl' },
   ],
 };
 
@@ -668,13 +777,55 @@ export function customCircuitParts(def: CustomPart, id: string, label: string, n
       return [{ kind: 'dc-motor', id, label, pos: n(b.pos), neg: n(b.neg) }];
     case 'servo':
       return [{ kind: 'servo', id, label, signal: n(b.signal), pos: n(b.vcc), neg: n(b.gnd) }];
+    case 'rgb': {
+      // A module's resistors sit between each colour pin and its LED.
+      if (!b.ohms) return [{ kind: 'rgb-led', id, label, r: n(b.r), g: n(b.g), b: n(b.b), cathode: n(b.common) }];
+      const mid = (c: string) => `${id}:${c}:led`;
+      return [
+        { kind: 'resistor', id: `${id}-rr`, label: `${label} red resistor`, a: n(b.r), b: mid('r'), ohms: b.ohms },
+        { kind: 'resistor', id: `${id}-rg`, label: `${label} green resistor`, a: n(b.g), b: mid('g'), ohms: b.ohms },
+        { kind: 'resistor', id: `${id}-rb`, label: `${label} blue resistor`, a: n(b.b), b: mid('b'), ohms: b.ohms },
+        { kind: 'rgb-led', id, label, r: mid('r'), g: mid('g'), b: mid('b'), cathode: n(b.common) },
+      ];
+    }
+    case 'battery':
+      return [{ kind: 'battery', id, label, pos: n(b.pos), neg: n(b.neg), volts: b.volts }];
+    case 'ldr':
+      return [{ kind: 'ldr', id, label, a: n(b.a), b: n(b.b) }];
+    case 'relay':
+      return [{ in: b.in, com: b.com, no: b.no, nc: b.nc }, ...(b.more ?? [])].map((ch, i) => ({
+        kind: 'relay' as const,
+        id: i ? `${id}-k${i + 1}` : id,
+        label: i || b.more?.length ? `${label} (K${i + 1})` : label,
+        input: n(ch.in),
+        vcc: n(b.vcc),
+        gnd: n(b.gnd),
+        com: n(ch.com),
+        no: n(ch.no),
+        nc: n(ch.nc),
+        activeHigh: !!b.activeHigh,
+      }));
+    case 'motor-driver': {
+      const out: Part[] = [{ kind: 'driver-channel', id, label: b.in3 ? `${label} (A)` : label, in1: n(b.in1), in2: n(b.in2), ...(b.ena ? { en: n(b.ena) } : {}), out1: n(b.out1), out2: n(b.out2), vcc: n(b.vcc), gnd: n(b.gnd) }];
+      if (b.in3 && b.in4 && b.out3 && b.out4)
+        out.push({ kind: 'driver-channel', id: `${id}-b`, label: `${label} (B)`, in1: n(b.in3), in2: n(b.in4), ...(b.enb ? { en: n(b.enb) } : {}), out1: n(b.out3), out2: n(b.out4), vcc: n(b.vcc), gnd: n(b.gnd) });
+      return out;
+    }
+    case 'stepper-4':
+      return [{ kind: 'stepper-driver', id, label, ins: [n(b.in1), n(b.in2), n(b.in3), n(b.in4)], vcc: n(b.vcc), gnd: n(b.gnd), stepsPerTurn: 4096 }];
+    case 'step-dir':
+      return [{ kind: 'step-dir', id, label, step: n(b.step), dir: n(b.dir), ...(b.en ? { en: n(b.en) } : {}), vcc: n(b.vcc), gnd: n(b.gnd), stepsPerTurn: 200 }];
+    case 'dht':
+      return [{ kind: 'dht', id, label, vcc: n(b.vcc), data: n(b.data), gnd: n(b.gnd) }];
+    case 'oled':
+      return [{ kind: 'oled', id, label, vcc: n(b.vcc), gnd: n(b.gnd), sda: n(b.sda), scl: n(b.scl) }];
   }
 }
 
 /** What the learner operates on the bench for this part (as for the built-in parts). */
 export function customControl(def: CustomPart): 'press' | 'toggle' | 'detect' | 'level' | undefined {
   const b = def.behaviour;
-  return b.model === 'switch' ? (b.latching ? 'toggle' : 'press') : b.model === 'digital-sensor' ? 'detect' : b.model === 'analog-sensor' ? 'level' : undefined;
+  return b.model === 'switch' ? (b.latching ? 'toggle' : 'press') : b.model === 'digital-sensor' ? 'detect' : b.model === 'analog-sensor' || b.model === 'ldr' || b.model === 'dht' ? 'level' : undefined;
 }
 
 // ───────────────────────────── starting points

@@ -65,6 +65,18 @@ function legsOf(p: Part): Record<string, string> {
       return { vcc: p.vcc, gnd: p.gnd, do: p.dout, ao: p.aout };
     case 'colour-sensor':
       return { s0: p.s0, s1: p.s1, oe: p.oe, gnd: p.gnd, s3: p.s3, s2: p.s2, out: p.out, vcc: p.vcc };
+    case 'relay':
+      return { in: p.input, vcc: p.vcc, gnd: p.gnd, com: p.com, no: p.no, nc: p.nc };
+    case 'driver-channel':
+      return { in1: p.in1, in2: p.in2, ...(p.en ? { en: p.en } : {}), out1: p.out1, out2: p.out2, vcc: p.vcc, gnd: p.gnd };
+    case 'stepper-driver':
+      return { in1: p.ins[0], in2: p.ins[1], in3: p.ins[2], in4: p.ins[3], vcc: p.vcc, gnd: p.gnd };
+    case 'step-dir':
+      return { step: p.step, dir: p.dir, ...(p.en ? { en: p.en } : {}), vcc: p.vcc, gnd: p.gnd };
+    case 'dht':
+      return { vcc: p.vcc, data: p.data, gnd: p.gnd };
+    case 'oled':
+      return { gnd: p.gnd, vcc: p.vcc, sda: p.sda, scl: p.scl };
     default:
       // The board's own motor driver, and modules not placed on the workbench.
       return {};

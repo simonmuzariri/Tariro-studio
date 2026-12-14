@@ -149,7 +149,7 @@ export function upgradeLegacyKits(raw: unknown): unknown {
   if (!circuit?.fixtures?.some((f) => f?.kind === 'pca9685' && 'battery' in f)) return raw;
   const board = BOARDS.find((b) => b.id === r.board);
   const bus = board?.pins.i2c;
-  const rail = board && (board.family === 'esp32' || board.family === 'rp2040') ? '3V3' : '5V';
+  const rail = board && (board.family === 'esp32' || board.family === 'esp8266' || board.family === 'rp2040') ? '3V3' : '5V';
   const wires = [...(circuit.wires ?? [])];
   const fixtures: RawKit[] = [];
   const ids = new Set(circuit.fixtures.map((f) => f.id));

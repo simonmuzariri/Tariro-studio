@@ -300,6 +300,7 @@ export const sensorsExtension: ExtensionManifest = {
   live: { ...sensorsLive, ...colourLive },
   simulatorOnly: {
     sensor_ultrasonic_cm: 'Live mode cannot read an ultrasonic sensor: Firmata cannot time its echo.',
+    sensor_dht: 'Live mode cannot read a DHT sensor: Firmata cannot time its one-wire reply.',
     sensor_colour_setup: 'Live mode cannot read a colour sensor: Firmata cannot time its pulses.',
     sensor_colour_read: 'Live mode cannot read a colour sensor: Firmata cannot time its pulses.',
   },

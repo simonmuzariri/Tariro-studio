@@ -45,6 +45,8 @@ export interface Logic {
 export function boardLogic(board: BoardDefinition): Logic {
   // The RP2040 (Raspberry Pi Pico) is a 3.3 V part too: about 50 kΩ pull-ups, HIGH above 2 V.
   if (board.family === 'rp2040') return { volts: 3.3, adcMax: 4095, pinOhms: 40, pullupOhms: 50_000, high: 2.0, maxVolts: 3.6, pinMaxVolts: 3.6 };
+  // The ESP8266: a 3.3 V chip with one 10-bit ADC (the NodeMCU's A0 reads 0–3.3 V through a divider).
+  if (board.family === 'esp8266') return { volts: 3.3, adcMax: 1023, pinOhms: 40, pullupOhms: 45_000, high: 0.75 * 3.3, maxVolts: 3.6, pinMaxVolts: 3.6 };
   return board.family === 'esp32'
     ? { volts: 3.3, adcMax: 4095, pinOhms: 40, pullupOhms: 45_000, high: 0.75 * 3.3, maxVolts: 3.6, pinMaxVolts: 3.6 }
     : { volts: SUPPLY_VOLTS, adcMax: 1023, pinOhms: PIN_OHMS, pullupOhms: PULLUP_OHMS, high: HIGH_THRESHOLD, pinMaxVolts: 5.5 };
@@ -154,7 +156,27 @@ export type Part =
    * pull-ups on the board) wherever the learner wired them; the servos on its channels take their
    * power from V+ (`vplus`: the V+ pin and screw terminal, with whatever is wired there).
    */
-  | (Base & { kind: 'pca9685'; vcc: string; gnd: string; sda: string; scl: string; vplus: string; address?: number });
+  | (Base & { kind: 'pca9685'; vcc: string; gnd: string; sda: string; scl: string; vplus: string; address?: number })
+  /**
+   * One channel of a relay module: its coil is energised while IN is HIGH (`activeHigh`, the 1-channel
+   * transistor boards) or LOW (the opto-isolated 2- and 4-channel boards, whose IN is pulled up). Energised,
+   * COM joins NO; otherwise COM joins NC. VCC and GND power the module (about 70 mA a coil).
+   */
+  | (Base & { kind: 'relay'; input: string; vcc: string; gnd: string; com: string; no: string; nc: string; activeHigh: boolean })
+  /**
+   * One channel of a two-input H-bridge (the L298N): OUT1 follows IN1 and OUT2 follows IN2 (HIGH = the
+   * supply on VCC less about 1.4 V, LOW = GND) while EN is HIGH or PWM; with EN LOW both outputs are off.
+   * EN left unwired is the board's jumper: always on.
+   */
+  | (Base & { kind: 'driver-channel'; in1: string; in2: string; en?: string; out1: string; out2: string; vcc: string; gnd: string })
+  /** A ULN2003 board driving a 28BYJ-48: the motor takes a half-step each time the pattern on IN1–IN4 moves round one place. */
+  | (Base & { kind: 'stepper-driver'; ins: [string, string, string, string]; vcc: string; gnd: string; stepsPerTurn: number })
+  /** A STEP/DIR stepper driver (A4988) with its motor: one step for each rising edge on STEP, the way DIR says; EN HIGH turns it off. */
+  | (Base & { kind: 'step-dir'; step: string; dir: string; en?: string; vcc: string; gnd: string; stepsPerTurn: number })
+  /** A DHT11 temperature and humidity sensor: DATA (with its pull-up) answers the program's reads. */
+  | (Base & { kind: 'dht'; vcc: string; data: string; gnd: string })
+  /** A 0.96" SSD1306 OLED on I²C (0x3C): shows what the program writes. */
+  | (Base & { kind: 'oled'; vcc: string; gnd: string; sda: string; scl: string });
 
 export interface Circuit {
   parts: Part[];
@@ -182,6 +204,11 @@ export interface PartState {
   amount?: number;
   /** LCD: what it shows. */
   lcd?: LcdView;
+  /** OLED: the text on it, each with where it starts (pixels) and its size. */
+  oled?: Array<{ text: string; x: number; y: number; size: number }>;
+  /** Relay: energised (COM to NO). Stepper: how far it has turned, in steps. */
+  on?: boolean;
+  steps?: number;
   /** Traffic light: the red, yellow and green LEDs' brightness, 0…1. */
   lights?: [number, number, number];
   /** PCA9685: each channel's pulse width, µs (0 when off). */
@@ -215,10 +242,15 @@ export const pinNode = (pin: number): string => `D${pin}`;
 export function analogBase(board: BoardDefinition): number {
   return Math.max(...board.pins.digital) + 1;
 }
+/** The simulator pin an analog channel reads: its own pin after the digital ones, or its GPIO on a board whose A0… are GPIOs. */
+export function analogPinNumber(board: BoardDefinition, channel: number): number {
+  const gpio = board.pins.analogShared ? board.pins.analogGpio?.[`A${channel}`] : undefined;
+  return gpio ?? analogBase(board) + channel;
+}
 /** "13" or "A0" (as stored in pin fields) → node name. */
 export function nodeOfPinField(board: BoardDefinition, value: string): string | undefined {
   const analog = /^A(\d+)$/.exec(value);
-  if (analog) return pinNode(analogBase(board) + Number(analog[1]));
+  if (analog) return pinNode(analogPinNumber(board, Number(analog[1])));
   const n = Number(value);
   return Number.isInteger(n) && n >= 0 ? pinNode(n) : undefined;
 }
@@ -227,6 +259,8 @@ export function pinLabel(board: BoardDefinition, node: string): string {
   const n = Number(node.slice(1));
   const base = analogBase(board);
   if (n >= base) return `A${n - base}`;
+  const shared = board.pins.analogShared ? Object.entries(board.pins.analogGpio ?? {}).find(([, g]) => g === n)?.[0] : undefined;
+  if (shared && !board.pins.labels?.[String(n)]) return `${shared} (GPIO${n})`;
   const printed = board.pins.labels?.[String(n)];
   return printed ? `${printed} (GPIO${n})` : String(n);
 }
@@ -285,6 +319,12 @@ const MODULE = {
   pca9685: { ohms: 500, minVolts: 2.3 },
   'soil-moisture': { ohms: 1000, minVolts: 3.0 }, // the power LED and the comparator, about 5 mA
   'colour-sensor': { ohms: 170, minVolts: 2.7 }, // about 30 mA, mostly its four white LEDs; the TCS3200 works from 2.7 V
+  relay: { ohms: 2000, minVolts: 3.5 }, // its LEDs and driver; each coil adds about 70 mA while energised
+  'driver-channel': { ohms: 1000, minVolts: 4.5 }, // the L298N's logic; it needs at least about 4.5 V on its supply
+  'stepper-driver': { ohms: 1000, minVolts: 4.0 }, // the ULN2003 board's LEDs
+  'step-dir': { ohms: 1000, minVolts: 3.0 }, // the A4988's logic (VDD 3–5.5 V)
+  dht: { ohms: 2000, minVolts: 3.0 }, // about 2.5 mA; the DHT11 works from 3 V
+  oled: { ohms: 500, minVolts: 3.0 }, // about 10 mA with half the pixels lit
 } as const;
 /** The traffic light module's resistor on each LED (a typical value for these modules). */
 const TRAFFIC_OHMS = 220;
@@ -335,6 +375,9 @@ const isModule = (p: Part): p is Extract<Part, { kind: ModuleKind }> => p.kind i
 const servoDuty = (angle: number) => (0.544 + (angle / 180) * (2.4 - 0.544)) / 20;
 /** A light sensor's resistance: about 1 MΩ in the dark, 10 kΩ in a room, 200 Ω in bright light. */
 export const ldrOhms = (light: number): number => 10 ** (6 - 3.7 * Math.min(Math.max(light, 0), 1));
+/** A DHT11's readings from its slider (0…1): 0–50 °C (whole degrees), and humidity that falls as it warms, 20–90 %. */
+export const dhtTemperature = (input: number): number => Math.round(Math.min(Math.max(input, 0), 1) * 50);
+export const dhtHumidity = (input: number): number => Math.round(90 - Math.min(Math.max(input, 0), 1) * 70);
 
 export class CircuitSimulator implements LiveBoard {
   private readonly drives = new Map<string, Drive>();
@@ -359,6 +402,10 @@ export class CircuitSimulator implements LiveBoard {
   private i2cOpen: number | undefined;
   /** What is in front of each colour sensor. */
   private readonly colours = new Map<string, Rgb>();
+  /** Steppers: where each has turned to (steps), and what was on its inputs last (to see the next step). */
+  private readonly stepperAt = new Map<string, { steps: number; last: number | undefined }>();
+  /** Each OLED's text (it keeps it until cleared or powered off). */
+  private readonly oleds = new Map<string, Array<{ text: string; x: number; y: number; size: number }>>();
   /** Milliseconds, for things that change with time (a slotted disc turning). The simulation sets it to its own clock. */
   clock: () => number = () => Date.now();
   /**
@@ -691,6 +738,7 @@ export class CircuitSimulator implements LiveBoard {
   }
 
   private update(): void {
+    this.advanceSteppers();
     this.state = this.compute();
     this.listener?.(this.state);
   }
@@ -755,6 +803,44 @@ export class CircuitSimulator implements LiveBoard {
         }
         case 'logic-load':
           els.push({ type: 'R', id: p.id, a: p.input, b: GROUND, ohms: 10_000 });
+          break;
+        case 'relay': {
+          els.push({ type: 'R', id: p.id, a: p.vcc, b: p.gnd, ohms: MODULE.relay.ohms });
+          // IN: pulled down on the transistor boards, pulled up to VCC (through the opto's LED) on the others.
+          els.push(p.activeHigh ? { type: 'R', id: `${p.id}:in`, a: p.input, b: p.gnd, ohms: 10_000 } : { type: 'R', id: `${p.id}:in`, a: p.vcc, b: p.input, ohms: 10_000 });
+          const on = powered && !!this.moduleOn.get(p.id) && this.relayEnergised(p);
+          if (on) els.push({ type: 'R', id: `${p.id}:coil`, a: p.vcc, b: p.gnd, ohms: 70 });
+          els.push({ type: 'R', id: `${p.id}:contact`, a: p.com, b: on ? p.no : p.nc, ohms: 0.05 });
+          break;
+        }
+        case 'driver-channel': {
+          els.push({ type: 'R', id: p.id, a: p.vcc, b: p.gnd, ohms: MODULE['driver-channel'].ohms });
+          for (const [k, node] of [['in1', p.in1], ['in2', p.in2], ...(p.en ? [['en', p.en]] : [])] as const) els.push({ type: 'R', id: `${p.id}:${k}`, a: node, b: p.gnd, ohms: 100_000 });
+          if (!powered || !this.moduleOn.get(p.id)) break;
+          const { a, b, duty } = this.channelLevels(p);
+          if (duty <= 0) break;
+          // Each output: HIGH is the supply less the driver's drop (about 1.4 V for the L298N), times the duty on EN.
+          const supply = Math.max((this.lastVolts[p.vcc] ?? 0) - (this.lastVolts[p.gnd] ?? 0) - 1.4, 0);
+          ([[p.out1, a], [p.out2, b]] as const).forEach(([node, high], i) => {
+            els.push({ type: 'V', id: `${p.id}:${i + 1}:drive`, pos: `${p.id}:${i + 1}:src`, neg: p.gnd, volts: high ? supply * duty : 0 });
+            els.push({ type: 'R', id: `${p.id}:${i + 1}`, a: `${p.id}:${i + 1}:src`, b: node, ohms: 1 });
+          });
+          break;
+        }
+        case 'stepper-driver':
+          els.push({ type: 'R', id: p.id, a: p.vcc, b: p.gnd, ohms: MODULE['stepper-driver'].ohms });
+          p.ins.forEach((node, i) => els.push({ type: 'R', id: `${p.id}:in${i + 1}`, a: node, b: p.gnd, ohms: 100_000 }));
+          break;
+        case 'step-dir':
+          els.push({ type: 'R', id: p.id, a: p.vcc, b: p.gnd, ohms: MODULE['step-dir'].ohms });
+          for (const [k, node] of [['step', p.step], ['dir', p.dir], ...(p.en ? [['en', p.en]] : [])] as const) els.push({ type: 'R', id: `${p.id}:${k}`, a: node, b: p.gnd, ohms: 100_000 });
+          break;
+        case 'dht':
+          els.push({ type: 'R', id: p.id, a: p.vcc, b: p.gnd, ohms: MODULE.dht.ohms });
+          els.push({ type: 'R', id: `${p.id}:pullup`, a: p.vcc, b: p.data, ohms: 10_000 });
+          break;
+        case 'oled':
+          els.push({ type: 'R', id: p.id, a: p.vcc, b: p.gnd, ohms: MODULE.oled.ohms });
           break;
         case 'motor':
           els.push({ type: 'R', id: `${p.id}:dir`, a: p.direction, b: GROUND, ohms: 100_000 });
@@ -855,6 +941,91 @@ export class CircuitSimulator implements LiveBoard {
     const speed = this.drives.get(p.speed);
     const outputs = (d: Drive | undefined) => d && (d.mode === 'output' || d.mode === 'pwm');
     return { forward: !outputs(dir) || dir!.level >= 0.5, duty: outputs(speed) ? speed!.level : 0 };
+  }
+
+  /** Is a pin HIGH as the program drives it (an output or PWM at half or more), or undefined when the program does not drive it. */
+  private drivenHigh(node: string): boolean | undefined {
+    const d = this.drives.get(node);
+    return d && (d.mode === 'output' || d.mode === 'pwm') ? d.level >= 0.5 : undefined;
+  }
+
+  private relayEnergised(p: Extract<Part, { kind: 'relay' }>): boolean {
+    // Undriven, IN rests where its pull resistor holds it: the coil is off.
+    const high = this.drivenHigh(p.input);
+    return high === undefined ? false : high === p.activeHigh;
+  }
+
+  /** An H-bridge channel's inputs: IN1 and IN2 HIGH or not, and the duty on EN (1 when EN is not wired: the jumper). */
+  private channelLevels(p: Extract<Part, { kind: 'driver-channel' }>): { a: boolean; b: boolean; duty: number } {
+    const en = p.en ? this.drives.get(p.en) : undefined;
+    const duty = !p.en ? 1 : en && (en.mode === 'output' || en.mode === 'pwm') ? en.level : 0;
+    return { a: !!this.drivenHigh(p.in1), b: !!this.drivenHigh(p.in2), duty };
+  }
+
+  /** Steppers move when the program changes their inputs: a new pattern on IN1–IN4, or a rising edge on STEP. */
+  private advanceSteppers(): void {
+    for (const p of this.circuit.parts) {
+      if ((p.kind !== 'stepper-driver' && p.kind !== 'step-dir') || p.fault || !this.moduleOn.get(p.id)) continue;
+      const at = this.stepperAt.get(p.id) ?? { steps: 0, last: undefined };
+      if (p.kind === 'step-dir') {
+        const step = this.drivenHigh(p.step) ? 1 : 0;
+        const enabled = !(p.en && this.drivenHigh(p.en));
+        if (at.last === 0 && step === 1 && enabled) at.steps += this.drivenHigh(p.dir) ? 1 : -1;
+        at.last = step;
+      } else {
+        // The coils' pattern as a direction: each energised coil pulls towards its own quarter of a turn.
+        let x = 0;
+        let y = 0;
+        p.ins.forEach((node, i) => {
+          if (this.drivenHigh(node)) {
+            x += Math.cos((i * Math.PI) / 2);
+            y += Math.sin((i * Math.PI) / 2);
+          }
+        });
+        if (Math.hypot(x, y) > 0.5) {
+          const angle = Math.atan2(y, x);
+          if (at.last !== undefined) {
+            let d = angle - at.last;
+            while (d > Math.PI) d -= 2 * Math.PI;
+            while (d < -Math.PI) d += 2 * Math.PI;
+            // One half-step is an eighth of the pattern's turn.
+            at.steps += Math.round(d / (Math.PI / 4));
+          }
+          at.last = angle;
+        }
+      }
+      this.stepperAt.set(p.id, at);
+    }
+  }
+
+  /** A DHT11 on `pin`: temperature (°C) or humidity (%), or undefined when none answers there. */
+  dhtRead(pin: number, reading: 'TEMP' | 'HUM'): number | undefined {
+    const p = this.circuit.parts.find((q): q is Extract<Part, { kind: 'dht' }> => q.kind === 'dht' && q.data === pinNode(pin));
+    if (!p || p.fault || !this.moduleOn.get(p.id)) return undefined;
+    const input = this.inputs.get(p.id) ?? 0.5;
+    return reading === 'TEMP' ? dhtTemperature(input) : dhtHumidity(input);
+  }
+
+  /** The OLED at `address` (0x3C): clear it, or write text at x, y (pixels) in size 1–3. False when none answers. */
+  display(address: number, op: { kind: 'clear' } | { kind: 'text'; text: string; x: number; y: number; size: number }): boolean {
+    if (address !== 0x3c && address !== 0x3d) return false;
+    const bus = this.board.pins.i2c;
+    const sda = bus ? nodeOfPinField(this.board, String(bus.sda)) : undefined;
+    const scl = bus ? nodeOfPinField(this.board, String(bus.scl)) : undefined;
+    const screens = this.circuit.parts.filter((q): q is Extract<Part, { kind: 'oled' }> => q.kind === 'oled' && !q.fault && !!this.moduleOn.get(q.id) && q.sda === sda && q.scl === scl);
+    for (const q of screens) {
+      const lines = this.oleds.get(q.id) ?? [];
+      if (op.kind === 'clear') lines.length = 0;
+      else {
+        // Text written over the same place replaces what was there.
+        const keep = lines.filter((l) => !(l.y === op.y && l.x >= op.x));
+        keep.push({ text: op.text.slice(0, 64), x: op.x, y: op.y, size: op.size });
+        lines.splice(0, lines.length, ...keep);
+      }
+      this.oleds.set(q.id, lines);
+    }
+    if (screens.length) this.update();
+    return screens.length > 0;
   }
 
   /**
@@ -1074,6 +1245,42 @@ export class CircuitSimulator implements LiveBoard {
           else if (!on && across > 0.5) s.problem = `${p.label}: only ${across.toFixed(1)} V across it. It needs at least 2.7 V on VCC.`;
           break;
         }
+        case 'relay': {
+          const on = !!this.moduleOn.get(p.id) && this.relayEnergised(p);
+          s = { volts: v(p.vcc) - v(p.gnd), milliamps: mA(p.id) + mA(`${p.id}:coil`), level: on ? 1 : 0, on };
+          if (v(p.vcc) - v(p.gnd) < -0.5) s.problem = `${p.label}: VCC and GND are swapped. VCC goes to 5V, GND to GND.`;
+          break;
+        }
+        case 'driver-channel': {
+          const { a, b, duty } = this.channelLevels(p);
+          const on = !!this.moduleOn.get(p.id);
+          const dir = a === b ? 0 : a ? 1 : -1;
+          s = { volts: v(p.out1) - v(p.out2), milliamps: Math.abs(mA(`${p.id}:1`)), level: on ? dir * duty : 0 };
+          if (!on && dir && duty) s.problem = `${p.label}: the program is driving it, but its supply (12V/VIN and GND) has no power. Wire a battery to it (and its GND to the board's GND).`;
+          break;
+        }
+        case 'stepper-driver':
+        case 'step-dir': {
+          const at = this.stepperAt.get(p.id) ?? { steps: 0, last: undefined };
+          s = { volts: v(p.vcc) - v(p.gnd), milliamps: mA(p.id), level: this.moduleOn.get(p.id) ? 1 : 0, steps: at.steps, angle: (((at.steps * 360) / p.stepsPerTurn) % 360 + 360) % 360 };
+          break;
+        }
+        case 'dht':
+          s = { volts: v(p.vcc) - v(p.gnd), milliamps: mA(p.id), level: this.moduleOn.get(p.id) ? 1 : 0, input: this.inputs.get(p.id) ?? 0.5, amount: dhtTemperature(this.inputs.get(p.id) ?? 0.5) };
+          break;
+        case 'oled': {
+          const across = v(p.vcc) - v(p.gnd);
+          if (!this.moduleOn.get(p.id)) this.oleds.delete(p.id);
+          s = { volts: across, milliamps: mA(p.id), level: this.moduleOn.get(p.id) ? 1 : 0, oled: [...(this.oleds.get(p.id) ?? [])] };
+          const bus = this.board.pins.i2c;
+          if (across < -0.5) s.problem = `${p.label}: VCC and GND are swapped. VCC goes to ${logicRail(this.board) === SUPPLY_3V3 ? '3V3' : '5V'}, GND to GND.`;
+          else if (bus && this.moduleOn.get(p.id)) {
+            const sda = nodeOfPinField(this.board, String(bus.sda));
+            const scl = nodeOfPinField(this.board, String(bus.scl));
+            if (p.sda !== sda || p.scl !== scl) s.problem = `${p.label}: SDA goes to ${this.board.name}'s SDA pin (${pinLabel(this.board, sda ?? '')}) and SCL to SCL (${pinLabel(this.board, scl ?? '')}); the program can only talk to it there.`;
+          }
+          break;
+        }
         case 'battery': {
           // A battery in the board's battery input also feeds its motor driver: count what the motors draw.
           const driven = p.pos === 'VIN' ? this.circuit.parts.filter((q) => q.kind === 'h-bridge').reduce((sum, q) => sum + Math.max(Math.abs(mA(`${q.id}:1`)), Math.abs(mA(`${q.id}:2`))), 0) : 0;
@@ -1153,7 +1360,7 @@ export class CircuitSimulator implements LiveBoard {
   }
 
   async analogRead(channel: number): Promise<number> {
-    const pin = analogBase(this.board) + channel;
+    const pin = analogPinNumber(this.board, channel);
     const node = pinNode(pin);
     if (this.drives.get(node)?.mode !== 'input') this.drive(pin, 'input', 0);
     const { volts: full, adcMax } = this.logic;
@@ -1162,6 +1369,6 @@ export class CircuitSimulator implements LiveBoard {
   }
 
   async analogPin(channel: number): Promise<number | undefined> {
-    return channel < this.board.pins.analog.length ? analogBase(this.board) + channel : undefined;
+    return this.board.pins.analog.includes(`A${channel}`) ? analogPinNumber(this.board, channel) : undefined;
   }
 }

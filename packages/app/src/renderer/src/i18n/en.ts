@@ -11,6 +11,7 @@ export const en = {
   'file.manage': 'Projects on this device…',
   'file.recent': 'Recent',
   'file.examples': 'Examples · {kit} kit',
+  'file.partExamples': 'Examples · every part ({count})',
   'dock.problems': 'Problems',
   'dock.problemsCount': 'Problems ({count})',
   'dock.output': 'Output',

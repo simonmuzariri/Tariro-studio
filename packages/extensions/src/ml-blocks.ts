@@ -58,7 +58,7 @@ function trainedModel(ctx: EmitContext, kind: DataModel['kind']): DataModel | un
   return undefined;
 }
 
-const adcMax = (ctx: EmitContext) => (ctx.board.family === 'avr' ? 1023 : 4095);
+const adcMax = (ctx: EmitContext) => (ctx.board.family === 'avr' || ctx.board.family === 'esp8266' ? 1023 : 4095);
 
 /** C++: the model's function, once. */
 function cppModel(ctx: EmitContext, m: DataModel): string {
@@ -148,7 +148,7 @@ async function liveModel(ctx: LiveContext, kind: DataModel['kind']): Promise<{ m
   const m = ctx.dataModels.find((x) => x.id === ctx.field('MODEL'));
   if (!m || m.kind !== kind) ctx.fail('Choose a model in this block (make one in Machine learning).');
   if (!m.trained) ctx.fail(`The model "${m.name}" is not trained yet: train it in Machine learning.`);
-  const full = ctx.board.family === 'avr' ? 1023 : 4095;
+  const full = ctx.board.family === 'avr' || ctx.board.family === 'esp8266' ? 1023 : 4095;
   const x: number[] = [];
   for (const inp of m.inputs) {
     const a = /^A(\d+)$/.exec(inp.pin);

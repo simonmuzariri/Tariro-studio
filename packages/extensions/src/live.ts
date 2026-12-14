@@ -282,7 +282,7 @@ export const basicLive: Record<string, LiveHandler> = {
 export const sensorsLive: Record<string, LiveHandler> = {
   sensor_button_pressed: value(async (ctx) => !(await ctx.io.digitalRead(await ctx.pin(), true))),
   // Arduino's map() works in whole numbers; do the same so both modes print the same values.
-  sensor_analog_level: value(async (ctx) => Math.trunc(((await ctx.io.analogRead(analogChannel(ctx))) * 100) / (ctx.board.family === 'avr' ? 1023 : 4095))),
+  sensor_analog_level: value(async (ctx) => Math.trunc(((await ctx.io.analogRead(analogChannel(ctx))) * 100) / (ctx.board.family === 'avr' || ctx.board.family === 'esp8266' ? 1023 : 4095))),
   sensor_detect: value(async (ctx) => (await ctx.io.digitalRead(await ctx.pin(), false)) === ((DETECTOR_ACTIVE[ctx.field('SENSOR')] ?? 'HIGH') === 'HIGH')),
   // An HC-SR04 on TRIG and ECHO: the simulator's sensor measures (as the uploaded program's pulseIn would); 0 = no echo.
   sensor_ultrasonic_cm: value(async (ctx) => {
@@ -295,6 +295,14 @@ export const sensorsLive: Record<string, LiveHandler> = {
     await ctx.io.digitalWrite(trig, false);
     await ctx.io.digitalRead(echo, false);
     return ctx.io.distanceCm!(trig, echo);
+  }),
+  // A DHT11 or DHT22: the simulator's sensor answers on its DATA pin (as the DHT library would read it).
+  sensor_dht: value(async (ctx) => {
+    if (!ctx.io.dhtRead) ctx.fail('Live mode cannot read a DHT sensor (its one-wire timing needs the uploaded program). Use Upload or the simulator.');
+    const pin = await ctx.pin();
+    const r = ctx.io.dhtRead!(pin, ctx.field('READING') === 'HUM' ? 'HUM' : 'TEMP');
+    // The DHT library gives NaN when nothing answers; the blocks show it as 0 in the simulator.
+    return r ?? 0;
   }),
 };
 
@@ -347,6 +355,26 @@ export const displaysLive: Record<string, LiveHandler> = {
     await lcdSend(ctx, () => [...lcdCursorBytes(col, row), ...lcdTextBytes(text)]);
   }),
   lcd_clear: statement(async (ctx) => lcdSend(ctx, () => lcdBytes(0x01, false))),
+  oled_setup: statement(async (ctx) => {
+    const oled = ctx.memory('oled', () => ({ address: 0x3c }));
+    oled.address = ctx.field('ADDR') === '0x3D' ? 0x3d : 0x3c;
+    if (!ctx.io.display) ctx.fail('Live mode cannot drive the OLED. Use Upload, or the simulator.');
+    ctx.io.display!(oled.address, { kind: 'clear' });
+  }),
+  oled_print: statement(async (ctx) => {
+    const oled = ctx.memory('oled', () => ({ address: 0x3c }));
+    if (!ctx.io.display) ctx.fail('Live mode cannot drive the OLED. Use Upload, or the simulator.');
+    const text = await ctx.text('TEXT', '');
+    const x = Math.min(Math.max(Math.trunc(await ctx.number('X', 0)), 0), 127);
+    const y = Math.min(Math.max(Math.trunc(await ctx.number('Y', 0)), 0), 63);
+    const size = Math.min(Math.max(Number(ctx.field('SIZE')) || 1, 1), 3);
+    ctx.io.display!(oled.address, { kind: 'text', text, x, y, size });
+  }),
+  oled_clear: statement(async (ctx) => {
+    const oled = ctx.memory('oled', () => ({ address: 0x3c }));
+    if (!ctx.io.display) ctx.fail('Live mode cannot drive the OLED. Use Upload, or the simulator.');
+    ctx.io.display!(oled.address, { kind: 'clear' });
+  }),
 };
 
 export const outputsLive: Record<string, LiveHandler> = {

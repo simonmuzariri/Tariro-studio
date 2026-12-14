@@ -18,7 +18,7 @@ import { chromium } from 'playwright';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DIR = join(ROOT, 'workbench-parts/catalogue');
 const THUMBS = join(DIR, 'thumbs');
-const OUT = join(ROOT, 'packages/app/src/renderer/src/bench/catalogueData.ts');
+const OUT = join(ROOT, 'packages/core/src/parts/catalogueData.ts');
 const meta = JSON.parse(readFileSync(join(DIR, 'catalogue.json'), 'utf8'));
 
 const HTML = `<!DOCTYPE html><html><body style="margin:0;background:transparent">
@@ -135,7 +135,7 @@ writeFileSync(
  * workbench-parts/catalogue/ with a picture in its thumbs/ folder. Made by scripts/workbench-catalogue.mjs
  * from the models (sizes in millimetres, pins from their \`pin_*\` anchors): do not edit by hand.
  */
-import type { PartBehaviour, PartPin } from '@tariro-studio/core';
+import type { PartBehaviour, PartPin } from './customPart.js';
 
 export interface CatalogueEntry {
   /** The model's file name in workbench-parts/catalogue/. */

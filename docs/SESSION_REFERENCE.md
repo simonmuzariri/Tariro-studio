@@ -132,6 +132,7 @@ Java 25 is not used.
 
 | Commit | What |
 |---|---|
+| (this commit) | **Boards, the 4WD car and an example for every part (14 December 2026, night):** five ESP boards, the 4WD robot car, 53 catalogue parts, pictures for every part, the parts list redesigned, 36 part examples. See section 11. |
 | `60d8216` | **Part catalogue on the workbench (14 December 2026):** 35 parts from the tariro-workbench-parts skill, a parts search with pictures, and a tap on the bench folds the parts list. See section 5a. |
 | `58cf642` | **Workbench features after BenchTwin and CrumbSim:** see section 5. |
 | `c5a2d39` | **Website redesign** in the style of BenchTwin, Tinkercad and CrumbSim: see section 6. |
@@ -288,3 +289,59 @@ whether to label or hide them.
 - **Sign-in setup:** `docs/SIGN_IN_SETUP.md`.
 - **App design and progress:** `docs/IDE_DESIGN.md`, `docs/DEVELOPMENT_PROGRESS.md`,
   `docs/EXPANSION_PLAN.md`.
+
+## 11. Boards, the 4WD car and an example for every part (14 December 2026, night)
+
+What the user asked for: read this file; find the four-wheel drive chassis they could not see;
+pictures in the parts search for the parts that existed before the catalogue; organise the workbench
+with the **unslop** skill; an example for every component, each one working; and the catalogue's
+boards in the board list, programmable, with the libraries they need. The user was asleep and said
+to go ahead, so the unslop direction was not shown for approval first.
+
+- **The 4WD robot car:** it was never in the app, only in the skill (`robot_car_4wd_kit.py`). Built
+  into `workbench-parts/robot-car-4wd.glb` (textures shrunk to 512 px, about 8.7 MB). The robot car
+  part has a `fourWheel` option (`chassis` kind); all four wheels turn, the left pair with Motor A and
+  the right pair with Motor B; the board sits on its top plate (`ON_CHASSIS_4WD`); the camera pulls
+  back for it. Parts list: Robot cars → 4WD robot car.
+- **New boards** (`packages/core/src/boards.ts`): ESP32 DevKit V1 (`esp32:esp32:esp32doit-devkit-v1`),
+  NodeMCU ESP8266 (`esp8266:esp8266:nodemcuv2`, a new family `esp8266`), ESP32-S3 Super Mini
+  (`esp32s3:CDCOnBoot=cdc`), XIAO ESP32-C3 and ESP32-CAM (`esp32cam`, through the ESP32-CAM-MB).
+  - On the bench they are the catalogue's 3D models, with pins from the models' `pin_*` anchors
+    (`devboards.ts`); they plug into the breadboard too.
+  - `analogShared` (in `PinMap`): A0… are the same pins as their GPIOs in the simulator.
+  - Libraries: the ESP8266 board package (`esp8266:esp8266@3.1.2`) joins the ESP32 one in
+    `toolchain-pins.ts`, installed from the app on first use. ESP32 boards use ESP32Servo; the
+    ESP8266 uses its core's Servo. Wi-Fi blocks write `ESP8266WiFi.h` and `ESP8266HTTPClient.h`
+    on the ESP8266; MicroPython reads its single ADC with `ADC(0)`.
+- **Catalogue:** 53 parts. Added from the skill: TT gear motor, 65 mm wheel, encoder disc, 4 × AA
+  holder, three RGB LEDs, nine 5 mm LEDs, SMD 2835 and COB. The data moved to
+  `packages/core/src/parts/catalogueData.ts` (with `catalogue.ts`), so examples can use the parts;
+  `scripts/workbench-catalogue.mjs` writes it there now.
+- **Simulator** (`circuit.ts`): relay channels, an L298N channel, a ULN2003 stepper (half-steps from
+  the pattern on IN1–IN4), an A4988 (a step per rising edge on STEP), a DHT11 (`dhtRead`) and an
+  SSD1306 OLED (`display`); the `sensor_dht` and `oled_*` blocks run in the simulator. Matching Part
+  Creator behaviours: `rgb`, `battery`, `ldr`, `relay`, `motor-driver`, `stepper-4`, `step-dir`,
+  `dht`, `oled`. Catalogue models show what they do on their named nodes (an LED's `glow`, a relay's
+  `led_ch1`, a motor's `tt_shaft`, the OLED's `oled_active`).
+- **Pictures for the older parts:** `scripts/workbench-builtin-thumbs.mjs` adds each part in the web
+  app (the `tariro-web-dev` preview on port 5199) and draws it alone with `__tariroBench.thumbnail`,
+  writing `workbench-parts/catalogue/thumbs/builtin-<kind>.png` (22 parts, 3 cars, 4 kits).
+  `ONLY=led,battery` makes just those.
+- **Parts list (unslop):** `bench/PartsDrawer.tsx`. Direction: a parts organiser drawer; tactile,
+  orderly, friendly; the rendered pictures are the moment; section heads with a mono count. Every
+  part is a picture tile, three to a row, in sections that fold; buttons and 5 mm LEDs are one tile
+  each with colour swatches; robot cars and kits are searchable too. The panel is 272 px wide, the
+  board and breadboard pickers sit side by side above the search.
+- **Examples:** 36 in `packages/extensions/src/examples-parts.ts` (kit `Parts`), one or more for every
+  built-in part, catalogue part and new board. File → "Examples · every part" opens them.
+  `test/parts-examples.test.ts` checks that every part is in an example, that each is wired right,
+  and that each does its job in the simulator.
+- **Checked:** 1092 unit tests pass (1 skipped); typecheck passes. The new examples compile with
+  arduino-cli for the Malkon One and Uno, and the ESP32 DevKit V1, S3 Super Mini, XIAO and ESP32-CAM
+  blinks compile (the ESP32 and ESP8266 cores are installed in `~/.arduino15` on this PC). The 4WD car
+  and the weather station were seen on the 3D bench in headless Chrome.
+- **Still open:**
+  1. The OLED's text does not show on the 3D bench in the web app (`simPart('oled')` has no text
+     there, though the unit test does): check how the app's run reaches `display`.
+  2. The NodeMCU blink does not compile yet; the compiler's error was not read.
+  3. Lint, the e2e suite, a phone check and new installers were not run.

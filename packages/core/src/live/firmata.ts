@@ -126,6 +126,10 @@ export interface LiveBoard {
   i2cWrite?(address: number, bytes: number[]): boolean;
   /** How long a TCS3200's OUT on `pin` stays LOW in one period, µs (0 = no pulse), as pulseIn measures it. */
   colourPulseUs?(pin: number): number;
+  /** A DHT11's temperature (°C) or humidity (%) on `pin`; undefined when none answers. The simulator has it. */
+  dhtRead?(pin: number, reading: 'TEMP' | 'HUM'): number | undefined;
+  /** An SSD1306 OLED at `address`: clear it or write text. False when none answers. The simulator has it. */
+  display?(address: number, op: { kind: 'clear' } | { kind: 'text'; text: string; x: number; y: number; size: number }): boolean;
 }
 
 export interface FirmataTiming {

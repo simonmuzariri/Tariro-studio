@@ -150,8 +150,9 @@ describe('block programs driving the simulated circuit', () => {
     // Servos are simulated since 7d.
     const servo = block('act_servo', { fields: { PIN: '9' }, inputs: { ANGLE: n(90) } });
     expect(checkLive(workspace([program(servo)]), uno, registry, 'simulation')).toEqual([]);
-    const oled = block('oled_clear');
-    expect(checkLive(workspace([program(oled)]), uno, registry, 'simulation')).toEqual([{ blockId: oled.id, message: 'This block cannot run in the simulator yet.' }]);
+    // The OLED is simulated now; the MPU-6050 is not yet.
+    const imu = block('sensor_mpu6050', { fields: { READING: 'AX' } });
+    expect(checkLive(workspace([program(block('serial_print', { fields: { MODE: 'println' }, inputs: { VALUE: imu } }))]), uno, registry, 'simulation')).toEqual([{ blockId: imu.id, message: 'This block cannot run in the simulator yet.' }]);
     // The ESP32 is simulated (at 3.3 V); live mode still needs an AVR board with Firmata.
     expect(checkLive(example('blink'), getBoard('malkon-esp32s3'), registry, 'simulation')).toEqual([]);
     expect(checkLive(example('blink'), getBoard('malkon-esp32s3'), registry)[0]?.message).toBe('Live mode is not available for Malkon ESP32 (ESP32-S3) yet. Use Upload instead.');

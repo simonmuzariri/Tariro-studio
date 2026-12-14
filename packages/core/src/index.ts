@@ -65,3 +65,4 @@ export * from './learn/report.js';
 export * from './sim/avr.js';
 export * from './sim/guide.js';
 export * from './parts/customPart.js';
+export * from './parts/catalogue.js';

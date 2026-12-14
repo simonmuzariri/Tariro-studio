@@ -143,7 +143,8 @@ import { isPhoneLayout } from '../ui/phone';
 import { GRIPPER_CLOSED_DEG, GRIPPER_OPEN_DEG } from './fixtureModels';
 import PartCreator from '../parts/PartCreator';
 import { listParts, onLibraryChange, type LibraryEntry } from '../parts/partLibrary';
-import { CATALOGUE_GROUPS, catalogueDef, catalogueThumb, searchCatalogue, type CatalogueEntry } from './catalogue';
+import { builtinThumb, CATALOGUE, catalogueDef, catalogueThumb, type CatalogueEntry } from './catalogue';
+import { PartsDrawer, type PartTile } from './PartsDrawer';
 
 interface Props {
   board: BoardDefinition;
@@ -204,6 +205,61 @@ const OBSTACLE_KINDS: Array<[Obstacle['kind'], IconType, string]> = [
   ['can', Square, 'Can'],
   ['barrier', SquareDot, 'Barrier'],
 ];
+/** The parts list's sections, in the order a learner scans them. */
+const DRAWER_ORDER = ['Basics', 'Sensors', 'Displays', 'Motion', 'Switching', 'Robot cars', 'Boards', 'Power & tools', 'Kits'];
+/** Catalogue parts that come in colours: one tile each, with a swatch per colour (key prefix → the tile's name). */
+const FAMILIES: Array<{ prefix: string; name: string; colours: Record<string, [string, string]> }> = [
+  {
+    prefix: 'tactile-',
+    name: 'Tactile button 12 mm',
+    colours: { black: ['Black', '#1d1d1f'], blue: ['Blue', '#2f6fd6'], green: ['Green', '#2e9d4a'], red: ['Red', '#d93a32'], white: ['White', '#f4f4f2'], yellow: ['Yellow', '#e4a600'] },
+  },
+  {
+    prefix: 'led-',
+    name: 'LED 5 mm',
+    colours: {
+      red: ['Red', '#d93a32'],
+      green: ['Green', '#2e9d4a'],
+      blue: ['Blue', '#2f6fd6'],
+      yellow: ['Yellow', '#e4a600'],
+      white: ['White', '#f4f4f2'],
+      warm: ['Warm white', '#f6d9a6'],
+      bicolour: ['Red and green', 'linear-gradient(90deg, #d93a32 50%, #2e9d4a 50%)'],
+      ir: ['Infrared', '#3b3340'],
+      uv: ['Ultraviolet', '#7a3fd0'],
+    },
+  },
+];
+/** The catalogue as tiles: one per part, the colour families folded into one tile each. */
+function catalogueTiles(add: (e: CatalogueEntry) => void): PartTile[] {
+  const out: PartTile[] = [];
+  const families = new Map<string, PartTile>();
+  for (const e of CATALOGUE) {
+    const fam = FAMILIES.find((f) => e.key.startsWith(f.prefix) && f.colours[e.key.slice(f.prefix.length)]);
+    if (fam) {
+      const [label, colour] = fam.colours[e.key.slice(fam.prefix.length)]!;
+      let tile = families.get(fam.prefix);
+      if (!tile) {
+        tile = { key: fam.prefix.replace(/-$/, ''), name: fam.name, group: e.group, keywords: [...e.keywords], pic: catalogueThumb(e), tip: `${fam.name}: put it on the bench`, testId: '', disabled: false, onAdd: () => add(e), variants: [] };
+        families.set(fam.prefix, tile);
+        out.push(tile);
+      }
+      tile.keywords = [...new Set([...(tile.keywords ?? []), ...e.keywords])];
+      tile.variants!.push({ key: e.key, label, colour, testId: `bench-add-cat-${e.key}`, onAdd: () => add(e) });
+      continue;
+    }
+    out.push({ key: e.key, name: e.name, group: e.group, keywords: e.keywords, pic: catalogueThumb(e), tip: `${e.description || e.name}: put it on the bench`, testId: `bench-add-cat-${e.key}`, disabled: false, onAdd: () => add(e) });
+  }
+  // Each family in its own colour order, its picture the first colour's.
+  for (const [prefix, tile] of families) {
+    const order = Object.keys(FAMILIES.find((f) => f.prefix === prefix)!.colours);
+    tile.variants!.sort((a, b) => order.indexOf(a.key.slice(prefix.length)) - order.indexOf(b.key.slice(prefix.length)));
+    const first = CATALOGUE.find((e) => e.key === tile.variants![0]!.key);
+    if (first) tile.pic = catalogueThumb(first);
+    tile.onAdd = tile.variants![0]!.onAdd;
+  }
+  return out;
+}
 const OBSTACLE_NAMES = Object.fromEntries(OBSTACLE_KINDS.map(([k, , n]) => [k, n])) as Record<Obstacle['kind'], string>;
 /** Kits that stand on the table beside the breadboard. */
 const KITS: Array<[Fixture['kind'], IconType, string]> = [
@@ -251,7 +307,7 @@ const VIEWS: Array<[ViewPreset, string, string]> = [
   ['side', 'Side', 'Look from the right-hand side'],
   ['angle', '3D', 'Look from above at an angle'],
 ];
-const PALETTE_W = 168;
+const PALETTE_W = 272;
 const PROPS_W = 240;
 const OHMS = [100, 220, 330, 470, 1000, 2200, 4700, 10_000, 47_000, 100_000];
 const POT_OHMS = [1000, 10_000, 100_000];
@@ -508,6 +564,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
       // Test hook: where a hole or pin is on screen, so automated tests can click it in 3D.
       (window as unknown as { __tariroBench?: unknown }).__tariroBench = {
         screenOf: (id: string) => scene.current?.screenOf(id),
+        thumbnail: (id: string, size?: number) => scene.current?.thumbnail(id, size),
         lights: () => scene.current?.lightLevels(),
         screenOfBoard: () => scene.current?.screenOfBoard(),
         legMarkers: () => scene.current?.legMarkerHoles(),
@@ -556,7 +613,6 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
   const [partQuery, setPartQuery] = useState('');
   const searching = partQuery.trim() !== '';
   const partMatches = (name: string) => partQuery.toLowerCase().split(/\s+/).filter(Boolean).every((w) => name.toLowerCase().includes(w));
-  const catalogueHits = useMemo(() => searchCatalogue(partQuery), [partQuery]);
   // A tap on the bench (not a drag to look around) folds the parts list away, on a phone and on a computer.
   const tapStart = useRef<{ x: number; y: number } | null>(null);
   const benchPointerDown = (e: ReactPointerEvent) => {
@@ -1008,7 +1064,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
     setCreator(null);
     setNotice(`${def.name} on the bench is now version ${def.version}.${wires.length < l.wires.length ? ' Wires to pins it no longer has came off.' : ''}`);
   };
-  const addPart = (kind: PlaceableKind, sensors = false) => {
+  const addPart = (kind: PlaceableKind, sensors = false, fourWheel = false) => {
     if (kind === 'chassis') {
       const existing = layout.parts.find((p) => p.kind === 'chassis');
       if (existing) {
@@ -1029,7 +1085,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
       const fitted = sensors ? carSensorPins(board) : undefined;
       update({
         ...layout,
-        parts: [...layout.parts, { id, kind, row: 0, col: 1, rotation: 0, ...(fitted ?? {}) }, ...motors],
+        parts: [...layout.parts, { id, kind, row: 0, col: 1, rotation: 0, ...(fitted ?? {}), ...(fourWheel ? { fourWheel: true } : {}) }, ...motors],
       });
       setSelected(id);
       setMode({ kind: 'select' });
@@ -1041,9 +1097,11 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
         );
       setNotice(
         !boardShown
-          ? 'Robot car added. Put a board on it (Board, in the list) to wire its motors.'
+          ? `${fourWheel ? '4WD robot car' : 'Robot car'} added. Put a board on it (Board, in the list) to wire its motors.`
           : motorTerminals(board).length
-            ? `Robot car added: the board is on its deck, the left motor is wired to Motor A (pins ${driverPins('A')}) and the right one to Motor B (pins ${driverPins('B')}).`
+            ? fourWheel
+              ? `4WD robot car added: the board is on its top plate, the two left motors are wired to Motor A (pins ${driverPins('A')}) and the two right ones to Motor B (pins ${driverPins('B')}).`
+              : `Robot car added: the board is on its deck, the left motor is wired to Motor A (pins ${driverPins('A')}) and the right one to Motor B (pins ${driverPins('B')}).`
             : 'Robot car added, with the board on its deck. This board has no motor terminals: wire the motors through a motor driver.',
       );
       return;
@@ -1191,6 +1249,32 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
       : []),
   ];
 
+  // The parts list: every part as a tile with its picture, in the sections of DRAWER_ORDER.
+  const partTiles: PartTile[] = [
+    ...PALETTE_GROUPS.flatMap(([group, items]) =>
+      items.map(([kind, Icon, name]): PartTile => {
+        const noBoard = kind !== 'servo' && !breadboardShown && needsBreadboard(kind);
+        return {
+          key: kind,
+          name,
+          group,
+          pic: builtinThumb(kind),
+          Icon,
+          testId: `bench-add-${kind}`,
+          disabled: noBoard,
+          tip: kind === 'servo' ? KIT_TIPS.servo : noBoard ? 'Put a breadboard on the bench first' : `Add a ${name.toLowerCase()} to the breadboard`,
+          // A servo stands on the table with its own cable and plug, as a real one does (not in the breadboard).
+          onAdd: () => (kind === 'servo' ? addFixture('servo') : addPart(kind)),
+        };
+      }),
+    ),
+    { key: 'chassis', name: 'Robot car', group: 'Robot cars', keywords: ['2wd', 'chassis', 'robot'], pic: builtinThumb('chassis'), Icon: Bot, testId: 'bench-add-chassis', disabled: false, tip: 'Add a robot car chassis: the board goes on its deck, with two motors', onAdd: () => addPart('chassis') },
+    { key: 'sensor-car', name: 'Robot car with sensors', group: 'Robot cars', keywords: ['2wd', 'chassis', 'encoder', 'ultrasonic'], pic: builtinThumb('chassis-sensors'), Icon: Radar, testId: 'bench-add-sensor-car', disabled: false, tip: 'Add a robot car with wheel encoders and an ultrasonic sensor on its front, and a wall in front of it', onAdd: () => addPart('chassis', true) },
+    { key: '4wd', name: '4WD robot car', group: 'Robot cars', keywords: ['4wd', 'four wheel', 'four-wheel', 'chassis', 'robot'], pic: builtinThumb('chassis-4wd'), Icon: Bot, testId: 'bench-add-4wd', disabled: false, tip: 'Add a 4WD robot car: four driven wheels, the left pair on Motor A and the right pair on Motor B', onAdd: () => addPart('chassis', false, true) },
+    ...catalogueTiles((e) => insertCustom(catalogueDef(e))),
+    ...KITS.map(([kind, Icon, name]): PartTile => ({ key: `kit-${kind}`, name: kind === 'servo-arm' ? 'Servo arm (built)' : name, group: 'Kits', pic: builtinThumb(`kit-${kind}`), Icon, testId: `bench-add-kit-${kind}`, disabled: false, tip: KIT_TIPS[kind], onAdd: () => addFixture(kind) })),
+  ];
+
   return (
     <div ref={benchRoot} className={`bench${instrumentsOpen ? ' inst-open' : ''}${fullScreen ? ' full' : ''}`} data-testid="workbench" data-full={fullScreen}>
       <div ref={host} className="bench-view" onPointerDown={benchPointerDown} onPointerUp={benchPointerUp} onPointerCancel={() => (tapStart.current = null)} />
@@ -1209,17 +1293,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
             <X className="icon sm" />
           </button>
         </span>
-        <input
-          type="search"
-          className="bench-search"
-          value={partQuery}
-          onChange={(e) => setPartQuery(e.target.value)}
-          onKeyDown={(e) => e.key === 'Escape' && setPartQuery('')}
-          placeholder="Search parts…"
-          aria-label="Search parts"
-          data-testid="bench-part-search"
-        />
-        {searching && !PALETTE_GROUPS.some(([, items]) => items.some(([, , n]) => partMatches(n))) && catalogueHits.length === 0 && <p className="bench-search-none">No part called “{partQuery.trim()}”.</p>}
+        <div className="bench-picks">
         <label className="bench-pick">
           <span className="bench-pick-label">
             <CircuitBoard className="icon" aria-hidden="true" />
@@ -1271,71 +1345,20 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
             <option value="full">830 holes</option>
           </select>
         </label>
-        {PALETTE_GROUPS.map(([group, all]) => {
-          const items = all.filter(([, , n]) => !searching || partMatches(n));
-          const more = catalogueHits.filter((e) => e.group === group);
-          if (!items.length && !more.length) return null;
-          return (
-          <Fragment key={group}>
-            <span className="bench-heading">{group}</span>
-            {items.map(([kind, Icon, name]) => (
-              <button
-                key={kind}
-                type="button"
-                className="bench-tool"
-                // A servo stands on the table with its own cable and plug, as a real one does (not in the breadboard).
-                onClick={() => (kind === 'servo' ? addFixture('servo') : addPart(kind))}
-                disabled={sim.running || (kind !== 'servo' && !breadboardShown && needsBreadboard(kind))}
-                data-tip={kind === 'servo' ? KIT_TIPS.servo : !breadboardShown && needsBreadboard(kind) ? 'Put a breadboard on the bench first' : `Add a ${name.toLowerCase()} to the breadboard`}
-                data-testid={`bench-add-${kind}`}
-              >
-                <Icon className="icon" aria-hidden="true" />
-                <span>{name}</span>
-              </button>
-            ))}
-            {more.map((e) => (
-              <CatalogueButton key={e.key} entry={e} disabled={sim.running} onAdd={() => insertCustom(catalogueDef(e))} />
-            ))}
-          </Fragment>
-          );
-        })}
-        {CATALOGUE_GROUPS.filter((g) => !PALETTE_GROUPS.some(([n]) => n === g)).map((group) => {
-          const list = catalogueHits.filter((e) => e.group === group);
-          if (!list.length) return null;
-          return (
-            <Fragment key={group}>
-              <span className="bench-heading">{group}</span>
-              {list.map((e) => (
-                <CatalogueButton key={e.key} entry={e} disabled={sim.running} onAdd={() => insertCustom(catalogueDef(e))} />
-              ))}
-            </Fragment>
-          );
-        })}
+        </div>
+        <input
+          type="search"
+          className="bench-search"
+          value={partQuery}
+          onChange={(e) => setPartQuery(e.target.value)}
+          onKeyDown={(e) => e.key === 'Escape' && setPartQuery('')}
+          placeholder="Search parts…"
+          aria-label="Search parts"
+          data-testid="bench-part-search"
+        />
+        <PartsDrawer tiles={partTiles} groups={DRAWER_ORDER} query={partQuery} disabledAll={sim.running} />
         {!searching && (
         <>
-        <span className="bench-heading">Robot cars</span>
-        <button type="button" className="bench-tool" onClick={() => addPart('chassis')} disabled={sim.running} data-tip="Add a robot car chassis: the board goes on its deck, with two motors" data-testid="bench-add-chassis">
-          <Bot className="icon" aria-hidden="true" />
-          <span>Robot car</span>
-        </button>
-        <button
-          type="button"
-          className="bench-tool"
-          onClick={() => addPart('chassis', true)}
-          disabled={sim.running}
-          data-tip="Add a robot car with wheel encoders and an ultrasonic sensor on its front, and a wall in front of it"
-          data-testid="bench-add-sensor-car"
-        >
-          <Radar className="icon" aria-hidden="true" />
-          <span>Robot car with sensors</span>
-        </button>
-        <span className="bench-heading">Kits</span>
-        {KITS.map(([kind, Icon, name]) => (
-          <button key={kind} type="button" className="bench-tool" onClick={() => addFixture(kind)} disabled={sim.running} data-tip={KIT_TIPS[kind]} data-testid={`bench-add-kit-${kind}`}>
-            <Icon className="icon" aria-hidden="true" />
-            <span>{kind === 'servo-arm' ? 'Servo arm (built)' : name}</span>
-          </button>
-        ))}
         <span className="bench-heading">Build the Servo Mini Arm</span>
         {ARM_PARTS.map((part) => {
           const Icon = ARM_PART_ICONS[part];
@@ -2718,13 +2741,3 @@ function FastenControl({ def, fasten, disabled }: { def: CustomPart; fasten: Fas
   );
 }
 
-/** A catalogue part in the parts list: its picture and name; a click puts it on the bench. */
-function CatalogueButton({ entry, disabled, onAdd }: { entry: CatalogueEntry; disabled: boolean; onAdd(): void }) {
-  const src = catalogueThumb(entry);
-  return (
-    <button type="button" className="bench-tool bench-tool-pic" onClick={onAdd} disabled={disabled} data-tip={`${entry.description || entry.name}: put it on the bench`} data-testid={`bench-add-cat-${entry.key}`}>
-      {src ? <img src={src} alt="" className="bench-thumb" loading="lazy" draggable={false} /> : <Box className="icon" aria-hidden="true" />}
-      <span>{entry.name}</span>
-    </button>
-  );
-}

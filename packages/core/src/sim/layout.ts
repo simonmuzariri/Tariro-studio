@@ -20,7 +20,7 @@ import type { BoardDefinition } from '../types.js';
 import { logicRail, nodeOfPinField, pcaChannel, type Circuit, type LedColour, type Part } from './circuit.js';
 import { MALKON_ONE_PINS } from './malkon-one.js';
 import { MALKON_ESP32_OUTLINE, MALKON_ESP32_PINS } from './malkon-esp32.js';
-import { DEVBOARD_OUTLINES, DEVKITC_PINS, PICO_PINS } from './devboards.js';
+import { CATALOGUE_BOARD_MODELS, DEVBOARD_OUTLINES, DEVKITC_PINS, ESP32_CAM_PINS, ESP32_DEVKIT_V1_PINS, NODEMCU_PINS, PICO_PINS, S3_SUPERMINI_PINS, XIAO_C3_PINS, type CatalogueBoardModel } from './devboards.js';
 import { SMRS_PINS, type BenchPin } from './smrs.js';
 import { BOARD_OUTLINES, MEGA_PINS, NANO_PINS, UNO_PINS } from './arduino-boards.js';
 import { CustomPartSchema, customCircuitParts, footprint, type CustomPart } from '../parts/customPart.js';
@@ -70,6 +70,8 @@ export const PlacedPartSchema = z.object({
     .optional(),
   /** The robot car's ultrasonic sensor (HC-SR04) on its front bumper: the board pins its TRIG and ECHO go to (5V and GND from the board). */
   sonar: z.object({ trig: z.string().max(4), echo: z.string().max(4) }).optional(),
+  /** The robot car with four driven wheels (the 4WD kit): the left pair is Motor A, the right pair Motor B. */
+  fourWheel: z.boolean().optional(),
   /** FC-51 IR sensor: the range set on its trimmer, cm. */
   rangeCm: z.number().min(2).max(30).optional(),
   /** Slot speed sensor: slots in the disc turning in it. */
@@ -488,8 +490,18 @@ export function legHoles(p: Pick<PlacedPart, 'kind' | 'row' | 'col' | 'rotation'
 }
 
 /** Which 3D model the workbench draws for a board: a real board's model, or a generic board. */
-export function benchModel(board: BoardDefinition): 'smrs' | 'malkon-one' | 'malkon-esp32' | 'pico' | 'devkitc' | 'uno' | 'nano' | 'mega' | 'generic' {
+export function benchModel(board: BoardDefinition): 'smrs' | 'malkon-one' | 'malkon-esp32' | 'pico' | 'devkitc' | CatalogueBoardModel | 'uno' | 'nano' | 'mega' | 'generic' {
   switch (board.id) {
+    case 'esp32-devkit-v1':
+      return 'esp32-devkit-v1';
+    case 'esp8266-nodemcu':
+      return 'nodemcu';
+    case 'esp32-s3-supermini':
+      return 's3-supermini';
+    case 'xiao-esp32c3':
+      return 'xiao-c3';
+    case 'esp32-cam':
+      return 'esp32-cam';
     case 'tariro':
       return 'smrs';
     case 'malkon-one':
@@ -515,7 +527,22 @@ export function benchModel(board: BoardDefinition): 'smrs' | 'malkon-one' | 'mal
 /** The pins of a board drawn as its real model (bench orientation, mm from its centre). */
 export function benchPins(board: BoardDefinition): readonly BenchPin[] | undefined {
   const model = benchModel(board);
-  return { smrs: SMRS_PINS, 'malkon-one': MALKON_ONE_PINS, 'malkon-esp32': MALKON_ESP32_PINS, pico: PICO_PINS, devkitc: DEVKITC_PINS, uno: UNO_PINS, nano: NANO_PINS, mega: MEGA_PINS, generic: undefined }[model];
+  return {
+    smrs: SMRS_PINS,
+    'malkon-one': MALKON_ONE_PINS,
+    'malkon-esp32': MALKON_ESP32_PINS,
+    pico: PICO_PINS,
+    devkitc: DEVKITC_PINS,
+    'esp32-devkit-v1': ESP32_DEVKIT_V1_PINS,
+    nodemcu: NODEMCU_PINS,
+    's3-supermini': S3_SUPERMINI_PINS,
+    'xiao-c3': XIAO_C3_PINS,
+    'esp32-cam': ESP32_CAM_PINS,
+    uno: UNO_PINS,
+    nano: NANO_PINS,
+    mega: MEGA_PINS,
+    generic: undefined,
+  }[model];
 }
 
 /** A motor screw terminal of an onboard driver ('MA1' = A01 … 'MB2' = B02). */
@@ -544,9 +571,10 @@ export function boardPins(board: BoardDefinition): { digital: string[]; analog: 
   const real = benchPins(board);
   if (real) {
     const on = new Set(real.map((p) => p.pin));
+    const gpio = board.pins.analogShared ? board.pins.analogGpio : undefined;
     return {
       digital: board.pins.digital.map(String).filter((p) => on.has(p)),
-      analog: board.pins.analog.filter((p) => on.has(p)),
+      analog: board.pins.analog.filter((p) => on.has(p) || (gpio?.[p] !== undefined && on.has(String(gpio[p])))),
       power: powerPins(board),
     };
   }
@@ -603,6 +631,12 @@ export const ON_TABLE: BoardPlacement = { x: 0, z: BOARD_Z, lift: 0, turn: 0 };
 export const CHASSIS = { z: -105, deckHeight: 48.2, boardZ: -115 } as const;
 export const ON_CHASSIS: BoardPlacement = { x: 0, z: CHASSIS.boardZ, lift: CHASSIS.deckHeight, turn: 0 };
 /**
+ * The 4WD car (robot-car-4wd.glb): its top plate, where the board goes, is 32.2 mm above the 2WD deck
+ * (65 mm wheels, two acrylic plates on standoffs with the motors and the battery holder between them).
+ */
+export const CHASSIS_4WD = { topPlate: CHASSIS.deckHeight + 32.2 } as const;
+export const ON_CHASSIS_4WD: BoardPlacement = { ...ON_CHASSIS, lift: CHASSIS_4WD.topPlate };
+/**
  * Boards with their pins underneath, as on a real breadboard: which rows their two pin rows go in,
  * so they straddle the centre gap (rows e and f are 0.3" apart). The Nano's rows are 0.6" apart
  * (d and h), the Pico's 0.7" (d and i), the DevKitC's 0.9" (b and i: one free hole on one side,
@@ -612,6 +646,13 @@ export const BREADBOARD_ROWS: Partial<Record<ReturnType<typeof benchModel>, { to
   nano: { top: 3, bottom: 7 },
   pico: { top: 3, bottom: 8 },
   devkitc: { top: 1, bottom: 8 },
+  // The catalogue ESP boards: rows 0.6" (Super Mini), 0.7" (XIAO), 0.9" (NodeMCU, ESP32-CAM) and 1.0" apart.
+  // The 30-pin DevKit V1 fills the breadboard's width, leaving no free hole on one side (as a real one does).
+  's3-supermini': { top: 3, bottom: 7 },
+  'xiao-c3': { top: 3, bottom: 8 },
+  nodemcu: { top: 1, bottom: 8 },
+  'esp32-cam': { top: 1, bottom: 8 },
+  'esp32-devkit-v1': { top: 1, bottom: 9 },
 };
 
 /** Can this board be plugged into the breadboard? */
@@ -682,7 +723,8 @@ export function nearestBoardColumn(layout: CircuitLayout, board: BoardDefinition
 
 /** Where the board is for this layout: on the table, on the robot car's deck, or plugged into the breadboard. */
 export function boardPlacement(layout: CircuitLayout, board?: BoardDefinition): BoardPlacement {
-  if (layout.parts.some((p) => p.kind === 'chassis')) return ON_CHASSIS;
+  const car = layout.parts.find((p) => p.kind === 'chassis');
+  if (car) return car.fourWheel ? ON_CHASSIS_4WD : ON_CHASSIS;
   const holes = board ? boardHoles(layout, board) : undefined;
   if (board && holes) {
     // Its pins' middle over the middle of the holes they are in, turned with the breadboard.
@@ -1470,7 +1512,10 @@ export function boardFootprint(board: BoardDefinition, place: BoardPlacement): R
   let local: Rect;
   if (model === 'smrs') local = { x: -1.4, z: 0.4, w: 106, d: 70.6 };
   else if (model === 'malkon-esp32') local = { x: 0, z: 0, ...MALKON_ESP32_OUTLINE };
-  else if (model === 'pico' || model === 'devkitc') local = { x: DEVBOARD_OUTLINES[model].x, z: 0, w: DEVBOARD_OUTLINES[model].w, d: DEVBOARD_OUTLINES[model].d };
+  else if (model === 'pico' || model === 'devkitc' || (CATALOGUE_BOARD_MODELS as readonly string[]).includes(model)) {
+    const o = DEVBOARD_OUTLINES[model as keyof typeof DEVBOARD_OUTLINES];
+    local = { x: o.x, z: 0, w: o.w, d: o.d };
+  }
   else if (model === 'uno' || model === 'nano' || model === 'mega') {
     const o = BOARD_OUTLINES[model];
     local = { x: 0, z: 0, w: o.width, d: o.depth };

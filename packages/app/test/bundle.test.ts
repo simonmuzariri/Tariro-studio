@@ -80,7 +80,7 @@ describe('installing board support', () => {
       const calls = read(join(dir, 'calls.jsonl')).trim().split('\n').map((l) => JSON.parse(l) as string[]);
       const install = calls.find((c) => c[1] === 'install')!;
       expect(install.slice(0, 3)).toEqual(['core', 'install', 'esp32:esp32@3.3.10']);
-      expect(install).toContain('https://espressif.github.io/arduino-esp32/package_esp32_index.json');
+      expect(install.join(' ')).toContain('https://espressif.github.io/arduino-esp32/package_esp32_index.json');
       expect(t.status('esp32:esp32:esp32s3').ready).toBe(true);
     } finally {
       delete process.env['FAKE_CLI_STATE'];

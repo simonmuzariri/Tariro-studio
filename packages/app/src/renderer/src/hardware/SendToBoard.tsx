@@ -63,7 +63,7 @@ function targetFor(p: Props): Target {
     if (r.bytes[2]! > BUNDLED_RUNNER_FORMAT) return { kind: 'none', why: 'This program uses the PCA9685, which needs a newer Tariro runner than this app has. Upload it from a computer instead.' };
     return { kind: 'runner', bytes: r.bytes };
   }
-  if (p.board.family === 'esp32' || p.board.family === 'rp2040') {
+  if (p.board.family === 'esp32' || p.board.family === 'esp8266' || p.board.family === 'rp2040') {
     if (p.micropython) return { kind: 'micropython', code: p.micropython };
     return { kind: 'none', why: `Choose MicroPython as the language (More → Language) to upload programs to ${p.board.name} from a phone.` };
   }

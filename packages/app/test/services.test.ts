@@ -170,12 +170,13 @@ describe('SerialService (mock port)', () => {
   });
 
   it('hides non-USB serial ports and labels unknown USB devices by manufacturer', () => {
-    expect(describePort({ path: '/dev/ttyUSB3', vendorId: '10C4', productId: 'EA60', manufacturer: 'Silicon Labs' })).toEqual({
+    // (Silicon Labs' CP2102 is a known board bridge now, on the ESP32 DevKit V1 and the NodeMCU: Prolific's is not.)
+    expect(describePort({ path: '/dev/ttyUSB3', vendorId: '067B', productId: '2303', manufacturer: 'Prolific' })).toEqual({
       path: '/dev/ttyUSB3',
-      label: '/dev/ttyUSB3 — Silicon Labs',
-      vid: '10c4',
-      pid: 'ea60',
-      manufacturer: 'Silicon Labs',
+      label: '/dev/ttyUSB3 — Prolific',
+      vid: '067b',
+      pid: '2303',
+      manufacturer: 'Prolific',
     });
   });
 });

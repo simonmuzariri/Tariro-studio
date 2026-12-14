@@ -137,6 +137,9 @@ export const displaysExtension: ExtensionManifest = {
     lcd_setup: 'Live mode cannot drive the LCD: it needs I²C.',
     lcd_print: 'Live mode cannot drive the LCD: it needs I²C.',
     lcd_clear: 'Live mode cannot drive the LCD: it needs I²C.',
+    oled_setup: 'Live mode cannot drive the OLED: it needs I²C.',
+    oled_print: 'Live mode cannot drive the OLED: it needs I²C.',
+    oled_clear: 'Live mode cannot drive the OLED: it needs I²C.',
   },
   toolbox: [
     {

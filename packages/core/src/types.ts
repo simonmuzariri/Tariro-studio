@@ -9,7 +9,7 @@ import type { ExperienceLevel } from './levels.js';
 
 // ───────────────────────────── Boards ─────────────────────────────
 
-export type BoardFamily = 'avr' | 'esp32' | 'rp2040';
+export type BoardFamily = 'avr' | 'esp32' | 'esp8266' | 'rp2040';
 export type Language = 'arduino' | 'micropython';
 export type PinKind = 'digital' | 'pwm' | 'analog';
 
@@ -27,6 +27,11 @@ export interface PinMap {
   labels?: Record<string, string>;
   /** The chip pin behind each analog label ('A0' → 18), for boards whose core does not define A0… to match the board. */
   analogGpio?: Record<string, number>;
+  /**
+   * The analog labels are the same physical pins as their GPIOs (`analogGpio`): on the workbench and in
+   * the simulator 'A0' and its GPIO are one pin. Boards without it keep A0… as pins of their own.
+   */
+  analogShared?: boolean;
 }
 
 export interface OnboardPeripheral {

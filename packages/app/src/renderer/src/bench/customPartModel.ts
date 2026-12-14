@@ -11,6 +11,14 @@ import type { CustomPart, MaterialKind, PartAsset, PartPin, Shape, TextureKind }
 import { catalogueModelUrl } from './catalogue';
 import { loadGlb } from './glb';
 
+/** What the simulator says a part is doing (the fields of its state the model can show). */
+export interface PartActivity {
+  level?: number | undefined;
+  angle?: number | undefined;
+  rgb?: [number, number, number] | undefined;
+  oled?: Array<{ text: string; x: number; y: number; size: number }> | undefined;
+}
+
 export interface PartObject {
   /** The whole part (its frame). */
   group: THREE.Group;
@@ -21,7 +29,7 @@ export interface PartObject {
   /** Attachment point markers, by id (only when asked for). */
   mounts: Map<string, THREE.Object3D>;
   /** Show what the simulator says the part is doing: a light's brightness, a motor's speed, a servo's angle. */
-  setActivity(state: { level?: number | undefined; angle?: number | undefined }, dt: number): void;
+  setActivity(state: PartActivity, dt: number): void;
   /** Resolves once imported models have loaded (at once when there are none). */
   ready: Promise<void>;
   dispose(): void;
@@ -280,8 +288,9 @@ export function buildPartObject(def: CustomPart, opts: { mounts?: boolean; pinRa
   const target = 'shape' in b && b.shape ? shapes.get(b.shape) : undefined;
   const rest = target ? target.rotation.clone() : undefined;
   let spin = 0;
-  const setActivity = (state: { level?: number | undefined; angle?: number | undefined }, dt: number) => {
-    if (!target || !rest) return;
+  const fromModel = modelActivity(def, shapes);
+  const setActivity = (state: PartActivity, dt: number) => {
+    if (!target || !rest) return fromModel(state, dt);
     if (b.model === 'light') {
       const level = Math.max(0, Math.min(1, state.level ?? 0));
       target.traverse((o) => {
@@ -321,3 +330,91 @@ export function buildPartObject(def: CustomPart, opts: { mounts?: boolean; pinRa
 }
 
 const LIGHT: Record<string, number> = { red: 0xff2a1a, yellow: 0xffc400, green: 0x2fe05a, blue: 0x2a7bff, white: 0xffffff };
+
+/**
+ * Parts whose behaviour names no shape (the catalogue's, one imported model each) show what they do
+ * on the model's own named parts, as the tariro-workbench-parts skill names them: an LED's `glow` and
+ * `die`, an RGB LED's `led_glow`, a relay's `led_ch1`, a motor's `tt_shaft`, the OLED's `oled_active`.
+ */
+function modelActivity(def: CustomPart, shapes: Map<string, THREE.Object3D>): (state: PartActivity, dt: number) => void {
+  const b = def.behaviour;
+  if (!['light', 'rgb', 'relay', 'motor', 'oled'].includes(b.model)) return () => {};
+  const found = new Map<string, THREE.Mesh[]>();
+  const nodes = (re: RegExp): THREE.Mesh[] => {
+    const key = re.source;
+    let list = found.get(key);
+    if (list?.length) return list;
+    list = [];
+    for (const root of shapes.values())
+      root.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh && re.test(o.name)) {
+          // Its own material, so lighting one copy of a part does not light the others.
+          if (!m.userData['ownMaterial'] && !Array.isArray(m.material)) {
+            m.material = (m.material as THREE.Material).clone();
+            m.userData['ownMaterial'] = true;
+          }
+          list!.push(m);
+        }
+      });
+    found.set(key, list);
+    return list;
+  };
+  const glow = (list: THREE.Mesh[], colour: THREE.ColorRepresentation, intensity: number) => {
+    for (const m of list) {
+      const mat = m.material as THREE.MeshStandardMaterial;
+      if (!mat.isMeshStandardMaterial) continue;
+      mat.emissive.set(colour);
+      mat.emissiveIntensity = intensity;
+    }
+  };
+  let spin = 0;
+  let screen: { canvas: HTMLCanvasElement; texture: THREE.CanvasTexture; drawn: string } | undefined;
+  return (state, dt) => {
+    const level = Math.max(0, Math.min(1, state.level ?? 0));
+    if (b.model === 'light') glow(nodes(/^(glow|die)$/), LIGHT[b.colour] ?? 0xffffff, level * 3);
+    else if (b.model === 'rgb') {
+      const [r, g, bl] = state.rgb ?? [0, 0, 0];
+      glow(nodes(/^(led_glow|glow|led_dies)$/), new THREE.Color(r, g, bl), Math.max(r, g, bl) > 0 ? 3 : 0);
+    } else if (b.model === 'relay') glow(nodes(/^led_ch1$/), 0xff2a1a, level * 2);
+    else if (b.model === 'motor') {
+      spin += (state.level ?? 0) * dt * 14;
+      for (const m of nodes(/^(tt_shaft|shaft)$/)) m.rotation.z = spin;
+    } else if (b.model === 'oled') {
+      const list = nodes(/^oled_active$/);
+      if (!list.length || typeof document === 'undefined') return;
+      const lines = level > 0 ? (state.oled ?? []) : [];
+      const key = JSON.stringify(lines);
+      if (!screen) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 256;
+        canvas.height = 128;
+        const texture = new THREE.CanvasTexture(canvas);
+        texture.flipY = false;
+        texture.colorSpace = THREE.SRGBColorSpace;
+        screen = { canvas, texture, drawn: '' };
+        for (const m of list) {
+          const mat = m.material as THREE.MeshStandardMaterial;
+          mat.emissiveMap = texture;
+          mat.emissive.set(0xffffff);
+          mat.emissiveIntensity = 1.4;
+          mat.needsUpdate = true;
+        }
+      }
+      if (screen.drawn === key) return;
+      screen.drawn = key;
+      const g = screen.canvas.getContext('2d');
+      if (!g) return;
+      // 128 × 64 pixels, drawn at twice the size; text in 6 × 8 cells per size step, as the Adafruit library draws it.
+      g.fillStyle = '#000000';
+      g.fillRect(0, 0, 256, 128);
+      g.fillStyle = '#9fd8ff';
+      g.textBaseline = 'top';
+      for (const l of lines) {
+        g.font = `${16 * l.size}px monospace`;
+        g.fillText(l.text, l.x * 2, l.y * 2);
+      }
+      screen.texture.needsUpdate = true;
+    }
+  };
+}

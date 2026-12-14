@@ -260,6 +260,9 @@ button, input, select { font-family: inherit; }
 .menu-item > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu-item .icon { color: var(--muted); }
 .menu-item:hover, .menu-item:focus-visible { background: var(--surface-3); outline: none; }
+.menu-fold { margin-top: 4px; }
+.menu-fold-chev { transition: transform var(--t-fast); }
+.menu-fold[aria-expanded='false'] .menu-fold-chev { transform: rotate(-90deg); }
 .menu-item kbd { font-family: var(--font-ui); font-size: var(--fs-xs); color: var(--muted); padding: 1px 6px; border-radius: 5px; background: var(--surface-3); }
 .menu-heading { margin: 10px 10px 4px; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
 .menu-sep { height: 1px; margin: 6px 4px; background: var(--border); }
@@ -549,7 +552,7 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
  */
 .bench { container-type: inline-size; }
 .bench-palette, .bench-top, .bench-props, .bench-view-tools, .bench-obstacles { background: var(--surface-1); border: 1px solid var(--border-strong); box-shadow: var(--shadow-2); }
-.bench-palette { position: absolute; top: 8px; left: 8px; bottom: 52px; width: 168px; display: flex; flex-direction: column; gap: 2px; padding: 8px; overflow: auto; border-radius: var(--r-lg); }
+.bench-palette { position: absolute; top: 8px; left: 8px; bottom: 52px; width: 272px; display: flex; flex-direction: column; gap: 2px; padding: 8px; overflow: auto; border-radius: var(--r-lg); }
 .bench-heading { margin: 12px 8px 4px; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
 .bench-heading-row { display: flex; align-items: center; justify-content: space-between; margin-top: 0; }
 .bench-heading-row .btn { margin: -4px -4px -4px 0; }
@@ -563,7 +566,8 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 .bench-tool:disabled { opacity: 0.45; cursor: not-allowed; }
 .bench-tool:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 /* Board and breadboard: what is on the bench, one choice each ("None" puts it away). */
-.bench-pick { display: grid; gap: 4px; padding: 4px 8px 8px; }
+.bench-picks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 0 0 4px; }
+.bench-pick { display: grid; gap: 4px; padding: 4px 4px 4px; min-width: 0; }
 .bench-pick-label { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: var(--fs-sm); font-weight: 500; }
 .bench-pick select { width: 100%; height: 28px; padding: 0 4px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--surface-0); color: var(--text); font: 500 var(--fs-sm) var(--font-ui); }
 .sim-traffic { display: inline-flex; flex-direction: column; gap: 2px; padding: 4px; border-radius: 6px; background: #1d1f24; }
@@ -572,7 +576,7 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 .sim-lcd { display: inline-block; white-space: pre; font: 600 12px/1.2 ui-monospace, 'DejaVu Sans Mono', monospace; background: #2a62c9; color: #f2f6ff; padding: 4px 4px; border-radius: 3px; }
 .swatch { all: unset; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--border-strong); cursor: pointer; }
 .swatch.on { border-color: var(--text); box-shadow: 0 0 0 2px var(--brand); }
-.bench-top { --bt-left: 184px; --bt-right: 112px; position: absolute; top: 8px; left: var(--bt-left); max-width: calc(100% - var(--bt-left) - var(--bt-right)); display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; padding: 4px; overflow-x: auto; scrollbar-width: none; border-radius: var(--r-lg); }
+.bench-top { --bt-left: 288px; --bt-right: 112px; position: absolute; top: 8px; left: var(--bt-left); max-width: calc(100% - var(--bt-left) - var(--bt-right)); display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; padding: 4px; overflow-x: auto; scrollbar-width: none; border-radius: var(--r-lg); }
 .bench-top::-webkit-scrollbar { display: none; }
 .bench-top > * { flex: none; }
 .bench-top.shifted { --bt-left: 104px; }
@@ -588,7 +592,7 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 /* The one button a narrow bench shows in place of the view tools (see the container query below). */
 .bench-view-toggle { display: none; }
 /* With a robot car: put obstacles in its way, also while it drives. */
-.bench-obstacles { position: absolute; left: 184px; bottom: 52px; max-width: calc(100% - 184px - 72px); display: flex; align-items: center; gap: 2px; padding: 4px; overflow-x: auto; scrollbar-width: none; border-radius: var(--r-lg); }
+.bench-obstacles { position: absolute; left: 288px; bottom: 52px; max-width: calc(100% - 288px - 72px); display: flex; align-items: center; gap: 2px; padding: 4px; overflow-x: auto; scrollbar-width: none; border-radius: var(--r-lg); }
 .bench-obstacles::-webkit-scrollbar { display: none; }
 .bench-obstacles > * { flex: none; }
 .bench-obstacles.shifted { left: 8px; max-width: calc(100% - 80px); }
@@ -652,7 +656,7 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 .sim-resistor { width: 26px; height: 8px; border-radius: 4px; background: linear-gradient(90deg, #e2c79a 0 18%, #d81b1b 18% 28%, #e2c79a 28% 38%, #d81b1b 38% 48%, #e2c79a 48% 58%, #7a3b12 58% 68%, #e2c79a 68% 80%, #c9a227 80% 88%, #e2c79a 88%); box-shadow: inset 0 -2px 2px #0003; }
 
 /* ───────── instruments ───────── */
-.instruments { position: absolute; left: 184px; right: 264px; bottom: 56px; max-height: calc(100% - 130px); display: flex; flex-direction: column; gap: var(--s2); padding: var(--s2) var(--s3) var(--s3); overflow: auto; border-radius: var(--r-lg); background: color-mix(in srgb, var(--surface-1) 96%, transparent); border: 1px solid var(--border-strong); box-shadow: var(--shadow-3); backdrop-filter: blur(8px); font-size: var(--fs-sm); }
+.instruments { position: absolute; left: 288px; right: 264px; bottom: 56px; max-height: calc(100% - 130px); display: flex; flex-direction: column; gap: var(--s2); padding: var(--s2) var(--s3) var(--s3); overflow: auto; border-radius: var(--r-lg); background: color-mix(in srgb, var(--surface-1) 96%, transparent); border: 1px solid var(--border-strong); box-shadow: var(--shadow-3); backdrop-filter: blur(8px); font-size: var(--fs-sm); }
 .inst-head { display: flex; align-items: center; gap: var(--s2); }
 .inst-head .btn { margin-left: auto; }
 .inst-placing { color: var(--warn-text); font-weight: 600; animation: fade-in var(--t-med); }
@@ -1474,7 +1478,7 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
  * Details buttons and keeps only its icons (their tooltips stay).
  */
 @container (max-width: 760px) {
-  .bench-palette { width: min(240px, calc(100% - 16px)); z-index: 3; }
+  .bench-palette { width: min(296px, calc(100% - 16px)); z-index: 3; }
   .bench-props { top: auto; left: 8px; right: 8px; bottom: 8px; width: auto; max-height: 55%; z-index: 3; }
   .bench-top-label, .bench-obstacles-label { display: none; }
   .bench-top .btn.small:not(.primary) { width: 28px; padding: 0; }
@@ -1904,7 +1908,7 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 }
 
 /* Workbench extras: room, notes, schematic, parts to buy, burnt parts */
-.bench-float { position: absolute; z-index: 6; top: 8px; left: 184px; width: 280px; max-height: calc(100% - 68px); display: flex; flex-direction: column; gap: 10px; padding: 12px; overflow: auto; border-radius: var(--r-lg); background: var(--surface-0); border: 1px solid var(--border); box-shadow: var(--shadow-2); font-size: var(--fs-sm); }
+.bench-float { position: absolute; z-index: 6; top: 8px; left: 288px; width: 280px; max-height: calc(100% - 68px); display: flex; flex-direction: column; gap: 10px; padding: 12px; overflow: auto; border-radius: var(--r-lg); background: var(--surface-0); border: 1px solid var(--border); box-shadow: var(--shadow-2); font-size: var(--fs-sm); }
 .bench-float > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .bench-float > header b { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-md); }
 .bench-float .bench-field input[type='range'] { width: 100%; accent-color: var(--brand); }
@@ -1938,9 +1942,34 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 .bench-burnt.inline { position: static; transform: none; max-width: none; flex-direction: column; align-items: stretch; gap: 8px; padding: 10px; box-shadow: none; }
 
 /* The parts list's search box, and catalogue parts shown with their picture. */
-.bench-search { box-sizing: border-box; width: 100%; min-height: 32px; margin: 2px 0 6px; padding: 4px 10px; border-radius: var(--r-sm); border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text); font: inherit; font-size: var(--fs-sm); }
+.bench-search { box-sizing: border-box; width: 100%; min-height: 32px; margin: 4px 0 8px; padding: 4px 10px; border-radius: var(--r-sm); border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text); font: inherit; font-size: var(--fs-sm); }
 .bench-search:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }
 .bench-search-none { margin: 4px 2px 8px; color: var(--muted); font-size: var(--fs-sm); }
-.bench-tool.bench-tool-pic { min-height: 44px; padding: 4px 6px; }
-.bench-thumb { width: 36px; height: 36px; flex: none; object-fit: contain; border-radius: var(--r-sm); background: var(--surface-2); }
-@media (max-width: 760px) { .bench-search { min-height: 40px; font-size: 16px; } .bench-thumb { width: 40px; height: 40px; } }
+/* The parts drawer: a section per kind of part, its parts as picture tiles three to a row. */
+.bench-drawer { display: grid; gap: 4px; margin-bottom: 8px; }
+.bench-drawer-head { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 4px; border-radius: var(--r-sm); color: var(--text-2); font-size: var(--fs-xs); font-weight: 600; cursor: pointer; transition: background-color var(--t-fast), color var(--t-fast); }
+.bench-drawer-head:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
+.bench-drawer-head:disabled { cursor: default; }
+.bench-drawer-head:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.bench-drawer-head .icon { width: 14px; height: 14px; color: var(--muted); transition: transform var(--t-fast); }
+.bench-drawer-head[aria-expanded='false'] .bench-drawer-chev { transform: rotate(-90deg); }
+.bench-drawer-count { margin-left: auto; color: var(--muted); font: 500 var(--fs-xs) var(--font-mono); font-variant-numeric: tabular-nums; }
+.bench-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.bench-tile { display: grid; align-content: start; gap: 4px; padding-bottom: 4px; border-radius: var(--r-md); }
+.bench-tile.active { background: var(--surface-3); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.bench-tile-add { all: unset; box-sizing: border-box; display: grid; justify-items: center; gap: 4px; padding: 4px 4px 0; border-radius: var(--r-md); cursor: pointer; transition: background-color var(--t-fast); }
+.bench-tile-add:hover:not(:disabled) { background: var(--surface-3); }
+.bench-tile-add:active:not(:disabled) .bench-tile-pic { transform: scale(0.97); }
+.bench-tile-add:disabled { opacity: 0.45; cursor: not-allowed; }
+.bench-tile-add:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.bench-tile-pic { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 1; border-radius: 6px; background: var(--surface-2); transition: transform var(--t-fast); }
+.bench-tile-pic img { width: 88%; height: 88%; object-fit: contain; }
+.bench-tile-pic .icon { width: 24px; height: 24px; color: var(--muted); }
+.bench-tile-badge { position: absolute; top: 4px; right: 4px; color: var(--muted); font: 500 10px var(--font-mono); }
+.bench-tile-name { width: 100%; color: var(--text-2); font-size: var(--fs-xs); font-weight: 500; line-height: 1.25; text-align: center; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.bench-swatches-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; padding: 0 2px; }
+.bench-swatch { all: unset; box-sizing: border-box; width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 18%); cursor: pointer; }
+.bench-swatch.on { outline: 2px solid var(--text-2); outline-offset: 1px; }
+.bench-swatch:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.bench-swatch:disabled { opacity: 0.45; cursor: not-allowed; }
+@media (max-width: 760px) { .bench-search { min-height: 40px; font-size: 16px; } .bench-swatch { width: 20px; height: 20px; } }
