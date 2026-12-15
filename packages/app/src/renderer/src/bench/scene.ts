@@ -13,6 +13,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import {
   boardOnCar,
   carFitted,
+  carSideOf,
   carMissing,
   OBSTACLE_SIZE,
   type Obstacle,
@@ -165,6 +166,8 @@ export interface BenchEvents {
   moveCar(at: { x: number; z: number }): void;
   /** A wire's end moved to another connection, or its bends changed. */
   updateWire(id: string, patch: { from?: string; to?: string; via?: Array<{ x: number; z: number }> }): void;
+  /** A test lead's probe or clip was put back on the table: its wire comes off. */
+  removeWire?(id: string): void;
   /** The obstacles were moved, turned, added or removed (all of them, as they are now). */
   obstacles(list: Obstacle[]): void;
   /** A kit on the table (the servo arm, a PCA9685) was moved (all of them, as they are now). */
@@ -207,6 +210,25 @@ const BB_H = 8.5;
 /** Dupont jumper ends (as in the tariro-workbench-parts skill's jumper wires): housing size and cable radius, mm. */
 const DUPONT_W = 2.54;
 const DUPONT_L = 14;
+/**
+ * The test leads an instrument comes with, plugged into its jacks: the multimeter's probes (black in COM,
+ * red in V/Ω) and the bench supply's crocodile clips (red on +, black on −). Until a lead is put on a point
+ * it lies on the table in front of its instrument, ready to pick up.
+ */
+const TEST_LEADS: Record<string, Array<{ pin: string; colour: number; tip: 'probe' | 'clip'; parked: boolean }>> = {
+  'tariro-multimeter': [
+    { pin: 'COM', colour: 0x1d1d1f, tip: 'probe', parked: true },
+    { pin: 'VOHM', colour: 0xd32f2f, tip: 'probe', parked: true },
+    { pin: 'A', colour: 0xd32f2f, tip: 'probe', parked: false },
+  ],
+  'tariro-bench-psu': [
+    { pin: 'POS', colour: 0xd32f2f, tip: 'clip', parked: true },
+    { pin: 'NEG', colour: 0x1d1d1f, tip: 'clip', parked: true },
+    { pin: 'GND', colour: 0x2e7d32, tip: 'clip', parked: false },
+  ],
+};
+const LEAD_R = 1.1;
+const LEAD_METAL = new THREE.MeshStandardMaterial({ color: 0xc9ccd1, metalness: 0.9, roughness: 0.3 });
 const DUPONT_CABLE_R = 0.75;
 const DUPONT_MAT = new THREE.MeshStandardMaterial({ color: 0x18181a, roughness: 0.55 });
 const DUPONT_DARK = new THREE.MeshStandardMaterial({ color: 0x050506, roughness: 0.9 });
@@ -345,6 +367,12 @@ export class BenchScene {
   private mode: BenchMode = { kind: 'select' };
   private selected: string | null = null;
   private wireStart: string | null = null;
+  /** A new wire being pulled from a hole or pin (press, drag, let go on another), and its preview. */
+  private newWire: { from: string; startX: number; startY: number; moved: boolean; target?: string | undefined } | null = null;
+  private rubber: THREE.Object3D | undefined;
+  /** Test leads lying ready on the table (a meter's probes, a supply's clips): drag one onto a point to use it. */
+  private parkedLeads: Array<{ obj: THREE.Object3D; conn: string }> = [];
+  private readonly coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   private rotation: PartTurn = 0;
   private drag: { id: string; startX: number; startY: number; moved: boolean; target?: { row: number; col: number } } | null = null;
   private pressed: string | null = null;
@@ -503,6 +531,7 @@ export class BenchScene {
   setMode(mode: BenchMode): void {
     this.mode = mode;
     this.wireStart = null;
+    this.showRubber(null);
     this.marker.scale.setScalar(1);
     this.showChannelNumbers(mode.kind === 'plug');
     this.startMarker.visible = false;
@@ -602,7 +631,8 @@ export class BenchScene {
       const view = this.makePart(p);
       this.views.set(p.id, view);
       // The chassis and the motors it carries ride on the car; everything else stays on the table.
-      const rides = p.kind === 'chassis' || (p.kind === 'dc-motor' && !!p.terminal && !!this.chassis);
+      // A car motor wired to the breadboard stays on the table's frame: its leads reach the holes there.
+      const rides = p.kind === 'chassis' || (!!this.chassis && !!carSideOf(layout, p) && !!p.terminal);
       (rides ? this.carParts : this.partsRoot).add(view.group);
     }
     this.aimPumps();
@@ -2470,12 +2500,20 @@ export class BenchScene {
         });
         this.applySelection();
       };
-      // With a robot car on the bench, a motor on the board's terminal is the car's own motor on that side.
-      const car = onTerminal && p.id !== 'ghost' ? this.chassis : undefined;
-      const side = p.terminal ?? 'A';
+      // A motor fitted to the robot car is the car's own motor on that side (and on a car put down built,
+      // the motor on the board's terminal). Wired to the breadboard, its leads run from the car to the holes.
+      const carSide = p.id !== 'ghost' ? carSideOf(this.layout, p) : undefined;
+      const car = carSide ? this.chassis : undefined;
+      const side = carSide ?? p.terminal ?? 'A';
+      const toTable = (v: THREE.Vector3) => {
+        if (onTerminal) return v;
+        this.carInner.updateMatrixWorld(true);
+        return this.carParts.localToWorld(v.clone()).sub(first);
+      };
       const motor = car
         ? {
-            ...car.terminals(side),
+            red: toTable(car.terminals(side).red),
+            black: toTable(car.terminals(side).black),
             setSpeed: (v: number) => car.setSpeed(side, v),
             spin: (v: number, dt: number) => car.spin(side, v, dt),
             turns: () => car.turns(side),
@@ -2488,7 +2526,7 @@ export class BenchScene {
       const lead = (from: THREE.Vector3, to: THREE.Vector3, colour: number) => {
         // Into a breadboard hole from above, or into the side of a screw terminal. On the car the
         // wires come up from the motor under the deck, beside the board, into the terminal.
-        const pts = car
+        const pts = car && onTerminal
           ? [from, new THREE.Vector3(from.x * 0.9, CHASSIS.deckHeight - 3, from.z), new THREE.Vector3(42, to.y + 3, (from.z + to.z) / 2), new THREE.Vector3(to.x + 3, to.y, to.z), new THREE.Vector3(to.x - 1, to.y, to.z)]
           : onTerminal
           ? [from, new THREE.Vector3((from.x + to.x) / 2, Math.max(from.y, to.y) + 4, (from.z + to.z) / 2), new THREE.Vector3(to.x + 3, to.y, to.z), new THREE.Vector3(to.x - 1, to.y, to.z)]
@@ -2627,7 +2665,135 @@ export class BenchScene {
       this.wireMeshes.set(w.id, mesh);
       this.wiresRoot.add(mesh);
     }
+    this.layParkedLeads();
     if (select) this.applySelection();
+  }
+
+  /** An instrument jack's test lead, if `conn` is one ("fx:meter-1:COM"). */
+  private testLeadOf(conn: string): (typeof TEST_LEADS)[string][number] | undefined {
+    const at = parseFixtureConn(conn);
+    const f = at && this.fixtures.get(at.fixtureId)?.f;
+    return f?.kind === 'custom' && f.part ? TEST_LEADS[f.part]?.find((l) => l.pin === at?.pin) : undefined;
+  }
+
+  /**
+   * A probe's or a crocodile clip's end, its point at `at` and its body running along `dir` (up when it
+   * touches a point, along the table when it lies there). Returns where the cable leaves its back.
+   */
+  private testLeadTip(into: THREE.Object3D, tip: 'probe' | 'clip', colour: number, at: THREE.Vector3, dir: THREE.Vector3): THREE.Vector3 {
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
+    const piece = (geo: THREE.BufferGeometry, material: THREE.Material, from: number) => {
+      const m = new THREE.Mesh(geo, material);
+      geo.computeBoundingBox();
+      const h = geo.boundingBox!.max.y - geo.boundingBox!.min.y;
+      m.quaternion.copy(q);
+      m.position.copy(at).addScaledVector(dir, from + h / 2);
+      m.castShadow = true;
+      into.add(m);
+      return from + h;
+    };
+    const body = new THREE.MeshStandardMaterial({ color: colour, roughness: 0.5 });
+    if (tip === 'probe') {
+      // A needle, the finger guard, the grip, and the boot the cable comes out of.
+      let y = piece(new THREE.CylinderGeometry(0.35, 0.15, 7, 10), LEAD_METAL, 0);
+      y = piece(new THREE.CylinderGeometry(3.2, 3.2, 1.4, 20), body, y);
+      y = piece(new THREE.CylinderGeometry(2.2, 2.4, 26, 18), body, y);
+      y = piece(new THREE.CylinderGeometry(1.4, 2.2, 6, 14), body, y);
+      return at.clone().addScaledVector(dir, y);
+    }
+    // A crocodile clip: its metal jaws, then the soft sheath over them.
+    let y = piece(new THREE.BoxGeometry(2.4, 6, 1.6), LEAD_METAL, 0);
+    y = piece(new THREE.BoxGeometry(5, 16, 4), body, y - 1);
+    y = piece(new THREE.CylinderGeometry(1.4, 2.2, 4, 12), body, y);
+    return at.clone().addScaledVector(dir, y);
+  }
+
+  /** The banana plug in an instrument's jack; returns where its cable leaves it. */
+  private bananaPlug(into: THREE.Object3D, colour: number, at: THREE.Vector3, dir: THREE.Vector3): THREE.Vector3 {
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.8, 12, 18), new THREE.MeshStandardMaterial({ color: colour, roughness: 0.5 }));
+    m.quaternion.copy(q);
+    m.position.copy(at).addScaledVector(dir, 6);
+    m.castShadow = true;
+    into.add(m);
+    return at.clone().addScaledVector(dir, 12);
+  }
+
+  /** A test lead from an instrument's jack to a point (a probe touching it, or a clip on it). */
+  private makeTestLead(jack: string, other: string, lead: (typeof TEST_LEADS)[string][number]): THREE.Mesh | undefined {
+    const a = this.pos(jack);
+    const b = this.pos(other);
+    if (!a || !b) return undefined;
+    const ends = new THREE.Group();
+    const ja = new THREE.Vector3(a.x, this.connY(jack), a.z);
+    const out = new THREE.Vector3(b.x - a.x, 0, b.z - a.z).normalize().multiplyScalar(0.6).add(new THREE.Vector3(0, 0.8, 0)).normalize();
+    const from = this.bananaPlug(ends, lead.colour, ja, out);
+    const to = this.testLeadTip(ends, lead.tip, lead.colour, new THREE.Vector3(b.x, this.connY(other), b.z), new THREE.Vector3(0, 1, 0));
+    return this.leadCable(from, to, out, lead.colour, ends);
+  }
+
+  /** The soft cable of a test lead, sagging between its two ends. */
+  private leadCable(from: THREE.Vector3, to: THREE.Vector3, out: THREE.Vector3, colour: number, ends: THREE.Object3D, toDir = new THREE.Vector3(0, 1, 0)): THREE.Mesh {
+    const span = from.distanceTo(to);
+    const pts = [from, from.clone().addScaledVector(out, Math.min(20, span * 0.25)), from.clone().lerp(to, 0.5).setY(Math.max(Math.min(from.y, to.y) - span * 0.1, 3)), to.clone().addScaledVector(toDir, Math.min(20, span * 0.25)), to];
+    const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
+    const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 48, LEAD_R, 10, false), new THREE.MeshStandardMaterial({ color: colour, roughness: 0.55 }));
+    mesh.castShadow = true;
+    mesh.add(ends);
+    return mesh;
+  }
+
+  /** The instruments' test leads that are not on a point yet, lying on the table in front of them. */
+  private layParkedLeads(): void {
+    this.parkedLeads = [];
+    for (const { f, view } of this.fixtures.values()) {
+      const leads = f.kind === 'custom' && f.part ? TEST_LEADS[f.part]?.filter((l) => l.parked) : undefined;
+      if (!leads) continue;
+      view.group.updateWorldMatrix(true, false);
+      const centre = new THREE.Box3().setFromObject(view.group).getCenter(new THREE.Vector3());
+      const front = new THREE.Box3().setFromObject(view.group).max.z;
+      leads.forEach((lead, i) => {
+        const conn = fixtureConn(f.id, lead.pin);
+        if (this.layout.wires.some((w) => w.from === conn || w.to === conn)) return;
+        const a = this.pos(conn);
+        if (!a) return;
+        const g = new THREE.Group();
+        // Side by side in front of the instrument, pointing away from it, black on the left.
+        const at = new THREE.Vector3(centre.x + (i - (leads.length - 1) / 2) * 14, 2.4, front + 62);
+        const back = this.testLeadTip(g, lead.tip, lead.colour, at, new THREE.Vector3(0, 0, -1));
+        const ja = new THREE.Vector3(a.x, this.connY(conn), a.z);
+        const out = new THREE.Vector3(0, 0.8, 0.6).normalize();
+        const from = this.bananaPlug(g, lead.colour, ja, out);
+        const cable = this.leadCable(from, back, out, lead.colour, new THREE.Group(), new THREE.Vector3(0, 0, -1));
+        g.add(cable);
+        g.userData['parkedLead'] = conn;
+        this.wiresRoot.add(g);
+        this.parkedLeads.push({ obj: g, conn });
+      });
+    }
+  }
+
+  /** Tests: the middle of a test lead's probe or clip lying on the table, on screen. */
+  screenOfParkedLead(conn: string): { x: number; y: number } | undefined {
+    const g = this.parkedLeads.find((x) => x.conn === conn)?.obj;
+    const tip = g?.children[1];
+    return tip ? this.screenOfPoint(tip.getWorldPosition(new THREE.Vector3())) : undefined;
+  }
+
+  /** Is this end of a wire the probe or clip of a test lead (not the plug in the instrument)? */
+  private isTestLeadTip(wireId: string, end: 'from' | 'to'): boolean {
+    const w = this.layout.wires.find((x) => x.id === wireId);
+    return !!w && !this.testLeadOf(w[end]) && !!this.testLeadOf(end === 'from' ? w.to : w.from);
+  }
+
+  /** A test lead lying on the table under the pointer: its jack's connection. */
+  private parkedLeadAt(e: PointerEvent): string | undefined {
+    if (!this.parkedLeads.length) return undefined;
+    this.raycaster.setFromCamera(this.ndc(e), this.camera);
+    const hit = this.raycaster.intersectObjects(this.parkedLeads.map((x) => x.obj), true)[0];
+    let o: THREE.Object3D | null = hit?.object ?? null;
+    while (o && !o.userData['parkedLead']) o = o.parent;
+    return o?.userData['parkedLead'] as string | undefined;
   }
 
   /** Height of a wire's bends: just above the higher of its two ends' housings. */
@@ -2662,7 +2828,72 @@ export class BenchScene {
     return y0 + DUPONT_L;
   }
 
+  /**
+   * The wire in the hand: from where it starts to the hole or pin under the pointer (drawn as it will lie),
+   * or, between holes, a cable following the pointer. It is never hit by the pointer itself.
+   */
+  private showRubber(from: string | null, e?: PointerEvent, to?: string): void {
+    if (this.rubber) {
+      this.disposeGroup(this.rubber);
+      this.rubber.removeFromParent();
+      this.rubber = undefined;
+    }
+    if (!from || !e) return this.requestRender();
+    const colour = this.mode.kind === 'wire' ? this.mode.colour : '#e53935';
+    let mesh: THREE.Object3D | undefined = to && to !== from ? this.makeWire(from, to, colour) : undefined;
+    if (!mesh) {
+      const a = this.pos(from);
+      if (!a) return;
+      const y0 = this.connY(from) + DUPONT_L;
+      const b = this.tablePoint(e, BB_H + 6) ?? new THREE.Vector3(a.x, y0, a.z);
+      const lift = Math.min(4 + Math.hypot(b.x - a.x, b.z - a.z) * 0.28, 32);
+      const curve = new THREE.CatmullRomCurve3(
+        [new THREE.Vector3(a.x, y0, a.z), new THREE.Vector3(a.x, y0 + lift * 0.5, a.z), new THREE.Vector3((a.x + b.x) / 2, Math.max(y0, b.y) + lift, (a.z + b.z) / 2), new THREE.Vector3(b.x, b.y, b.z)],
+        false,
+        'centripetal',
+      );
+      mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 32, DUPONT_CABLE_R, 8, false), new THREE.MeshStandardMaterial({ color: colour, roughness: 0.45, transparent: true, opacity: 0.75 }));
+    }
+    mesh.traverse((o) => {
+      o.raycast = () => undefined;
+    });
+    this.rubber = mesh;
+    this.scene.add(mesh);
+    this.requestRender();
+  }
+
+  /** The end of a wire within a fingertip of the pointer on screen (to drag it straight off to another hole). */
+  private wireEndAt(e: PointerEvent, wireId?: string): { wireId: string; kind: 'from' | 'to' } | undefined {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const reach = e.pointerType === 'touch' ? 24 : 12;
+    let best: { wireId: string; kind: 'from' | 'to' } | undefined;
+    let bestD = reach;
+    for (const w of this.layout.wires.filter((x) => !wireId || x.id === wireId))
+    for (const kind of ['from', 'to'] as const) {
+      const p = this.pos(w[kind]);
+      if (!p) continue;
+      // Anywhere along its plug, from the hole up to where the cable leaves it.
+      const y = this.connY(w[kind]);
+      const s0 = this.screenOfPoint(new THREE.Vector3(p.x, y, p.z));
+      const s1 = this.screenOfPoint(new THREE.Vector3(p.x, y + DUPONT_L, p.z));
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+      const len2 = (s1.x - s0.x) ** 2 + (s1.y - s0.y) ** 2 || 1;
+      const t = Math.max(0, Math.min(1, ((px - s0.x) * (s1.x - s0.x) + (py - s0.y) * (s1.y - s0.y)) / len2));
+      const d = Math.hypot(s0.x + (s1.x - s0.x) * t - px, s0.y + (s1.y - s0.y) * t - py);
+      if (d < bestD) {
+        bestD = d;
+        best = { wireId: w.id, kind };
+      }
+    }
+    return best;
+  }
+
   private makeWire(from: string, to: string, colour: string, via?: Array<{ x: number; z: number }>): THREE.Mesh | undefined {
+    // From an instrument's jack: its test lead (a probe or a crocodile clip), not a jumper wire.
+    const leadA = this.testLeadOf(from);
+    const leadB = leadA ? undefined : this.testLeadOf(to);
+    if (leadA || leadB) return this.makeTestLead(leadA ? from : to, leadA ? to : from, (leadA ?? leadB)!);
     const a = this.pos(from);
     const b = this.pos(to);
     if (!a || !b) return undefined;
@@ -2777,10 +3008,11 @@ export class BenchScene {
     };
     for (const kind of ['from', 'to'] as const) {
       const p = this.pos(w[kind]);
-      if (p) ball(p.x, this.connY(w[kind]) + 1.6, p.z, 0xffffff, 1.5, { kind, index: 0 });
+      // Big enough to take with a finger: the end's handle sits on top of its plug.
+      if (p) ball(p.x, this.connY(w[kind]) + DUPONT_L + 1.5, p.z, 0xffffff, this.coarse ? 2.6 : 1.9, { kind, index: 0 });
     }
     const h = this.bendY(w.from, w.to);
-    (via ?? w.via ?? []).forEach((v, i) => ball(v.x, h, v.z, 0xffd400, 1.4, { kind: 'via', index: i }));
+    (via ?? w.via ?? []).forEach((v, i) => ball(v.x, h, v.z, 0xffd400, this.coarse ? 2.4 : 1.6, { kind: 'via', index: i }));
     this.requestRender();
   }
 
@@ -3259,6 +3491,15 @@ export class BenchScene {
       else this.events.endPlug?.();
       return;
     }
+    // A test lead lying by its instrument: pick it up and put its probe or clip on a point.
+    const parked = (this.mode.kind === 'select' || this.mode.kind === 'wire') ? this.parkedLeadAt(e) : undefined;
+    if (parked) {
+      this.newWire = { from: parked, startX: e.clientX, startY: e.clientY, moved: false };
+      this.controls.enabled = false;
+      this.renderer.domElement.setPointerCapture(e.pointerId);
+      this.events.hover('Test lead: drag its end onto a hole, a pin or a part’s leg');
+      return;
+    }
     // A servo or its cable: pick the cable up, to drag its plug onto a channel of the PCA9685 (or off it).
     const cable = this.mode.kind === 'select' ? this.cableAt(e) : undefined;
     if (cable) {
@@ -3288,6 +3529,17 @@ export class BenchScene {
     // A small part is easy to miss: the holes its legs sit in pick it too.
     const partId = hit.partId ?? (hit.wireId ? undefined : this.partAtHole(this.connectionAt(e)));
     const wireId = hit.wireId;
+    // The Wire tool: press on a hole or pin and drag to another to run a wire there (a click, then a
+    // second click, still works too).
+    if (this.mode.kind === 'wire') {
+      const conn = this.connectionAt(e);
+      if (conn) {
+        this.newWire = { from: this.wireStart ?? conn, startX: e.clientX, startY: e.clientY, moved: false };
+        this.controls.enabled = false;
+        this.renderer.domElement.setPointerCapture(e.pointerId);
+      }
+      return;
+    }
     if (this.mode.kind === 'probe') {
       // Decided on release, so dragging to look around does not place a probe.
       this.downAt = { x: e.clientX, y: e.clientY, partId, wireId };
@@ -3306,18 +3558,22 @@ export class BenchScene {
         return;
       }
     }
-    if (this.mode.kind === 'select' && !this.running && (hit.handle || wireId)) {
+    // A wire's plug near the pointer (on top of a part's leg too): take that end out, to put it in another hole.
+    const plugEnd = this.mode.kind === 'select' && !this.running && !hit.handle ? this.wireEndAt(e, wireId) : undefined;
+    if (this.mode.kind === 'select' && !this.running && (hit.handle || wireId || plugEnd)) {
       // Reshape a wire: drag a handle, or pull a new bend out of the wire itself.
-      const id = hit.handle?.wireId ?? wireId!;
+      const id = hit.handle?.wireId ?? plugEnd?.wireId ?? wireId!;
       const w = this.layout.wires.find((x) => x.id === id);
       if (w) {
-        const at = hit.handle ? undefined : this.tablePoint(e, this.bendY(w.from, w.to));
+        // Grabbed by its plug: that end comes out and goes where it is dropped. Anywhere else on the cable pulls a bend.
+        const end = hit.handle ? undefined : plugEnd?.kind;
+        const at = hit.handle || end ? undefined : this.tablePoint(e, this.bendY(w.from, w.to));
         this.wireDrag = {
           wireId: id,
-          kind: hit.handle?.kind ?? 'via',
+          kind: hit.handle?.kind ?? end ?? 'via',
           index: hit.handle ? hit.handle.index : at ? this.bendIndexNear(id, at.x, at.z) : 0,
           via: [...(w.via ?? [])],
-          pending: !hit.handle,
+          pending: !hit.handle && !end,
           startX: e.clientX,
           startY: e.clientY,
           moved: false,
@@ -3367,6 +3623,14 @@ export class BenchScene {
     if (this.mode.kind === 'select') {
       // Selection happens on release, so orbiting does not lose the current selection.
       this.downAt = { x: e.clientX, y: e.clientY, partId, wireId, whole };
+      // With a mouse or pen, dragging from an empty hole or pin runs a jumper wire from it, as on a real
+      // breadboard (a finger's drag still turns the view; the Wire tool does it by touch).
+      const conn = !this.running && !partId && !wireId && e.pointerType !== 'touch' ? this.connectionAt(e) : undefined;
+      if (conn && !this.layout.wires.some((w) => w.from === conn || w.to === conn)) {
+        this.newWire = { from: conn, startX: e.clientX, startY: e.clientY, moved: false };
+        this.controls.enabled = false;
+        this.renderer.domElement.setPointerCapture(e.pointerId);
+      }
     }
   };
 
@@ -3475,6 +3739,18 @@ export class BenchScene {
       }
       if (this.selected === d.id) this.applySelection();
       this.requestRender();
+      return;
+    }
+    if (this.newWire) {
+      const d = this.newWire;
+      if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) > 5) d.moved = true;
+      if (!d.moved) return;
+      const conn = this.connectionAt(e);
+      const ok = !!conn && conn !== d.from;
+      d.target = ok ? conn : undefined;
+      this.showMarker(conn, ok);
+      this.showRubber(d.from, e, d.target);
+      this.events.hover(ok ? `To ${this.connName(conn!)} · let go to connect` : `From ${this.connName(d.from)}: drag to a hole or pin`);
       return;
     }
     if (this.wireDrag) {
@@ -3588,6 +3864,8 @@ export class BenchScene {
       }
     } else if (this.mode.kind === 'wire') {
       this.showMarker(conn, !!conn && conn !== this.wireStart);
+      // After the first click the wire follows the pointer to where it will go.
+      if (this.wireStart) this.showRubber(this.wireStart, e, conn);
     } else if (this.mode.kind === 'probe') {
       this.showMarker(conn, !!conn);
     } else {
@@ -3601,6 +3879,23 @@ export class BenchScene {
     // The last move first, so a part is put down where the pointer let go.
     if (this.pendingMove) this.flushMove();
     this.controls.enabled = true;
+    if (this.newWire) {
+      const d = this.newWire;
+      this.newWire = null;
+      if (this.renderer.domElement.hasPointerCapture(e.pointerId)) this.renderer.domElement.releasePointerCapture(e.pointerId);
+      this.showRubber(null);
+      if (d.moved) {
+        this.marker.visible = false;
+        this.wireStart = null;
+        this.startMarker.visible = false;
+        this.downAt = null;
+        this.events.hover(null);
+        if (d.target) this.events.wire(d.from, d.target);
+        this.requestRender();
+        return;
+      }
+      // Not dragged: a click, as before (the Wire tool's first or second point, or a selection).
+    }
     if (this.markDown) {
       const d = this.markDown;
       this.markDown = null;
@@ -3673,6 +3968,7 @@ export class BenchScene {
       if (this.renderer.domElement.hasPointerCapture(e.pointerId)) this.renderer.domElement.releasePointerCapture(e.pointerId);
       if (d.moved && d.kind === 'via' && !d.pending) this.events.updateWire(d.wireId, { via: d.via });
       else if (d.moved && d.kind !== 'via' && d.target) this.events.updateWire(d.wireId, { [d.kind]: d.target });
+      else if (d.moved && d.kind !== 'via' && this.isTestLeadTip(d.wireId, d.kind)) this.events.removeWire?.(d.wireId);
       else this.rebuildWires(); // nothing changed: snap back
       return;
     }
@@ -3738,6 +4034,7 @@ export class BenchScene {
         this.events.wire(this.wireStart, conn);
         this.wireStart = null;
         this.startMarker.visible = false;
+        this.showRubber(null);
       }
       this.requestRender();
       return;

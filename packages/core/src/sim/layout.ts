@@ -59,6 +59,48 @@ export function carMissing(car: { fitted?: readonly CarPart[] | undefined; fourW
   const have = carFitted(car);
   return carSteps(car.fourWheel).filter((s) => s !== 'battery' && !have.includes(s));
 }
+/** What a car part is fitted onto (a wheel its motor, everything else the chassis); nothing for the chassis. */
+export function carPartNeeds(x: CarPart): CarPart | undefined {
+  if (x === 'chassis') return undefined;
+  if (x === 'wheel-left') return 'motor-left';
+  if (x === 'wheel-right') return 'motor-right';
+  return x.startsWith('wheel-') ? 'motors' : 'chassis';
+}
+/** Where a motor goes on a car: the left side (Motor A) or the right side (Motor B), and the building step it is. */
+export interface CarMotorSlot {
+  side: 'A' | 'B';
+  part: CarPart;
+  name: string;
+}
+export const carMotorSlots = (fourWheel: boolean | undefined): CarMotorSlot[] =>
+  fourWheel
+    ? [
+        { side: 'A', part: 'motors', name: 'Left pair (Motor A)' },
+        { side: 'B', part: 'motors', name: 'Right pair (Motor B)' },
+      ]
+    : [
+        { side: 'A', part: 'motor-left', name: 'Left motor (Motor A)' },
+        { side: 'B', part: 'motor-right', name: 'Right motor (Motor B)' },
+      ];
+/** The wheels of a car, in building order. */
+export const carWheelSlots = (fourWheel: boolean | undefined): CarPart[] =>
+  fourWheel ? ['wheel-front-left', 'wheel-front-right', 'wheel-rear-left', 'wheel-rear-right'] : ['wheel-left', 'wheel-right'];
+/** The car's motor on a side: a motor fitted there, or (on a car put down built) the motor in that terminal. */
+export function carMotorOn(layout: Pick<CircuitLayout, 'parts'>, side: 'A' | 'B'): PlacedPart | undefined {
+  const car = layout.parts.find((p) => p.kind === 'chassis');
+  if (!car) return undefined;
+  return (
+    layout.parts.find((p) => p.kind === 'dc-motor' && p.onCar === side) ??
+    (car.fitted ? undefined : layout.parts.find((p) => p.kind === 'dc-motor' && !p.onCar && p.terminal === side))
+  );
+}
+/** Which side of the car a motor drives, if it is one of the car's motors. */
+export function carSideOf(layout: Pick<CircuitLayout, 'parts'>, p: PlacedPart): 'A' | 'B' | undefined {
+  if (p.kind !== 'dc-motor') return undefined;
+  if (p.onCar) return p.onCar;
+  const car = layout.parts.find((q) => q.kind === 'chassis');
+  return car && !car.fitted && p.terminal && carMotorOn(layout, p.terminal)?.id === p.id ? p.terminal : undefined;
+}
 export const CAR_PART_NAMES: Record<CarPart, string> = {
   chassis: 'Chassis',
   'motor-left': 'Left motor',
@@ -105,6 +147,11 @@ export const PlacedPartSchema = z.object({
   ohms: z.number().positive().max(10_000_000).optional(),
   /** A motor whose wires go into the board's motor screw terminal A or B instead of the breadboard. */
   terminal: z.enum(['A', 'B']).optional(),
+  /**
+   * A DC motor fitted to the robot car: its left side (A, the left motor or the 4WD's left pair) or its right
+   * side (B). Its wires still go where `terminal` (or its holes) says: the board's motor terminal or the breadboard.
+   */
+  onCar: z.enum(['A', 'B']).optional(),
   /** A battery whose leads go straight into the board's battery screw terminal (+ and GND) instead of the breadboard. */
   inTerminal: z.boolean().optional(),
   /** A fault set for practice (7f): broken inside (no current flows) or shorted (its legs joined). */

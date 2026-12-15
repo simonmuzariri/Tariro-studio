@@ -463,3 +463,37 @@ Wire tool down; the Android build; commit and push.
   3. The skill's banana test leads and multimeter probes are not used: the bench draws the instruments'
      leads itself. The skill's mini (170) breadboard is not offered.
 
+
+## 14. Fits every screen, cars built from the details, test leads, easy wires (15 December 2026, evening)
+
+What the user asked for: the app had to fit and work on small phones, tablets and computers (buttons were hidden
+at the top on a tablet); motors and wheels fitted to the chassis from their details, then their wires connected;
+test probes ready on the multimeter and the bench supply; wires as easy to draw and move as in CRUMB or Proteus.
+Done in unslop polish mode: the existing design system kept, only fit, touch size and interaction changed.
+
+- **Fit:** the phone layout (top bar, More sheet, bottom Run bar) now covers upright tablets too (`PHONE_QUERY`
+  900 px in `ui/phone.ts` and styles.css). The safe areas (`--sat/--sab/--sal/--sar`: the browser's
+  `env(safe-area-inset-*)` or Capacitor's `--safe-area-inset-*`) apply at every size: the Android app is drawn
+  edge to edge (target SDK 36), and on a tablet the top bar sat under the status bar. The desktop toolbar wraps
+  to a second row instead of cutting buttons off. The bench folds its panels by its own width (`narrowBench`):
+  one panel at a time, the parts list opens under the bench toolbar, and selecting something on a narrow bench
+  opens its details sheet. Touch screens get 40 px bench buttons.
+- **Robot cars:** a new car is the bare chassis with no motors. `onCar: 'A' | 'B'` on a DC motor fits it to the
+  car's left or right side (core helpers `carMotorSlots`, `carWheelSlots`, `carMotorOn`, `carSideOf`,
+  `carPartNeeds`; tests in `core/test/car-fitting.test.ts`). A DC motor's or the catalogue TT motor's details
+  show Robot car: Left motor / Right motor (`bench/CarFit.tsx`); the catalogue 65 mm wheel shows the free
+  wheels. Wires go to chooses the board's motor terminal or breadboard holes (to wire to an L298N). The car's
+  own details show its building steps. Older projects (a car with no `fitted`) keep their terminal motors.
+- **Test leads:** the multimeter (black COM, red V/Ω) and bench supply (red +, black −, crocodile clips) come
+  with leads lying in front of them (`TEST_LEADS`, `layParkedLeads` in `scene.ts`); drag one onto a hole or pin.
+  A wire from an instrument jack is drawn as a test lead; dropping its tip on empty table puts it back. The
+  instruments now stand beside the breadboard (`BENCH_SPOTS`).
+- **Wires:** with a mouse, drag from an empty hole or pin to another to run a wire, with a live preview; the
+  Wire tool does the same by touch (or click, click). Press any wire's plug to take that end to another hole.
+  Handles are bigger. Test hook: `__tariroBench.screenOfParkedLead(conn)`.
+- **Checked:** 1139 unit tests pass (1 skipped), typecheck and lint pass. Seen in headless Chrome at 360×740,
+  820×1180, 1024×768, 1280×800 and 1440×900: the layouts, a car built from the details, a wire dragged and
+  moved, a meter probe put in a hole.
+- **Still open:** the Electron e2e suite was not run (adding a car no longer adds motors); not tried on a real
+  phone or tablet, or in the Android build; a car motor wired to the breadboard keeps its leads where they were
+  drawn while the car drives.

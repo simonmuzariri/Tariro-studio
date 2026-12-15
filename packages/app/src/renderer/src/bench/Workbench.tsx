@@ -64,6 +64,10 @@ import {
   CAR_PART_NAMES,
   carFitted,
   carMissing,
+  carMotorOn,
+  carMotorSlots,
+  carPartNeeds,
+  carSideOf,
   carSteps,
   type CarPart,
   ARM_PART_NAMES,
@@ -148,6 +152,7 @@ import type { Simulation } from '../sim/useSimulation';
 import type { ThemeName } from '../ui/theme';
 import { BenchScene, BOARD_ID, BREADBOARD_ID, type BenchMode, type BenchQuality, type Probe, type ViewPreset, obstaclesOf } from './scene';
 import { Instruments, type ProbeSlot } from './Instruments';
+import { CarMotorFit, CarWheelFit } from './CarFit';
 import { isPhoneLayout } from '../ui/phone';
 import { GRIPPER_CLOSED_DEG, GRIPPER_OPEN_DEG } from './fixtureModels';
 import PartCreator from '../parts/PartCreator';
@@ -356,6 +361,9 @@ export function kitWireColour(from: string, to: string): string | undefined {
   const kit = [from, to].map(parseFixtureConn).find((k) => k);
   if (!kit) return undefined;
   const pin = kit.pin;
+  // An instrument's test leads: black from COM and −, red from V/Ω, A and +.
+  if (pin === 'COM' || pin === 'NEG') return '#212121';
+  if (pin === 'VOHM' || pin === 'POS') return '#e53935';
   if (pin === 'GND' || pin === 'TG' || pin === 'N' || pin === 'G' || /^[BHER]G$/.test(pin)) return '#212121';
   if (pin === 'VCC' || pin === 'VP' || pin === 'TV' || pin === 'P' || pin === 'V' || /^[BHER]V$/.test(pin)) return '#e53935';
   if (pin === 'SDA') return '#1e88e5';
@@ -366,6 +374,11 @@ export function kitWireColour(from: string, to: string): string | undefined {
 }
 
 let counter = 0;
+/** The catalogue's TT gear motor and 65 mm wheel: they fit onto the robot car from their details. */
+const CATALOGUE_TT_MOTOR = 'tariro-tt-motor';
+const CATALOGUE_WHEEL = 'tariro-wheel-65';
+/** Where the bench instruments stand: the multimeter left of the breadboard, the supply to its right. */
+const BENCH_SPOTS: Record<string, { x: number; z: number }> = { 'tariro-multimeter': { x: -210, z: 10 }, 'tariro-bench-psu': { x: 260, z: -40 } };
 const newId = (kind: string) => `${kind}-${Date.now().toString(36)}${(counter++).toString(36)}`;
 
 /** A readable name for a simulator node: "pin 13", "GND", "5V" or "nothing on the board". */
@@ -565,6 +578,12 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
             update({ ...l, parts: l.parts.map((p) => (p.kind === 'chassis' ? { ...p, home: at } : p)) });
             setNotice('Robot car put down here. It starts from here when the program runs; Put the car back brings it here.');
           },
+          removeWire: (id) => {
+            const l = live.current.layout;
+            update({ ...l, wires: l.wires.filter((w) => w.id !== id) });
+            setSelected(null);
+            setNotice('Test lead put back on the table.');
+          },
           updateWire: (id, patch) => {
             const l = live.current.layout;
             update({
@@ -614,6 +633,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
         screenOfChannel: (ch: number) => scene.current?.screenOfChannel(ch),
         screenOfServo: (armId: string, joint: ArmJointName) => scene.current?.screenOfServo(armId, joint),
         camera: () => scene.current?.cameraState(),
+        screenOfParkedLead: (conn: string) => scene.current?.screenOfParkedLead(conn),
       };
     } catch (e) {
       // No WebGL (an old graphics driver): say so after this render instead of showing a blank area.
@@ -660,26 +680,36 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
     if (!s || !partsOpen || Math.hypot(e.clientX - s.x, e.clientY - s.y) > 8) return;
     storePartsOpen(false, false);
   };
-  // On a phone one panel at a time: the parts list over the left, the details as a sheet at the bottom.
+  /**
+   * A narrow bench: a phone, or a bench squeezed beside the code on a tablet or a small window (styles.css
+   * folds its panels the same way, with a container query at 760 px).
+   */
+  const narrowBench = useCallback(() => narrowScreen() || (benchRoot.current?.clientWidth ?? Infinity) <= 760, []);
+  // On a narrow bench one panel at a time: the parts list over the left, the details as a sheet at the bottom.
   const setPartsOpen = useCallback(
     (o: boolean) => {
       storePartsOpen(o);
-      if (o && narrowScreen()) storePropsOpen(false);
+      if (o && narrowBench()) storePropsOpen(false);
     },
-    [storePartsOpen, storePropsOpen],
+    [storePartsOpen, storePropsOpen, narrowBench],
   );
   const setPropsOpen = useCallback(
     (o: boolean) => {
       storePropsOpen(o);
-      if (o && narrowScreen()) storePartsOpen(false);
+      if (o && narrowBench()) storePartsOpen(false);
     },
-    [storePartsOpen, storePropsOpen],
+    [storePartsOpen, storePropsOpen, narrowBench],
   );
+  // Opened on a narrow bench with both panels open (remembered from a wide screen): keep the parts list only.
+  useEffect(() => {
+    if (partsOpen && propsOpen && narrowBench()) storePropsOpen(false, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the bench opens
+  }, []);
   // The bench centres in the room the open panels leave (the instruments take the properties panel's place; a phone's sheet sits below).
   useEffect(() => {
-    const narrow = narrowScreen();
+    const narrow = narrowBench();
     scene.current?.setInsets(partsOpen && !narrow ? PALETTE_W + 16 : 8, instrumentsOpen || narrow ? 8 : propsOpen ? PROPS_W + 16 : 8);
-  }, [instrumentsOpen, partsOpen, propsOpen]);
+  }, [instrumentsOpen, partsOpen, propsOpen, narrowBench]);
   useEffect(() => scene.current?.setTheme(theme), [theme]);
   useEffect(() => scene.current?.setBoard(board), [board]);
   useEffect(() => scene.current?.setLayout(layout), [layout]);
@@ -887,6 +917,12 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
     const done = (armBeingBuilt ? armParts(armBeingBuilt).length : 0) + 1;
     setNotice(`Step ${ARM_PART_STEPS[part].step}: ${ARM_PART_STEPS[part].how}${done === ARM_PARTS.length ? ' The arm is complete.' : ''}`);
   };
+  // On a narrow bench (a phone, a tablet beside the code) what was just added or tapped shows its details
+  // sheet at once (the parts list folds away for it): there is no room to have both open.
+  useEffect(() => {
+    if (selected && narrowBench()) setPropsOpen(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the selection changes
+  }, [selected]);
   /** The arm part clicked in 3D: its servo's lead choice is shown in Details. */
   const [focusPart, setFocusPart] = useState<ArmPart | undefined>();
   useEffect(() => {
@@ -985,6 +1021,14 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
       };
       return { pin, label: fixturePinName(layout, f, pin), to: ends.map(name) };
     });
+  /** The layout without a kit or part on the table, and without its wires. */
+  const withoutFixture = (l: CircuitLayout, id: string): CircuitLayout => {
+    const left = (l.fixtures ?? []).filter((f) => f.id !== id).map((f) => (f.attachedTo?.fixture === id ? (({ attachedTo: _a, ...rest }) => rest)(f) : f));
+    const defs = (l.customParts ?? []).filter((d) => left.some((f) => f.kind === 'custom' && f.part === d.id));
+    const rest = { ...l };
+    delete rest.customParts;
+    return { ...rest, ...(defs.length ? { customParts: defs } : {}), fixtures: left, wires: l.wires.filter((w) => !w.from.startsWith(`fx:${id}:`) && !w.to.startsWith(`fx:${id}:`)) };
+  };
   const removeFixture = (id: string) => {
     // Its wires come off with it.
     const l = live.current.layout;
@@ -1020,8 +1064,8 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
     while (all.some((f) => f.id === `part-${n}`)) n++;
     const id = `part-${n}`;
     const mine = all.filter((f) => f.kind === 'custom').length;
-    // In front of the breadboard, left to right.
-    const at = { x: -150 + (mine % 6) * 60, z: 150 + Math.floor(mine / 6) * 60 };
+    // In front of the breadboard, left to right; the bench instruments stand beside it, their leads in front.
+    const at = BENCH_SPOTS[def.id] ?? { x: -150 + (mine % 6) * 60, z: 150 + Math.floor(mine / 6) * 60 };
     // A part with breadboard legs goes straight into a free place on the breadboard, as the built-in parts do.
     const holes = def.plug && showsBreadboard(l) ? freePlugHoles(l, def, board) : undefined;
     update({ ...withDefinition(l, def), fixtures: [...all, { id, kind: 'custom', part: def.id, ...at, turn: 0, ...(holes ? { holes } : {}) }] });
@@ -1111,28 +1155,92 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
     setCreator(null);
     setNotice(`${def.name} on the bench is now version ${def.version}.${wires.length < l.wires.length ? ' Wires to pins it no longer has came off.' : ''}`);
   };
+  /**
+   * A motor for one side of the car: a new DC motor, its wires in that side's motor terminal when the board
+   * has one free, else in free breadboard holes (to be wired to a motor driver), else nowhere yet.
+   */
+  const newCarMotor = (l: CircuitLayout, side: 'A' | 'B'): PlacedPart | undefined => {
+    const id = newId('dc-motor');
+    if (boardShown && motorTerminals(board).includes(side) && !l.parts.some((p) => p.terminal === side)) return { id, kind: 'dc-motor', row: 0, col: 1, rotation: 0, terminal: side, onCar: side };
+    const spot = showsBreadboard(l) ? firstFreeSpot(l, 'dc-motor') : undefined;
+    return spot ? { id, kind: 'dc-motor', ...spot, onCar: side } : undefined;
+  };
+  /** Where a car motor's wires are, in words. */
+  const motorWiresText = (m: PlacedPart | undefined): string =>
+    !m ? 'its wires are not connected yet' : m.terminal ? `its wires are in the board's Motor ${m.terminal} terminal (pins ${driverPins(m.terminal)})` : `its wires are in holes ${ROWS[m.row]}${m.col} and ${ROWS[m.row]}${m.col + 1}: wire those to a motor driver (an L298N's OUT pins)`;
+  /** The car's fitted parts with `part` added, in building order. */
+  const fittedWith = (car: PlacedPart, part: CarPart): CarPart[] => carSteps(car.fourWheel).filter((x) => x === part || carFitted(car).includes(x));
+
   /** Fit a part to the robot car (it needs what holds it: a wheel its motor), or take it off again (with what it holds). */
   const toggleCarPart = (part: CarPart) => {
     if (!carPart) return;
     const have = carFitted(carPart);
-    const needs = (x: CarPart): CarPart | undefined =>
-      x === 'chassis' ? undefined : x === 'wheel-left' ? 'motor-left' : x === 'wheel-right' ? 'motor-right' : x.startsWith('wheel-') ? 'motors' : 'chassis';
+    const sides = carMotorSlots(carPart.fourWheel).filter((m) => m.part === part).map((m) => m.side);
     if (have.includes(part)) {
       // Off with everything that hangs on it.
       const off = new Set<CarPart>([part]);
       for (let grew = true; grew; ) {
         grew = false;
-        for (const x of have) if (!off.has(x) && off.has(needs(x)!)) grew = !!off.add(x);
+        for (const x of have) if (!off.has(x) && off.has(carPartNeeds(x)!)) grew = !!off.add(x);
       }
-      patchPart(carPart.id, { fitted: have.filter((x) => !off.has(x)) });
+      // A motor taken off stays on the bench, where its wires are; it no longer drives the car.
+      const offSides = carMotorSlots(carPart.fourWheel).filter((m) => off.has(m.part)).map((m) => m.side);
+      update({
+        ...layout,
+        parts: layout.parts.map((p) => (p.id === carPart.id ? { ...p, fitted: have.filter((x) => !off.has(x)) } : p.onCar && offSides.includes(p.onCar) ? (({ onCar: _o, ...rest }) => rest)(p) : p)),
+      });
       return setNotice(`${[...off].map((x) => CAR_PART_NAMES[x]).join(', ')} taken off the robot car.`);
     }
-    const first = needs(part);
+    const first = carPartNeeds(part);
     if (first && !have.includes(first)) return setNotice(`Fit the ${CAR_PART_NAMES[first].toLowerCase()} first: the ${CAR_PART_NAMES[part].toLowerCase()} goes on it.`);
-    const next = carSteps(carPart.fourWheel).filter((x) => x === part || have.includes(x));
-    patchPart(carPart.id, { fitted: next });
+    // A motor fitted from the list comes with its wires: into the board's motor terminal when it has one.
+    let parts = layout.parts.map((p) => (p.id === carPart.id ? { ...p, fitted: fittedWith(carPart, part) } : p));
+    const added: PlacedPart[] = [];
+    for (const side of sides) {
+      if (carMotorOn({ parts }, side)) continue;
+      const m = newCarMotor({ ...layout, parts: [...parts, ...added] }, side);
+      if (m) added.push(m);
+    }
+    parts = [...parts, ...added];
+    update({ ...layout, parts });
     setSelected(carPart.id);
-    setNotice(`${CAR_PART_NAMES[part]}: ${CAR_PART_HOW[part]}${carMissing({ ...carPart, fitted: next }).length ? '' : ' The car is built: it can drive.'}`);
+    const wires = sides.length ? ` ${sides.map((side) => `Motor ${side}: ${motorWiresText(carMotorOn({ parts }, side))}`).join('. ')}.` : '';
+    setNotice(`${CAR_PART_NAMES[part]}: ${CAR_PART_HOW[part]}${wires}${carMissing({ ...carPart, fitted: fittedWith(carPart, part) }).length ? '' : ' The car is built: it can drive.'}`);
+  };
+  /** Fit a motor on the bench (a DC motor, or a TT gear motor from the catalogue) to one side of the car. */
+  const fitMotorToCar = (from: { partId?: string; fixtureId?: string }, side: 'A' | 'B') => {
+    if (!carPart) return setNotice('Put a robot car on the bench first (Robot cars, in the parts list).');
+    const slot = carMotorSlots(carPart.fourWheel).find((m) => m.side === side)!;
+    let l: CircuitLayout = layout;
+    let motorId = from.partId;
+    if (from.fixtureId) {
+      // The catalogue's TT motor becomes the car's own motor: its model leaves the table.
+      l = withoutFixture(l, from.fixtureId);
+      const m = newCarMotor(l, side);
+      if (!m) return setNotice(`There is nowhere for the motor's wires yet: choose a board with motor terminals (the Tariro Robotics board) or put a breadboard on the bench.`);
+      l = { ...l, parts: [...l.parts, m] };
+      motorId = m.id;
+    }
+    const parts = l.parts.map((p) => {
+      if (p.id === carPart.id) return { ...p, fitted: fittedWith(p, slot.part) };
+      if (p.id === motorId) return { ...p, onCar: side };
+      // The motor that was on that side before comes off it.
+      return p.onCar === side ? (({ onCar: _o, ...rest }) => rest)(p) : p;
+    });
+    update({ ...l, parts });
+    setSelected(motorId ?? carPart.id);
+    setMode({ kind: 'select' });
+    setNotice(`${slot.name} fitted: ${CAR_PART_HOW[slot.part]} Now ${motorWiresText(parts.find((p) => p.id === motorId))}. Choose where they go under Wires go to.`);
+  };
+  /** Push a wheel from the catalogue onto one of the car's motors. */
+  const fitWheelToCar = (fixtureId: string, part: CarPart) => {
+    if (!carPart) return;
+    const needs = carPartNeeds(part);
+    if (needs && !carFitted(carPart).includes(needs)) return setNotice(`Fit the ${CAR_PART_NAMES[needs].toLowerCase()} first: the wheel goes on its shaft.`);
+    const l = withoutFixture(layout, fixtureId);
+    update({ ...l, parts: l.parts.map((p) => (p.id === carPart.id ? { ...p, fitted: fittedWith(p, part) } : p)) });
+    setSelected(carPart.id);
+    setNotice(`${CAR_PART_NAMES[part]}: ${CAR_PART_HOW[part]}${carMissing({ ...carPart, fitted: fittedWith(carPart, part) }).length ? '' : ' The car is built: it can drive.'}`);
   };
   const addPart = (kind: PlaceableKind, sensors = false, fourWheel = false) => {
     if (kind === 'chassis') {
@@ -1141,22 +1249,14 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
         setSelected(existing.id);
         return setNotice('The robot car is already on the bench.');
       }
-      // The car comes with its two motors: on a board with motor terminals they are wired to Motor A (left) and B (right).
+      // The bare chassis: its motors are fitted (and wired) as the learner builds it.
       const id = newId(kind);
-      const motors = freeTerminals.map((terminal) => ({
-        id: newId('dc-motor'),
-        kind: 'dc-motor' as const,
-        row: 0,
-        col: 1,
-        rotation: 0 as const,
-        terminal,
-      }));
       // The sensing car: wheel encoders on the two interrupt pins, the ultrasonic sensor on 12 and 13.
       const fitted = sensors ? carSensorPins(board) : undefined;
       update({
         ...layout,
         // Built from the ground up, as a real kit is: it starts as the bare chassis.
-        parts: [...layout.parts, { id, kind, row: 0, col: 1, rotation: 0, fitted: ['chassis' as const], ...(fitted ?? {}), ...(fourWheel ? { fourWheel: true } : {}) }, ...motors],
+        parts: [...layout.parts, { id, kind, row: 0, col: 1, rotation: 0, fitted: ['chassis' as const], ...(fitted ?? {}), ...(fourWheel ? { fourWheel: true } : {}) }],
       });
       setSelected(id);
       setMode({ kind: 'select' });
@@ -1166,7 +1266,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
           : sensors
             ? ' This board does not have the pins for its encoders and ultrasonic sensor: choose them in its settings.'
             : '';
-      setNotice(`${fourWheel ? '4WD robot car' : 'Robot car'}: the bare chassis is on the bench. Build it from Build the robot car in the parts list: ${carSteps(fourWheel).slice(1).map((x) => CAR_PART_NAMES[x].toLowerCase()).join(', ')}.${sensing}`);
+      setNotice(`${fourWheel ? '4WD robot car' : 'Robot car'}: the bare chassis is on the bench. Add a DC motor or TT motor and fit it from its details (Fit to the robot car), then the wheels, or use the car's own details: ${carSteps(fourWheel).slice(1).map((x) => CAR_PART_NAMES[x].toLowerCase()).join(', ')}.${sensing}`);
       return;
     }
     // On a board with motor terminals a motor goes there first, as on the real robot.
@@ -1302,7 +1402,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
     ...(sim.source === 'bench' ? sim.problems : sim.problems.filter((p) => p.severity === 'error' && !p.partId)),
     // A robot car still being built cannot drive: say what it still needs.
     ...(carPart && carMissing(carPart).length
-      ? [{ message: `The robot car is not finished: fit its ${carMissing(carPart).map((x) => CAR_PART_NAMES[x].toLowerCase()).join(', ')} (Build the robot car, in the parts list). It cannot drive until then.`, severity: 'warning' as const, partId: carPart.id }]
+      ? [{ message: `The robot car is not finished: fit its ${carMissing(carPart).map((x) => CAR_PART_NAMES[x].toLowerCase()).join(', ')} (select the car to see its building steps, or fit a motor or a wheel from its own details). It cannot drive until then.`, severity: 'warning' as const, partId: carPart.id }]
       : []),
     ...(sim.running && sim.source === 'bench' ? sim.state.problems.map((message) => ({ message, severity: 'warning' as const })) : []),
     // A gripper servo told to close past where the jaws meet presses them together: a real one strains and gets hot.
@@ -1392,6 +1492,44 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
     ...KITS.map(([kind, Icon, name]): PartTile => ({ key: `kit-${kind}`, name: kind === 'servo-arm' ? 'Servo arm (built)' : name, group: 'Kits', pic: builtinThumb(`kit-${kind}`), Icon, testId: `bench-add-kit-${kind}`, disabled: false, tip: KIT_TIPS[kind], onAdd: () => addFixture(kind) })),
   ];
 
+  /** The robot car's building steps (each fits a part, or takes it off), with the board as the last one. */
+  const carBuildSteps = carPart && (
+    <>
+    {carSteps(carPart.fourWheel).map((part, i) => {
+      const fitted = carFitted(carPart).includes(part);
+      return (
+        <button
+          key={part}
+          type="button"
+          className={`bench-tool${fitted ? ' active' : ''}`}
+          onClick={() => toggleCarPart(part)}
+          disabled={sim.running}
+          aria-pressed={fitted}
+          data-tip={fitted ? `Take the ${CAR_PART_NAMES[part].toLowerCase()} off` : CAR_PART_HOW[part]}
+          data-testid={`bench-car-part-${part}`}
+        >
+          {part.startsWith('wheel') ? <CircleDot className="icon" aria-hidden="true" /> : part.startsWith('motor') ? <Cog className="icon" aria-hidden="true" /> : part === 'battery' ? <Zap className="icon" aria-hidden="true" /> : <Bot className="icon" aria-hidden="true" />}
+          <span>{CAR_PART_NAMES[part]}</span>
+          {fitted ? <Check className="icon bench-fitted" aria-label="fitted" /> : <span className="bench-step">{i + 1}</span>}
+        </button>
+      );
+    })}
+    <button
+      type="button"
+      className={`bench-tool${boardShown && boardOnCar(layout) ? ' active' : ''}`}
+      onClick={() => (boardShown ? patchPart(carPart.id, { boardOff: carPart.boardOff ? undefined : true }) : toggleBoard())}
+      disabled={sim.running}
+      aria-pressed={boardShown && boardOnCar(layout)}
+      data-tip={!boardShown ? 'Put the board on the car (the one chosen in Boards)' : boardOnCar(layout) ? 'Take the board off the car, onto the table' : 'Put the board back on the car’s deck'}
+      data-testid="bench-car-board"
+    >
+      <CircuitBoard className="icon" aria-hidden="true" />
+      <span>Board on the car</span>
+      {boardShown && boardOnCar(layout) ? <Check className="icon bench-fitted" aria-label="on the car" /> : <span className="bench-step">{carSteps(carPart.fourWheel).length + 1}</span>}
+    </button>
+    </>
+  );
+
   return (
     <div ref={benchRoot} className={`bench${instrumentsOpen ? ' inst-open' : ''}${fullScreen ? ' full' : ''}`} data-testid="workbench" data-full={fullScreen}>
       <div ref={host} className="bench-view" onPointerDown={benchPointerDown} onPointerUp={benchPointerUp} onPointerCancel={() => (tapStart.current = null)} />
@@ -1424,38 +1562,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
         {!searching && carPart && (
           <>
             <span className="bench-heading">Build the robot car</span>
-            {carSteps(carPart.fourWheel).map((part, i) => {
-              const fitted = carFitted(carPart).includes(part);
-              return (
-                <button
-                  key={part}
-                  type="button"
-                  className={`bench-tool${fitted ? ' active' : ''}`}
-                  onClick={() => toggleCarPart(part)}
-                  disabled={sim.running}
-                  aria-pressed={fitted}
-                  data-tip={fitted ? `Take the ${CAR_PART_NAMES[part].toLowerCase()} off` : CAR_PART_HOW[part]}
-                  data-testid={`bench-car-part-${part}`}
-                >
-                  {part.startsWith('wheel') ? <CircleDot className="icon" aria-hidden="true" /> : part.startsWith('motor') ? <Cog className="icon" aria-hidden="true" /> : part === 'battery' ? <Zap className="icon" aria-hidden="true" /> : <Bot className="icon" aria-hidden="true" />}
-                  <span>{CAR_PART_NAMES[part]}</span>
-                  {fitted ? <Check className="icon bench-fitted" aria-label="fitted" /> : <span className="bench-step">{i + 1}</span>}
-                </button>
-              );
-            })}
-            <button
-              type="button"
-              className={`bench-tool${boardShown && boardOnCar(layout) ? ' active' : ''}`}
-              onClick={() => (boardShown ? patchPart(carPart.id, { boardOff: carPart.boardOff ? undefined : true }) : toggleBoard())}
-              disabled={sim.running}
-              aria-pressed={boardShown && boardOnCar(layout)}
-              data-tip={!boardShown ? 'Put the board on the car (the one chosen in Boards)' : boardOnCar(layout) ? 'Take the board off the car, onto the table' : 'Put the board back on the car’s deck'}
-              data-testid="bench-car-board"
-            >
-              <CircuitBoard className="icon" aria-hidden="true" />
-              <span>Board on the car</span>
-              {boardShown && boardOnCar(layout) ? <Check className="icon bench-fitted" aria-label="on the car" /> : <span className="bench-step">{carSteps(carPart.fourWheel).length + 1}</span>}
-            </button>
+            {carBuildSteps}
           </>
         )}
         {!searching && (
@@ -1752,7 +1859,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
               {part.kind === 'chassis' ? (
                 'Carries the board on its deck. The left motor is Motor A and the right one Motor B; the ball caster is at the front.'
               ) : part.terminal ? (
-                `${layout.parts.some((p) => p.kind === 'chassis') ? `The car's ${part.terminal === 'A' ? 'left' : 'right'} motor. ` : ''}Wires in the Motor ${part.terminal} terminal, driven by pins ${driverPins(part.terminal)}`
+                `${carSideOf(layout, part) ? `The car's ${carSideOf(layout, part) === 'A' ? 'left' : 'right'} motor. ` : ''}Wires in the Motor ${part.terminal} terminal, driven by pins ${driverPins(part.terminal)}`
               ) : (
                 <>
                   First leg in hole {ROWS[part.row]}
@@ -1773,7 +1880,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
                     if (t) return patchPart(part.id, { terminal: t });
                     const spot = firstFreeSpot({ ...layout, parts: layout.parts.filter((p) => p.id !== part.id) }, 'dc-motor');
                     if (!spot) return setNotice('The breadboard is full. Remove a part to make room.');
-                    update({ ...layout, parts: layout.parts.map((p) => (p.id === part.id ? { id: p.id, kind: p.kind, ...spot } : p)) });
+                    update({ ...layout, parts: layout.parts.map((p) => (p.id === part.id ? { id: p.id, kind: p.kind, ...spot, ...(p.onCar ? { onCar: p.onCar } : {}) } : p)) });
                   }}
                 >
                   {motorTerminals(board).map((m) => (
@@ -1784,6 +1891,25 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
                   <option value="">Breadboard holes</option>
                 </select>
               </label>
+            )}
+            {part.kind === 'dc-motor' && carPart && (
+              <CarMotorFit
+                car={carPart}
+                side={carSideOf(layout, part)}
+                taken={(['A', 'B'] as const).filter((x) => !!carMotorOn(layout, x))}
+                disabled={sim.running}
+                onFit={(side) => fitMotorToCar({ partId: part.id }, side)}
+                onTakeOff={() => {
+                  const slot = carMotorSlots(carPart.fourWheel).find((m) => m.side === carSideOf(layout, part));
+                  if (slot) toggleCarPart(slot.part);
+                }}
+              />
+            )}
+            {part.kind === 'chassis' && (
+              <fieldset className="bench-joint" data-testid="bench-car-build">
+                <legend>Build it</legend>
+                {carBuildSteps}
+              </fieldset>
             )}
             {part.kind === 'led' && (
               <label className="bench-field">
@@ -1978,6 +2104,18 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
                     ? 'An MG90S micro servo. Drag its plug onto the blue PCA9685 board, or with the Wire tool run jumper wires from its plug to the board: brown to GND, red to 5V, orange to a pin. While your program runs it turns where it is told, if it has power.'
                     : 'Four AA cells, 6 V. Wire its red + to the PCA9685’s V+ screw terminal and its black − to the GND one: the servos take their power from it, never from the board.'}
             </p>
+            {fixture.kind === 'custom' && fixture.part === CATALOGUE_TT_MOTOR && (
+              <CarMotorFit
+                car={carPart}
+                side={undefined}
+                taken={(['A', 'B'] as const).filter((x) => !!carMotorOn(layout, x))}
+                disabled={sim.running}
+                onFit={(side) => fitMotorToCar({ fixtureId: fixture.id }, side)}
+                onTakeOff={() => undefined}
+              />
+            )}
+            {fixture.kind === 'custom' && fixture.part === CATALOGUE_TT_MOTOR && !carPart && <p className="bench-muted">Put a robot car on the bench to fit this motor to it.</p>}
+            {fixture.kind === 'custom' && fixture.part === CATALOGUE_WHEEL && <CarWheelFit car={carPart} disabled={sim.running} onFit={(w) => fitWheelToCar(fixture.id, w)} />}
             {fixture.kind === 'servo' && (
               <fieldset className="bench-joint" data-testid="bench-joint-servo">
                 <legend>Its plug</legend>
@@ -2421,7 +2559,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
             : probeSlot
               ? 'Click the point to probe. Drag to look around; Esc cancels.'
               : mode.kind === 'wire'
-              ? 'Click a hole or a board pin to start the wire, then click where it ends. Right-click the bench (or Esc) to put the wire tool down.'
+              ? (touchScreen() ? 'Press on a hole or pin and slide to where the wire ends (or tap one, then the other). Tap Select to put the wire tool down.' : 'Drag from a hole or pin to where the wire ends (or click one, then the other). Right-click the bench (or Esc) to put the wire tool down.')
             : mode.kind === 'measure'
               ? measured !== undefined
                 ? `${measured.toFixed(1)} mm between the two points (${(measured / 10).toFixed(1)} cm). Click again to measure something else.`
@@ -2429,8 +2567,8 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
             : mode.kind === 'note'
               ? 'Note: click the bench where the note goes, then write it.'
               : touchScreen()
-                ? 'Drag with one finger to look around; pinch to zoom, two fingers to slide.'
-                : 'Drag with the left button to look around, right button to slide, wheel to zoom.')}
+                ? 'One finger looks around; pinch to zoom, two fingers to slide. Drag a wire’s plug to move it; the Wire tool draws new ones.'
+                : 'Drag from an empty hole to run a wire; drag a wire’s plug to move it. Drag the table to look around, right button to slide, wheel to zoom.')}
       </p>
       {creator && (
         <PartCreator

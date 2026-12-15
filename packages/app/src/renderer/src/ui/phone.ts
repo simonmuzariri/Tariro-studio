@@ -1,10 +1,10 @@
 import { useSyncExternalStore } from 'react';
 
 /**
- * A phone, as the layout sees it (styles.css uses the same query): narrower than 760 px, or a touch
+ * A phone, as the layout sees it (styles.css uses the same query): narrower than 900 px (a phone, or a tablet held upright), or a touch
  * screen held sideways (under 500 px tall). A desktop window is never one, however small, unless it is narrow.
  */
-export const PHONE_QUERY = '(max-width: 760px), (max-height: 500px) and (pointer: coarse)';
+export const PHONE_QUERY = '(max-width: 900px), (max-height: 500px) and (pointer: coarse)';
 
 export const isPhoneLayout = (): boolean => typeof window !== 'undefined' && window.matchMedia?.(PHONE_QUERY).matches === true;
 

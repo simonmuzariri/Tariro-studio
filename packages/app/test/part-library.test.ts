@@ -72,8 +72,8 @@ describe('the personal parts library', () => {
 });
 
 describe('the phone layout', () => {
-  it('a phone is narrow, or a touch screen held sideways; never a desktop window by its height alone', () => {
-    expect(PHONE_QUERY).toBe('(max-width: 760px), (max-height: 500px) and (pointer: coarse)');
+  it('a phone or an upright tablet is narrow, or a touch screen held sideways; never a desktop window by its height alone', () => {
+    expect(PHONE_QUERY).toBe('(max-width: 900px), (max-height: 500px) and (pointer: coarse)');
     // No window in Node: not a phone, not the mobile app.
     expect(isPhoneLayout()).toBe(false);
     expect(onMobilePlatform()).toBe(false);
