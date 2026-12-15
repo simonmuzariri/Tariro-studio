@@ -379,6 +379,8 @@ export const CustomPartSchema = z.object({
        * to right), the second half along row f (right to left, as a DIP chip numbers them).
        */
       straddle: z.boolean().optional(),
+      /** How far the legs go into the holes (mm): the part sits that much lower in the breadboard. Missing: 0. */
+      depth: z.number().min(0).max(20).optional(),
     })
     .optional(),
   mounts: z.array(MountSchema).max(32),

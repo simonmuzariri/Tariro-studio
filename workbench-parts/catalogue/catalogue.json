@@ -83,7 +83,8 @@
    "water",
    "weather"
   ],
-  "description": "YL-83 rain plate: wire P1/P2 to the YL-38 board's IN1/IN2"
+  "description": "YL-83 rain plate: wire P1/P2 to the YL-38 board's IN1/IN2",
+  "breadboard": false
  },
  "yl38-rain-module.glb": {
   "key": "rain-board",
@@ -156,7 +157,8 @@
    "model": "ldr",
    "a": "1",
    "b": "2"
-  }
+  },
+  "hidden": true
  },
  "pir-hc-sr501.glb": {
   "key": "pir",
@@ -754,7 +756,8 @@
    "g": "G",
    "b": "B",
    "common": "GND"
-  }
+  },
+  "hidden": true
  },
  "led-5mm-red.glb": {
   "key": "led-red",
@@ -772,7 +775,8 @@
    "anode": "A",
    "cathode": "K",
    "colour": "red"
-  }
+  },
+  "hidden": true
  },
  "led-5mm-green.glb": {
   "key": "led-green",
@@ -790,7 +794,8 @@
    "anode": "A",
    "cathode": "K",
    "colour": "green"
-  }
+  },
+  "hidden": true
  },
  "led-5mm-blue.glb": {
   "key": "led-blue",
@@ -808,7 +813,8 @@
    "anode": "A",
    "cathode": "K",
    "colour": "blue"
-  }
+  },
+  "hidden": true
  },
  "led-5mm-yellow.glb": {
   "key": "led-yellow",
@@ -826,7 +832,8 @@
    "anode": "A",
    "cathode": "K",
    "colour": "yellow"
-  }
+  },
+  "hidden": true
  },
  "led-5mm-white.glb": {
   "key": "led-white",
@@ -844,7 +851,8 @@
    "anode": "A",
    "cathode": "K",
    "colour": "white"
-  }
+  },
+  "hidden": true
  },
  "led-5mm-warm-white.glb": {
   "key": "led-warm",
@@ -956,5 +964,153 @@
    "cathode": "K",
    "colour": "white"
   }
+ },
+ "buzzer-module-ky012.glb": {
+  "key": "buzzer-module",
+  "name": "Buzzer module",
+  "group": "Basics",
+  "keywords": [
+   "buzzer",
+   "beep",
+   "sound",
+   "alarm",
+   "ky-012",
+   "active"
+  ],
+  "description": "Active buzzer on a small board (KY-012): S, +, −. Beeps while S is HIGH",
+  "behaviour": {
+   "model": "sound",
+   "pos": "S",
+   "neg": "GND"
+  }
+ },
+ "piezo-alarm-30mm.glb": {
+  "key": "piezo-30",
+  "name": "Piezo alarm 30 mm",
+  "group": "Basics",
+  "keywords": [
+   "buzzer",
+   "piezo",
+   "alarm",
+   "siren",
+   "loud",
+   "sfm-27"
+  ],
+  "description": "30 mm piezo alarm (3–24 V, about 3 kHz, 95 dB): red and black leads",
+  "behaviour": {
+   "model": "sound",
+   "pos": "POS",
+   "neg": "NEG"
+  }
+ },
+ "piezo-alarm-23mm.glb": {
+  "key": "piezo-23",
+  "name": "Piezo alarm 23 mm",
+  "group": "Basics",
+  "keywords": [
+   "buzzer",
+   "piezo",
+   "alarm",
+   "white",
+   "sfm-20b"
+  ],
+  "description": "23 mm white piezo alarm (3–24 V, about 3 kHz, 85 dB): red and black leads",
+  "behaviour": {
+   "model": "sound",
+   "pos": "POS",
+   "neg": "NEG"
+  }
+ },
+ "pot-16mm-b10k.glb": {
+  "key": "pot-16",
+  "name": "Potentiometer 16 mm (B10K)",
+  "group": "Basics",
+  "keywords": [
+   "potentiometer",
+   "pot",
+   "knob",
+   "variable",
+   "resistor",
+   "b10k",
+   "10k",
+   "rotary"
+  ],
+  "description": "16 mm 10 kΩ rotary potentiometer for a PCB: pins 1, wiper 2, 3",
+  "behaviour": {
+   "model": "analog-sensor",
+   "vcc": "1",
+   "gnd": "3",
+   "out": "2",
+   "ohms": 10000,
+   "what": "knob"
+  }
+ },
+ "pot-24mm-panel.glb": {
+  "key": "pot-24",
+  "name": "Panel potentiometer 24 mm",
+  "group": "Basics",
+  "keywords": [
+   "potentiometer",
+   "pot",
+   "knob",
+   "panel",
+   "volume",
+   "rotary",
+   "lugs"
+  ],
+  "description": "24 mm panel potentiometer with solder lugs and a nut: wire to lugs 1, 2 (wiper), 3",
+  "behaviour": {
+   "model": "analog-sensor",
+   "vcc": "1",
+   "gnd": "3",
+   "out": "2",
+   "ohms": 10000,
+   "what": "knob"
+  }
+ },
+ "pot-12mm.glb": {
+  "key": "pot-12",
+  "name": "Potentiometer 12 mm",
+  "group": "Basics",
+  "keywords": [
+   "potentiometer",
+   "pot",
+   "knob",
+   "rotary",
+   "small",
+   "10k"
+  ],
+  "description": "12 mm potentiometer with a plastic knurled shaft: pins 1, wiper 2, 3",
+  "behaviour": {
+   "model": "analog-sensor",
+   "vcc": "1",
+   "gnd": "3",
+   "out": "2",
+   "ohms": 10000,
+   "what": "knob"
+  }
+ },
+ "sonar-pan-holder.glb": {
+  "key": "sonar-pan",
+  "name": "Ultrasonic pan holder (HC-SR04 + 9 g servo)",
+  "group": "Motion",
+  "keywords": [
+   "ultrasonic",
+   "hc-sr04",
+   "servo",
+   "pan",
+   "radar",
+   "sonar",
+   "holder",
+   "sg90"
+  ],
+  "description": "An HC-SR04 on an acrylic holder turned by a 9 g servo: sweep it to scan like a radar",
+  "behaviour": {
+   "model": "servo",
+   "signal": "SV_SIG",
+   "vcc": "SV_VCC",
+   "gnd": "SV_GND"
+  },
+  "breadboard": false
  }
 }

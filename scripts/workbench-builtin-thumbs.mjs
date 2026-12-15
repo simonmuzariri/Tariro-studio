@@ -9,6 +9,7 @@
  * Run:  CHROME=/usr/bin/google-chrome node scripts/workbench-builtin-thumbs.mjs [http://localhost:5199/]
  * (ONLY=led,battery makes just those; ONLY=breadboard the two breadboards.)
  */
+/* global localStorage, document, HTMLElement -- used in code that runs in the page */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';

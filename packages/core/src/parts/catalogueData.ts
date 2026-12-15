@@ -17,9 +17,16 @@ export interface CatalogueEntry {
   size: [number, number, number];
   pins: PartPin[];
   behaviour: PartBehaviour;
+  /**
+   * Pins that push into a breadboard (a header row or a part's leads): their ids, the way their tips
+   * point in the model (glTF axes), and how far they go into the holes (mm). Missing: wired from the table.
+   */
+  legs?: { pins: string[]; dir: [number, number, number]; depth: number };
+  /** Kept for projects and examples that use it, but not in the parts list (the same part is built in). */
+  hidden?: boolean;
 }
 
-export const CATALOGUE_GROUPS: string[] = ["Motion","Power & tools","Sensors","Boards","Basics","Displays","Switching"];
+export const CATALOGUE_GROUPS: string[] = ["Motion","Power & tools","Basics","Sensors","Boards","Displays","Switching"];
 
 export const CATALOGUE: CatalogueEntry[] = [
  {
@@ -208,6 +215,32 @@ export const CATALOGUE: CatalogueEntry[] = [
    "en": "EN",
    "vcc": "VDD",
    "gnd": "GND"
+  },
+  "legs": {
+   "pins": [
+    "VMOT",
+    "GND",
+    "2B",
+    "2A",
+    "1A",
+    "1B",
+    "VDD",
+    "GND2",
+    "EN",
+    "MS1",
+    "MS2",
+    "MS3",
+    "RST",
+    "SLP",
+    "STEP",
+    "DIR"
+   ],
+   "dir": [
+    0,
+    -1,
+    0
+   ],
+   "depth": 6
   }
  },
  {
@@ -314,6 +347,76 @@ export const CATALOGUE: CatalogueEntry[] = [
   }
  },
  {
+  "file": "buzzer-module-ky012.glb",
+  "key": "buzzer-module",
+  "name": "Buzzer module",
+  "group": "Basics",
+  "keywords": [
+   "buzzer",
+   "beep",
+   "sound",
+   "alarm",
+   "ky-012",
+   "active"
+  ],
+  "description": "Active buzzer on a small board (KY-012): S, +, −. Beeps while S is HIGH",
+  "size": [
+   25.2,
+   12.8,
+   15.3
+  ],
+  "pins": [
+   {
+    "id": "S",
+    "name": "S",
+    "role": "signal",
+    "position": [
+     -12,
+     4.5,
+     2.7
+    ]
+   },
+   {
+    "id": "VCC",
+    "name": "VCC",
+    "role": "power",
+    "position": [
+     -12,
+     4.5,
+     0.2
+    ]
+   },
+   {
+    "id": "GND",
+    "name": "-",
+    "role": "ground",
+    "position": [
+     -12,
+     4.5,
+     -2.4
+    ]
+   }
+  ],
+  "behaviour": {
+   "model": "sound",
+   "pos": "S",
+   "neg": "GND"
+  },
+  "legs": {
+   "pins": [
+    "S",
+    "VCC",
+    "GND"
+   ],
+   "dir": [
+    -1,
+    0,
+    0
+   ],
+   "depth": 6
+  }
+ },
+ {
   "file": "dht11-bare.glb",
   "key": "dht11",
   "name": "DHT11 temperature & humidity",
@@ -377,6 +480,20 @@ export const CATALOGUE: CatalogueEntry[] = [
    "vcc": "VCC",
    "data": "DATA",
    "gnd": "GND"
+  },
+  "legs": {
+   "pins": [
+    "VCC",
+    "DATA",
+    "NC",
+    "GND"
+   ],
+   "dir": [
+    0,
+    -1,
+    0
+   ],
+   "depth": 4
   }
  },
  {
@@ -434,6 +551,19 @@ export const CATALOGUE: CatalogueEntry[] = [
    "vcc": "VCC",
    "data": "DATA",
    "gnd": "GND"
+  },
+  "legs": {
+   "pins": [
+    "DATA",
+    "VCC",
+    "GND"
+   ],
+   "dir": [
+    1,
+    0,
+    0
+   ],
+   "depth": 6
   }
  },
  {
@@ -1569,6 +1699,19 @@ export const CATALOGUE: CatalogueEntry[] = [
    "gnd": "GND",
    "out": "DO",
    "what": "flame"
+  },
+  "legs": {
+   "pins": [
+    "VCC",
+    "GND",
+    "DO"
+   ],
+   "dir": [
+    1,
+    0,
+    0
+   ],
+   "depth": 6
   }
  },
  {
@@ -1802,7 +1945,20 @@ export const CATALOGUE: CatalogueEntry[] = [
    "model": "ldr",
    "a": "1",
    "b": "2"
-  }
+  },
+  "legs": {
+   "pins": [
+    "1",
+    "2"
+   ],
+   "dir": [
+    0,
+    -1,
+    0
+   ],
+   "depth": 4
+  },
+  "hidden": true
  },
  {
   "file": "ldr-module-lm393.glb",
@@ -1869,6 +2025,20 @@ export const CATALOGUE: CatalogueEntry[] = [
    "gnd": "GND",
    "out": "AO",
    "what": "light"
+  },
+  "legs": {
+   "pins": [
+    "VCC",
+    "GND",
+    "DO",
+    "AO"
+   ],
+   "dir": [
+    1,
+    0,
+    0
+   ],
+   "depth": 6
   }
  },
  {
@@ -1916,6 +2086,18 @@ export const CATALOGUE: CatalogueEntry[] = [
    "anode": "A",
    "cathode": "K",
    "colour": "red"
+  },
+  "legs": {
+   "pins": [
+    "A",
+    "K"
+   ],
+   "dir": [
+    0,
+    -1,
+    0
+   ],
+   "depth": 4
   }
  },
  {
@@ -1962,7 +2144,20 @@ export const CATALOGUE: CatalogueEntry[] = [
    "anode": "A",
    "cathode": "K",
    "colour": "blue"
-  }
+  },
+  "legs": {
+   "pins": [
+    "A",
+    "K"
+   ],
+   "dir": [
+    0,
+    -1,
+    0
+   ],
+   "depth": 4
+  },
+  "hidden": true
  },
  {
   "file": "led-5mm-green.glb",
@@ -2008,7 +2203,20 @@ export const CATALOGUE: CatalogueEntry[] = [
    "anode": "A",
    "cathode": "K",
    "colour": "green"
-  }
+  },
+  "legs": {
+   "pins": [
+    "A",
+    "K"
+   ],
+   "dir": [
+    0,
+    -1,
+    0
+   ],
+   "depth": 4
+  },
+  "hidden": true
  },
  {
   "file": "led-5mm-ir.glb",
@@ -2054,6 +2262,18 @@ export const CATALOGUE: CatalogueEntry[] = [
    "anode": "A",
    "cathode": "K",
    "colour": "red"
+  },
+  "legs": {
+   "pins": [
+    "A",
+    "K"
+   ],
+   "dir": [
+    0,
+    -1,
+    0
+   ],
+   "depth": 4
   }
  },
  {
@@ -2100,7 +2320,20 @@ export const CATALOGUE: CatalogueEntry[] = [
    "anode": "A",
    "cathode": "K",
    "colour": "red"
-  }
+  },
+  "legs": {
+   "pins": [
+    "A",
+    "K"
+   ],
+   "dir": [
+    0,
+    -1,
+    0
+   ],
+   "depth": 4
+  },
+  "hidden": true
  },
  {
   "file": "led-5mm-uv.glb",
@@ -2146,6 +2379,18 @@ export const CATALOGUE: CatalogueEntry[] = [
    "anode": "A",
    "cathode": "K",
    "colour": "blue"
+  },
+  "legs": {
+   "pins": [
+    "A",
+    "K"
+   ],
+   "dir": [
+    0,
+    -1,
+    0
+   ],
+   "depth": 4
   }
  },
  {
@@ -2193,6 +2438,18 @@ export const CATALOGUE: CatalogueEntry[] = [
    "anode": "A",
    "cathode": "K",
    "colour": "white"
+  },
+  "legs": {
+   "pins": [
+    "A",
+    "K"
+   ],
+   "dir": [
+    0,
+    -1,
+    0
+   ],
+   "depth": 4
   }
  },
  {
@@ -2239,7 +2496,20 @@ export const CATALOGUE: CatalogueEntry[] = [
    "anode": "A",
    "cathode": "K",
    "colour": "white"
-  }
+  },
+  "legs": {
+   "pins": [
+    "A",
+    "K"
+   ],
+   "dir": [
+    0,
+    -1,
+    0
+   ],
+   "depth": 4
+  },
+  "hidden": true
  },
  {
   "file": "led-5mm-yellow.glb",
@@ -2285,7 +2555,20 @@ export const CATALOGUE: CatalogueEntry[] = [
    "anode": "A",
    "cathode": "K",
    "colour": "yellow"
-  }
+  },
+  "legs": {
+   "pins": [
+    "A",
+    "K"
+   ],
+   "dir": [
+    0,
+    -1,
+    0
+   ],
+   "depth": 4
+  },
+  "hidden": true
  },
  {
   "file": "led-cob.glb",
@@ -2392,12 +2675,6 @@ export const CATALOGUE: CatalogueEntry[] = [
    "volt"
   ],
   "description": "Multimeter on its stand: turn the dial to measure volts, ohms, continuity, diodes or amps",
-  "behaviour": {
-   "model": "meter",
-   "a": "A",
-   "com": "COM",
-   "vohm": "VOHM"
-  },
   "size": [
    76,
    52.1,
@@ -2434,7 +2711,13 @@ export const CATALOGUE: CatalogueEntry[] = [
      62.5
     ]
    }
-  ]
+  ],
+  "behaviour": {
+   "model": "meter",
+   "a": "A",
+   "com": "COM",
+   "vohm": "VOHM"
+  }
  },
  {
   "file": "nema17-17hs19.glb",
@@ -2523,6 +2806,113 @@ export const CATALOGUE: CatalogueEntry[] = [
    "gnd": "GND",
    "sda": "SDA",
    "scl": "SCL"
+  },
+  "legs": {
+   "pins": [
+    "GND",
+    "VCC",
+    "SCL",
+    "SDA"
+   ],
+   "dir": [
+    0,
+    -1,
+    0
+   ],
+   "depth": 6
+  }
+ },
+ {
+  "file": "piezo-alarm-23mm.glb",
+  "key": "piezo-23",
+  "name": "Piezo alarm 23 mm",
+  "group": "Basics",
+  "keywords": [
+   "buzzer",
+   "piezo",
+   "alarm",
+   "white",
+   "sfm-20b"
+  ],
+  "description": "23 mm white piezo alarm (3–24 V, about 3 kHz, 85 dB): red and black leads",
+  "size": [
+   82.4,
+   11,
+   56.2
+  ],
+  "pins": [
+   {
+    "id": "POS",
+    "name": "red +",
+    "role": "power",
+    "position": [
+     38.4,
+     0.7,
+     13.5
+    ]
+   },
+   {
+    "id": "NEG",
+    "name": "black -",
+    "role": "ground",
+    "position": [
+     40.8,
+     0.7,
+     13.5
+    ]
+   }
+  ],
+  "behaviour": {
+   "model": "sound",
+   "pos": "POS",
+   "neg": "NEG"
+  }
+ },
+ {
+  "file": "piezo-alarm-30mm.glb",
+  "key": "piezo-30",
+  "name": "Piezo alarm 30 mm",
+  "group": "Basics",
+  "keywords": [
+   "buzzer",
+   "piezo",
+   "alarm",
+   "siren",
+   "loud",
+   "sfm-27"
+  ],
+  "description": "30 mm piezo alarm (3–24 V, about 3 kHz, 95 dB): red and black leads",
+  "size": [
+   78.9,
+   14.6,
+   63.7
+  ],
+  "pins": [
+   {
+    "id": "POS",
+    "name": "red +",
+    "role": "power",
+    "position": [
+     39.1,
+     0.7,
+     9.1
+    ]
+   },
+   {
+    "id": "NEG",
+    "name": "black -",
+    "role": "ground",
+    "position": [
+     36.7,
+     0.7,
+     9.1
+    ]
+   }
+  ],
+  "behaviour": {
+   "model": "sound",
+   "pos": "POS",
+   "neg": "NEG"
   }
  },
  {
@@ -2581,6 +2971,228 @@ export const CATALOGUE: CatalogueEntry[] = [
    "out": "OUT",
    "what": "motion",
    "activeHigh": true
+  },
+  "legs": {
+   "pins": [
+    "GND",
+    "OUT",
+    "VCC"
+   ],
+   "dir": [
+    0,
+    -1,
+    0
+   ],
+   "depth": 6
+  }
+ },
+ {
+  "file": "pot-12mm.glb",
+  "key": "pot-12",
+  "name": "Potentiometer 12 mm",
+  "group": "Basics",
+  "keywords": [
+   "potentiometer",
+   "pot",
+   "knob",
+   "rotary",
+   "small",
+   "10k"
+  ],
+  "description": "12 mm potentiometer with a plastic knurled shaft: pins 1, wiper 2, 3",
+  "size": [
+   13.3,
+   22.1,
+   25.9
+  ],
+  "pins": [
+   {
+    "id": "1",
+    "name": "1 high",
+    "role": "signal",
+    "position": [
+     -2.5,
+     5.7,
+     12.9
+    ]
+   },
+   {
+    "id": "2",
+    "name": "2 wiper",
+    "role": "signal",
+    "position": [
+     0,
+     5.7,
+     12.9
+    ]
+   },
+   {
+    "id": "3",
+    "name": "3 low",
+    "role": "signal",
+    "position": [
+     2.5,
+     5.7,
+     12.9
+    ]
+   }
+  ],
+  "behaviour": {
+   "model": "analog-sensor",
+   "vcc": "1",
+   "gnd": "3",
+   "out": "2",
+   "ohms": 10000,
+   "what": "knob"
+  },
+  "legs": {
+   "pins": [
+    "1",
+    "2",
+    "3"
+   ],
+   "dir": [
+    0,
+    0,
+    1
+   ],
+   "depth": 4
+  }
+ },
+ {
+  "file": "pot-16mm-b10k.glb",
+  "key": "pot-16",
+  "name": "Potentiometer 16 mm (B10K)",
+  "group": "Basics",
+  "keywords": [
+   "potentiometer",
+   "pot",
+   "knob",
+   "variable",
+   "resistor",
+   "b10k",
+   "10k",
+   "rotary"
+  ],
+  "description": "16 mm 10 kΩ rotary potentiometer for a PCB: pins 1, wiper 2, 3",
+  "size": [
+   16.9,
+   27.1,
+   22.5
+  ],
+  "pins": [
+   {
+    "id": "1",
+    "name": "1 high",
+    "role": "signal",
+    "position": [
+     -5,
+     0,
+     11.1
+    ]
+   },
+   {
+    "id": "2",
+    "name": "2 wiper",
+    "role": "signal",
+    "position": [
+     0,
+     0,
+     11.1
+    ]
+   },
+   {
+    "id": "3",
+    "name": "3 low",
+    "role": "signal",
+    "position": [
+     5,
+     0,
+     11.1
+    ]
+   }
+  ],
+  "behaviour": {
+   "model": "analog-sensor",
+   "vcc": "1",
+   "gnd": "3",
+   "out": "2",
+   "ohms": 10000,
+   "what": "knob"
+  },
+  "legs": {
+   "pins": [
+    "1",
+    "2",
+    "3"
+   ],
+   "dir": [
+    0,
+    -1,
+    0
+   ],
+   "depth": 4
+  }
+ },
+ {
+  "file": "pot-24mm-panel.glb",
+  "key": "pot-24",
+  "name": "Panel potentiometer 24 mm",
+  "group": "Basics",
+  "keywords": [
+   "potentiometer",
+   "pot",
+   "knob",
+   "panel",
+   "volume",
+   "rotary",
+   "lugs"
+  ],
+  "description": "24 mm panel potentiometer with solder lugs and a nut: wire to lugs 1, 2 (wiper), 3",
+  "size": [
+   25,
+   30.8,
+   33.2
+  ],
+  "pins": [
+   {
+    "id": "1",
+    "name": "1 high",
+    "role": "signal",
+    "position": [
+     -7,
+     1.9,
+     16.4
+    ]
+   },
+   {
+    "id": "2",
+    "name": "2 wiper",
+    "role": "signal",
+    "position": [
+     0,
+     1.9,
+     16.4
+    ]
+   },
+   {
+    "id": "3",
+    "name": "3 low",
+    "role": "signal",
+    "position": [
+     7,
+     1.9,
+     16.4
+    ]
+   }
+  ],
+  "behaviour": {
+   "model": "analog-sensor",
+   "vcc": "1",
+   "gnd": "3",
+   "out": "2",
+   "ohms": 10000,
+   "what": "knob"
   }
  },
  {
@@ -2670,6 +3282,19 @@ export const CATALOGUE: CatalogueEntry[] = [
    "no": "K1_NO",
    "nc": "K1_NC",
    "activeHigh": true
+  },
+  "legs": {
+   "pins": [
+    "GND",
+    "VCC",
+    "S"
+   ],
+   "dir": [
+    1,
+    0,
+    0
+   ],
+   "depth": 6
   }
  },
  {
@@ -3162,7 +3787,22 @@ export const CATALOGUE: CatalogueEntry[] = [
    "g": "G",
    "b": "B",
    "common": "GND"
-  }
+  },
+  "legs": {
+   "pins": [
+    "R",
+    "GND",
+    "G",
+    "B"
+   ],
+   "dir": [
+    0,
+    -1,
+    0
+   ],
+   "depth": 4
+  },
+  "hidden": true
  },
  {
   "file": "rgb-led-module-5050.glb",
@@ -3232,6 +3872,20 @@ export const CATALOGUE: CatalogueEntry[] = [
    "g": "G",
    "b": "B",
    "common": "GND"
+  },
+  "legs": {
+   "pins": [
+    "GND",
+    "B",
+    "G",
+    "R"
+   ],
+   "dir": [
+    1,
+    0,
+    0
+   ],
+   "depth": 6
   }
  },
  {
@@ -3302,6 +3956,120 @@ export const CATALOGUE: CatalogueEntry[] = [
    "b": "B",
    "common": "GND",
    "ohms": 150
+  },
+  "legs": {
+   "pins": [
+    "GND",
+    "B",
+    "G",
+    "R"
+   ],
+   "dir": [
+    1,
+    0,
+    0
+   ],
+   "depth": 6
+  }
+ },
+ {
+  "file": "sonar-pan-holder.glb",
+  "key": "sonar-pan",
+  "name": "Ultrasonic pan holder (HC-SR04 + 9 g servo)",
+  "group": "Motion",
+  "keywords": [
+   "ultrasonic",
+   "hc-sr04",
+   "servo",
+   "pan",
+   "radar",
+   "sonar",
+   "holder",
+   "sg90"
+  ],
+  "description": "An HC-SR04 on an acrylic holder turned by a 9 g servo: sweep it to scan like a radar",
+  "size": [
+   118.3,
+   76,
+   72
+  ],
+  "pins": [
+   {
+    "id": "SV_GND",
+    "name": "GND",
+    "role": "signal",
+    "position": [
+     52.8,
+     1.3,
+     36
+    ]
+   },
+   {
+    "id": "SV_VCC",
+    "name": "VCC",
+    "role": "signal",
+    "position": [
+     55.3,
+     1.3,
+     36
+    ]
+   },
+   {
+    "id": "SV_SIG",
+    "name": "SIG",
+    "role": "signal",
+    "position": [
+     57.9,
+     1.3,
+     36
+    ]
+   },
+   {
+    "id": "US_VCC",
+    "name": "Vcc",
+    "role": "signal",
+    "position": [
+     -39.7,
+     48.5,
+     -22.2
+    ]
+   },
+   {
+    "id": "US_TRIG",
+    "name": "Trig",
+    "role": "signal",
+    "position": [
+     -37.1,
+     48.5,
+     -22.2
+    ]
+   },
+   {
+    "id": "US_ECHO",
+    "name": "Echo",
+    "role": "signal",
+    "position": [
+     -34.6,
+     48.5,
+     -22.2
+    ]
+   },
+   {
+    "id": "US_GND",
+    "name": "Gnd",
+    "role": "signal",
+    "position": [
+     -32,
+     48.5,
+     -22.2
+    ]
+   }
+  ],
+  "behaviour": {
+   "model": "servo",
+   "signal": "SV_SIG",
+   "vcc": "SV_VCC",
+   "gnd": "SV_GND"
   }
  },
  {
@@ -3360,6 +4128,19 @@ export const CATALOGUE: CatalogueEntry[] = [
    "out": "OUT",
    "what": "sound",
    "activeHigh": true
+  },
+  "legs": {
+   "pins": [
+    "GND",
+    "VCC",
+    "OUT"
+   ],
+   "dir": [
+    1,
+    0,
+    0
+   ],
+   "depth": 6
   }
  },
  {
@@ -3834,6 +4615,19 @@ export const CATALOGUE: CatalogueEntry[] = [
    "out": "IO",
    "what": "touch",
    "activeHigh": true
+  },
+  "legs": {
+   "pins": [
+    "IO",
+    "VCC",
+    "GND"
+   ],
+   "dir": [
+    1,
+    0,
+    0
+   ],
+   "depth": 6
   }
  },
  {
@@ -4077,6 +4871,19 @@ export const CATALOGUE: CatalogueEntry[] = [
    "gnd": "GND",
    "out": "S",
    "what": "water level"
+  },
+  "legs": {
+   "pins": [
+    "S",
+    "VCC",
+    "GND"
+   ],
+   "dir": [
+    1,
+    0,
+    0
+   ],
+   "depth": 6
   }
  },
  {
@@ -4350,6 +5157,20 @@ export const CATALOGUE: CatalogueEntry[] = [
    "gnd": "GND",
    "out": "AO",
    "what": "wetness"
+  },
+  "legs": {
+   "pins": [
+    "VCC",
+    "GND",
+    "DO",
+    "AO"
+   ],
+   "dir": [
+    1,
+    0,
+    0
+   ],
+   "depth": 6
   }
  },
  {

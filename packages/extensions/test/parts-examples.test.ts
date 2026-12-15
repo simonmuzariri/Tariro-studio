@@ -274,6 +274,29 @@ describe('the parts examples work in the simulator', { timeout: 60_000 }, () => 
     } else expect(samples.some((s) => (s.state.pins['D13']?.volts ?? 0) > 2)).toBe(true);
   });
 
+  it('beepers: the buzzer module in the breadboard and the two alarms sound in turn', async () => {
+    const { samples } = await simulate('part-beepers', 2000);
+    for (const id of ['module', 'alarm-30', 'alarm-23']) {
+      expect(samples.some((s) => lit(s, id)), id).toBe(true);
+      expect(samples.some((s) => !lit(s, id)), id).toBe(true);
+    }
+  });
+
+  it('knobs: the pot in the breadboard and the two on the table are read', async () => {
+    const { printed } = await simulate('part-knobs', 1500, (sim) => {
+      sim.setInput('pot-12', 0.2);
+      sim.setInput('pot-16', 0.5);
+      sim.setInput('pot-24', 0.8);
+    });
+    expect(printed).toMatch(/A0: 2\d % {2}A1: [45]\d % {2}A2: [78]\d %/);
+  });
+
+  it('sonar pan: the servo under the holder sweeps', async () => {
+    const { samples } = await simulate('part-sonar-pan', 2000);
+    const angles = new Set(samples.map((s) => Math.round(s.state.parts['pan']?.angle ?? -1)));
+    for (const a of [30, 90, 150]) expect(angles.has(a)).toBe(true);
+  });
+
   it('no example damages anything', async () => {
     for (const e of PARTS_EXAMPLES) {
       const { samples } = await simulate(e.name, 1500);

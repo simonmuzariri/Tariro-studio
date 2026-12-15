@@ -66,6 +66,19 @@ class Bench {
     this.fixtures.push({ id, kind: 'custom', part: def.id, x, z, turn, ...(instrument ? { instrument } : {}) });
     return (pin) => `fx:${id}:${pin}`;
   }
+  /**
+   * A catalogue part with breadboard legs pushed into the breadboard, its first leg in `first` ("bb:a3"),
+   * the rest along the row. Returns the hole each of its pins is in (wire to the free holes of that column).
+   */
+  plugged(key: string, id: string, first: string): (pin: string) => string {
+    const def = catalogueDef(catalogueEntry(key));
+    if (!def.plug) throw new Error(`${key} has no breadboard legs`);
+    if (!this.customParts.some((d) => d.id === def.id)) this.customParts.push(def);
+    const m = /^bb:([a-j])(\d+)$/.exec(first)!;
+    const holes = def.plug.pins.map((_, i) => `bb:${m[1]}${Number(m[2]) + i}`);
+    this.fixtures.push({ id, kind: 'custom', part: def.id, x: 0, z: 0, turn: 0, holes });
+    return (pin) => holes[def.plug!.pins.indexOf(pin)]!;
+  }
   kit(f: Fixture): this {
     this.fixtures.push(f);
     return this;
@@ -901,6 +914,80 @@ const catalogueBoards = (() => {
   });
 })();
 
+const beepers = (() => {
+  const b = new Bench();
+  // The buzzer module stands in the breadboard on its pins (GND, +, S in a3, a4, a5); the two alarms lie on the table.
+  const m = b.plugged('buzzer-module', 'module', 'bb:a3');
+  b.ground();
+  b.wire('pin:5V', 'bb:top+1', RED);
+  b.wire(`bb:e${m('GND').slice(4)}`, `bb:top-${m('GND').slice(4)}`, BLACK);
+  b.wire(`bb:e${m('VCC').slice(4)}`, `bb:top+${m('VCC').slice(4)}`, RED);
+  b.wire(`bb:e${m('S').slice(4)}`, 'pin:8', BLUE);
+  const big = b.cat('piezo-30', 'alarm-30', -60, 80);
+  b.wire(big('POS'), 'pin:9', RED);
+  b.wire(big('NEG'), 'pin:GND', BLACK);
+  const small = b.cat('piezo-23', 'alarm-23', 60, 80);
+  b.wire(small('POS'), 'pin:10', RED);
+  b.wire(small('NEG'), 'pin:GND', BLACK);
+  const beep = (pin: string, msg: string) => [println(t(msg)), write(pin, true), wait(0.3), write(pin, false), wait(0.3)];
+  return ex({
+    name: 'part-beepers',
+    title: 'Three beepers',
+    description: 'The buzzer module in the breadboard (S to pin 8), the 30 mm alarm (pin 9) and the 23 mm alarm (pin 10) beep in turn.',
+    boards: UNO,
+    extensions: ['actuators'],
+    layout: b.layout(),
+    workspace: workspace([program(forever(...beep('8', 'module'), ...beep('9', '30 mm alarm'), ...beep('10', '23 mm alarm')))]),
+  });
+})();
+
+const knobs = (() => {
+  const b = new Bench();
+  // The 12 mm pot stands in the breadboard (pins 1, 2, 3 in a3, a4, a5); the 16 mm and the panel pot are wired from the table.
+  const p12 = b.plugged('pot-12', 'pot-12', 'bb:a3');
+  b.ground();
+  b.wire('pin:5V', 'bb:top+1', RED);
+  b.wire(`bb:e${p12('1').slice(4)}`, `bb:top+${p12('1').slice(4)}`, RED);
+  b.wire(`bb:e${p12('3').slice(4)}`, `bb:top-${p12('3').slice(4)}`, BLACK);
+  b.wire(`bb:e${p12('2').slice(4)}`, 'pin:A0', GREEN);
+  for (const [key, id, x, pin] of [['pot-16', 'pot-16', -70, 'A1'], ['pot-24', 'pot-24', 70, 'A2']] as const) {
+    const p = b.cat(key, id, x, 85);
+    b.wire(p('1'), 'pin:5V', RED);
+    b.wire(p('3'), 'pin:GND', BLACK);
+    b.wire(p('2'), `pin:${pin}`, GREEN);
+  }
+  return ex({
+    name: 'part-knobs',
+    title: 'Three knobs',
+    description: 'Three potentiometers: the 12 mm one in the breadboard (A0), the 16 mm B10K (A1) and the 24 mm panel pot (A2). Turn them and watch the Serial Monitor.',
+    boards: UNO,
+    extensions: ['sensors'],
+    layout: b.layout(),
+    workspace: workspace([
+      program(forever(println(join(t('A0: '), level('POT', 'A0'), t(' %  A1: '), level('POT', 'A1'), t(' %  A2: '), level('POT', 'A2'), t(' %'))), wait(0.3))),
+    ]),
+  });
+})();
+
+const sonarPan = (() => {
+  const b = new Bench({ breadboard: false });
+  // The holder stands on the table; jumper wires from the servo's plug: signal to pin 9, + to 5V, − to GND.
+  const s = b.cat('sonar-pan', 'pan', 0, 80);
+  b.wire(s('SV_SIG'), 'pin:9', ORANGE);
+  b.wire(s('SV_VCC'), 'pin:5V', RED);
+  b.wire(s('SV_GND'), 'pin:GND', BLACK);
+  const turn = (deg: number) => [block('act_servo', { fields: { PIN: '9' }, inputs: { ANGLE: n(deg) } }), wait(0.4)];
+  return ex({
+    name: 'part-sonar-pan',
+    title: 'Ultrasonic sensor sweep',
+    description: 'The 9 g servo under the holder (signal to pin 9) sweeps the HC-SR04 from side to side, as a radar scans.',
+    boards: UNO,
+    extensions: ['actuators'],
+    layout: b.layout(),
+    workspace: workspace([program(forever(...turn(30), ...turn(90), ...turn(150), ...turn(90)))]),
+  });
+})();
+
 export const PARTS_EXAMPLES: ExampleProject[] = [
   slideSwitch,
   potDimmer,
@@ -938,4 +1025,7 @@ export const PARTS_EXAMPLES: ExampleProject[] = [
   s3mini,
   xiao,
   cam,
+  beepers,
+  knobs,
+  sonarPan,
 ];

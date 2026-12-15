@@ -1289,6 +1289,31 @@ export function plugHoles(def: Pick<CustomPart, 'plug'>, first: string, cols: nu
 }
 
 /**
+ * A free place for a learner's part's legs on the breadboard, as a new part is put in: the first row
+ * (from the edges inwards) and column (from the left) where every leg has an empty hole, with an empty
+ * column either side so it does not stand against its neighbour. Undefined when none is free.
+ */
+export function freePlugHoles(layout: CircuitLayout, def: Pick<CustomPart, 'plug'>, board: BoardDefinition): string[] | undefined {
+  if (!def.plug) return undefined;
+  const cols = columnsOf(layout);
+  const busy = occupiedHoles(layout);
+  for (const w of layout.wires) for (const end of [w.from, w.to]) busy.add(end);
+  for (const h of boardFilledHoles(layout, board)) busy.add(h);
+  const rows = def.plug.straddle ? ['e'] : ['a', 'j', 'b', 'i', 'c', 'h', 'd', 'g', 'e', 'f'];
+  for (const row of rows)
+    for (let col = 1; col <= cols; col++) {
+      const holes = plugHoles(def, `bb:${row}${col}`, cols);
+      if (!holes) break;
+      const around = holes.flatMap((h) => {
+        const c = Number(h.slice(4));
+        return [`bb:${h[3]}${c - 1}`, `bb:${h[3]}${c + 1}`];
+      });
+      if (!holes.some((h) => busy.has(h)) && !around.some((h) => busy.has(h))) return holes;
+    }
+  return undefined;
+}
+
+/**
  * Where the learner's parts fasten to the robot car (in the car's own frame, mm: its centre on the
  * table, the front towards −z, the deck's top at CHASSIS.deckHeight), as a part's attachment points.
  */

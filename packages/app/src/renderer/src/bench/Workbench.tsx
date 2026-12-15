@@ -84,6 +84,7 @@ import {
   MAX_PROJECT_PARTS_CHARS,
   occupiedHoles,
   plugHoles,
+  freePlugHoles,
   CAR_MOUNTS,
   partsSize,
   type CustomPart,
@@ -216,6 +217,8 @@ const OBSTACLE_KINDS: Array<[Obstacle['kind'], IconType, string]> = [
   ['can', Square, 'Can'],
   ['barrier', SquareDot, 'Barrier'],
 ];
+/** The catalogue's parts as they go on the bench now (a project made with an older one is offered this). */
+const CATALOGUE_DEFS = CATALOGUE.map(catalogueDef);
 /** Catalogue models that are also boards in the board list (shown once, as the board). */
 const BOARD_MODELS = new Set(['nodemcu', 'esp32-devkit', 'esp32-s3-mini', 'xiao-c3', 'esp32-cam']);
 /** The parts list's sections, in the order a learner scans them. */
@@ -229,7 +232,7 @@ const FAMILIES: Array<{ prefix: string; name: string; colours: Record<string, [s
   },
   {
     prefix: 'led-',
-    name: 'LED 5 mm',
+    name: 'LED 5 mm, more kinds',
     colours: {
       red: ['Red', '#d93a32'],
       green: ['Green', '#2e9d4a'],
@@ -247,7 +250,8 @@ const FAMILIES: Array<{ prefix: string; name: string; colours: Record<string, [s
 function catalogueTiles(add: (e: CatalogueEntry) => void): PartTile[] {
   const out: PartTile[] = [];
   const families = new Map<string, PartTile>();
-  for (const e of CATALOGUE) {
+  // Parts the bench has built in (LEDs, the RGB LED, the LDR) are not listed twice.
+  for (const e of CATALOGUE.filter((c) => !c.hidden)) {
     const fam = FAMILIES.find((f) => e.key.startsWith(f.prefix) && f.colours[e.key.slice(f.prefix.length)]);
     if (fam) {
       const [label, colour] = fam.colours[e.key.slice(fam.prefix.length)]!;
@@ -590,6 +594,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
         screenOfBreadboard: () => scene.current?.screenOfBreadboard(),
         screenOfCar: () => scene.current?.screenOfCar(),
         screenOfWire: (id: string) => scene.current?.screenOfWire(id),
+        screenOfConnection: (id: string) => scene.current?.screenOfConnection(id),
         layout: () => scene.current?.currentLayout(),
         armGrasp: (id: string) => scene.current?.armGrasp(id),
         armGraspAt: (id: string, pose: Record<'base' | 'shoulder' | 'elbow' | 'gripper', number>) => scene.current?.armGraspAt(id, pose),
@@ -634,10 +639,22 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
   const partMatches = (name: string) => partQuery.toLowerCase().split(/\s+/).filter(Boolean).every((w) => name.toLowerCase().includes(w));
   // A tap on the bench (not a drag to look around) folds the parts list away, on a phone and on a computer.
   const tapStart = useRef<{ x: number; y: number } | null>(null);
+  const rightStart = useRef<{ x: number; y: number } | null>(null);
   const benchPointerDown = (e: ReactPointerEvent) => {
-    tapStart.current = e.isPrimary ? { x: e.clientX, y: e.clientY } : null;
+    tapStart.current = e.isPrimary && e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
+    rightStart.current = e.button === 2 ? { x: e.clientX, y: e.clientY } : null;
   };
   const benchPointerUp = (e: ReactPointerEvent) => {
+    // A right-click (not a right-drag, which slides the view) puts the tool in hand down: back to Select.
+    const r = rightStart.current;
+    rightStart.current = null;
+    if (e.button === 2 && r && Math.hypot(e.clientX - r.x, e.clientY - r.y) <= 6) {
+      if (mode.kind !== 'select') {
+        setMode({ kind: 'select' });
+        setNotice(mode.kind === 'wire' ? 'Jumper wire put down: click a part to select it.' : 'Back to Select: click a part to select it.');
+      }
+      return;
+    }
     const s = tapStart.current;
     tapStart.current = null;
     if (!s || !partsOpen || Math.hypot(e.clientX - s.x, e.clientY - s.y) > 8) return;
@@ -1005,11 +1022,15 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
     const mine = all.filter((f) => f.kind === 'custom').length;
     // In front of the breadboard, left to right.
     const at = { x: -150 + (mine % 6) * 60, z: 150 + Math.floor(mine / 6) * 60 };
-    update({ ...withDefinition(l, def), fixtures: [...all, { id, kind: 'custom', part: def.id, ...at, turn: 0 }] });
+    // A part with breadboard legs goes straight into a free place on the breadboard, as the built-in parts do.
+    const holes = def.plug && showsBreadboard(l) ? freePlugHoles(l, def, board) : undefined;
+    update({ ...withDefinition(l, def), fixtures: [...all, { id, kind: 'custom', part: def.id, ...at, turn: 0, ...(holes ? { holes } : {}) }] });
     setSelected(id);
     setCreator(null);
     requestAnimationFrame(() => scene.current?.resetView());
-    setNotice(def.pins.length ? `${def.name} is on the bench. Wire its pins with the Wire tool (W): ${def.pins.map((p) => p.id).join(', ')}.` : `${def.name} is on the bench.`);
+    if (holes) setNotice(`${def.name} is in the breadboard: ${def.plug!.pins.map((p, i) => `${p} in ${holes[i]!.slice(3)}`).join(', ')}. Drag it to another place on the breadboard, or off it onto the table.`);
+    else if (def.plug) setNotice(`${def.name} is on the bench. Drag it onto the breadboard to push its legs (${def.plug.pins.join(', ')}) in, or wire its pins with the Wire tool (W).`);
+    else setNotice(def.pins.length ? `${def.name} is on the bench. Wire its pins with the Wire tool (W): ${def.pins.map((p) => p.id).join(', ')}.` : `${def.name} is on the bench.`);
   };
   /** Push a learner's part's legs into the breadboard, its first leg in `first` (a hole such as "bb:e10"). */
   const plugCustom = (id: string, first: string) => {
@@ -1332,6 +1353,20 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
         onAdd: () => (on ? toggleBreadboard() : breadboardShown ? setBreadboardSize(size) : size === (layout.breadboardSize ?? 'half') ? toggleBreadboard() : setBreadboardSize(size)),
       };
     }),
+    // Jumper wires (Dupont, from the tariro-workbench-parts skill): every wire on the bench is one. The tile takes up the Wire tool.
+    {
+      key: 'jumper-wires',
+      name: 'Jumper wires',
+      group: 'Breadboards',
+      keywords: ['jumper', 'wire', 'dupont', 'cable', 'male', 'female', 'lead'],
+      pic: builtinThumb('jumper-wires'),
+      Icon: Cable,
+      testId: 'bench-add-jumper-wires',
+      disabled: sim.running,
+      active: mode.kind === 'wire',
+      tip: mode.kind === 'wire' ? 'Put the jumper wires down (Esc, or right-click the bench)' : 'Draw a jumper wire: click a hole or pin, then another (W)',
+      onAdd: () => setMode(mode.kind === 'wire' ? { kind: 'select' } : { kind: 'wire', colour: wireColour }),
+    },
     ...PALETTE_GROUPS.flatMap(([group, items]) =>
       items.map(([kind, Icon, name]): PartTile => {
         const noBoard = kind !== 'servo' && !breadboardShown && needsBreadboard(kind);
@@ -1484,7 +1519,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
           onClick={() => setMode(mode.kind === 'wire' ? { kind: 'select' } : { kind: 'wire', colour: wireColour })}
           aria-pressed={mode.kind === 'wire'}
           disabled={sim.running}
-          data-tip="Draw a wire: click a hole or pin, then another"
+          data-tip="Draw a jumper wire: click a hole or pin, then another. Right-click the bench to put it down"
           data-keys="W"
           data-testid="bench-tool-wire"
         >
@@ -1988,7 +2023,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
                 instrument={fixture.instrument}
                 onInstrument={(next) => patchFixture(fixture.id, { instrument: next })}
                 onEdit={() => setCreator({ initial: customPartOf(layout, fixture)!, editing: true })}
-                newer={library.find((e) => e.part.id === fixture.part && compareVersions(e.part.version, customPartOf(layout, fixture)!.version) > 0)?.part}
+                newer={[...library.map((e) => e.part), ...CATALOGUE_DEFS].find((p) => p.id === fixture.part && compareVersions(p.version, customPartOf(layout, fixture)!.version) > 0)}
                 onUpdate={updateCustom}
                 plug={
                   customPartOf(layout, fixture)!.plug
@@ -2386,7 +2421,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
             : probeSlot
               ? 'Click the point to probe. Drag to look around; Esc cancels.'
               : mode.kind === 'wire'
-              ? 'Click a hole or a board pin to start the wire, then click where it ends.'
+              ? 'Click a hole or a board pin to start the wire, then click where it ends. Right-click the bench (or Esc) to put the wire tool down.'
             : mode.kind === 'measure'
               ? measured !== undefined
                 ? `${measured.toFixed(1)} mm between the two points (${(measured / 10).toFixed(1)} cm). Click again to measure something else.`
@@ -2499,7 +2534,7 @@ function CustomPartPanel({ def, id, sim, onEdit, newer, onUpdate, plug, fasten, 
           Edit part
         </button>
         {newer && (
-          <button type="button" className="btn small" onClick={() => onUpdate(newer)} disabled={sim.running} data-tip={`Your library has version ${newer.version}`} data-testid="bench-custom-update">
+          <button type="button" className="btn small" onClick={() => onUpdate(newer)} disabled={sim.running} data-tip={newer.plug && !def.plug ? `Version ${newer.version} has legs that push into the breadboard` : `Your library has version ${newer.version}`} data-testid="bench-custom-update">
             Use version {newer.version}
           </button>
         )}

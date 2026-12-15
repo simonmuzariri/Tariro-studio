@@ -141,7 +141,7 @@ function Meter({ settings, reading, onChange }: Omit<Props, 'model'>) {
   const [main, unit, mode] = meterText(dial, { volts: reading?.volts, milliamps: reading?.milliamps, ohms: reading?.ohms });
   const amps = dial === 'aca' || dial === 'dca';
   return (
-    <div className="inst inst-meter" data-testid="bench-meter">
+    <div className="inst inst-dmm" data-testid="bench-meter">
       <div className={`inst-screen lcd${dial === 'off' ? ' dark' : ''}`} aria-live="polite" data-testid="bench-meter-screen">
         {dial !== 'off' && (
           <>

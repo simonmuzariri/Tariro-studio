@@ -132,7 +132,8 @@ Java 25 is not used.
 
 | Commit | What |
 |---|---|
-| (this commit) | **Real instruments, cars built by hand, rebuilt basic parts (15 December 2026):** one Boards section with pictures, the buzzer's sound, a bench supply and multimeter that work like real ones, robot cars built part by part and moved by hand, the eight drawn-in-code parts rebuilt with the parts skill. See section 12. |
+| (15 Dec, breadboard plugging) | **Real instruments, cars built by hand, rebuilt basic parts (15 December 2026):** one Boards section with pictures, the buzzer's sound, a bench supply and multimeter that work like real ones, robot cars built part by part and moved by hand, the eight drawn-in-code parts rebuilt with the parts skill. See section 12. |
+| (15 Dec, breadboard plugging) | **Breadboard plugging, the skill's breadboards and jumper wires, faster dragging (15 December 2026):** catalogue sensors and displays push into the breadboard, 7 new parts, duplicates hidden, the skill's breadboards on the bench, Dupont jumper ends, right-click puts a tool down, lighter models. See section 13. |
 | `8029472` | **Boards, the 4WD car and an example for every part (14 December 2026, night):** five ESP boards, the 4WD robot car, 53 catalogue parts, pictures for every part, the parts list redesigned, 36 part examples. See section 11. |
 | `60d8216` | **Part catalogue on the workbench (14 December 2026):** 35 parts from the tariro-workbench-parts skill, a parts search with pictures, and a tap on the bench folds the parts list. See section 5a. |
 | `58cf642` | **Workbench features after BenchTwin and CrumbSim:** see section 5. |
@@ -407,3 +408,58 @@ works as a real one. Then: check the parts skill for new parts.
   3. `tone()` frequencies are not passed to the simulator; the buzzer always plays the active buzzer's note.
   4. Still open from section 11: OLED text on the 3D bench, the NodeMCU blink compile, a phone check, new
      installers.
+
+## 13. Breadboard plugging, real breadboards and jumper wires, faster dragging (15 December 2026)
+
+What the user asked for: catalogue sensors and displays that would not go into the breadboard; the new parts
+in the tariro-workbench-parts skill (including its breadboards and jumper wires); no duplicated parts; the
+multimeter's details panel and outline (they broke on the bench); the whole app's look (unslop and
+frontend-design); smooth dragging (it lagged, worst with the soil moisture sensor); right-click to put the
+Wire tool down; the Android build; commit and push.
+
+- **Catalogue parts in the breadboard** (`parts/catalogue.ts`: `withLegs`): `scripts/workbench-catalogue.mjs`
+  now writes each part's `legs` (the biggest group of header pins or leads that point down or sideways:
+  `LEG_KINDS`). `catalogueDef` turns the part so those pins point down in a row along x on the 2.54 mm grid
+  (right-angle modules stand up on their pins, components towards the learner) and gives it a `plug` with
+  `depth` (how far the pins go in: 6 mm for header pins, 4 for leads); version 1.1.0, so projects saved with
+  1.0.0 are offered "Use version 1.1.0". Parts whose pins point up, sit in two rows or are 5 mm apart stay on
+  the table (L298N, ULN2003, A4988, 2/4-channel relays, rain plate, 16 mm pot). `catalogue.json`
+  `"breadboard": false` opts a part out (rain plate, sonar holder).
+  - A new part goes straight into a free place (`freePlugHoles` in `layout.ts`: rows from the edges in,
+    one free column either side). Dragging a part over the breadboard shows green or red rings on its
+    holes and pushes it in on release (`plugSpot` in `scene.ts`); dragging it off pulls it out.
+- **New parts** (from the skill, built with its scripts, textures shrunk): buzzer module KY-012, 30 mm and
+  23 mm piezo alarms, 12 mm, 16 mm (B10K) and 24 mm panel potentiometers, the ultrasonic pan holder (HC-SR04
+  on a 9 g servo). Examples: "Three beepers", "Three knobs", "Ultrasonic sensor sweep".
+- **Duplicates:** the catalogue's red/green/blue/yellow/white 5 mm LEDs, bare RGB LED and bare LDR are
+  `hidden` in `catalogue.json` (not in the parts list; kept for older projects and examples).
+- **Breadboards** (`workbench-parts/scripts/bench_breadboards.py`, writes `workbench-parts/bench/
+  bench-breadboard-half|full.glb`): the skill's breadboard script (body, hole funnels and liners, spring clips,
+  print) on the bench's own grid: row a at the far side, one rail hole per column, + rails outside. Loaded in
+  `makeBreadboard`; the drawn board shows until it loads. Pictures remade (`ONLY=breadboard`).
+- **Jumper wires:** every wire ends in a Dupont housing (`dupontEnd` in `scene.ts`: 2.54 × 2.54 × 14 mm, latch
+  window, crimp): male into holes and headers, female over a module's pin; the cable runs from housing top to
+  housing top. A "Jumper wires" tile (Breadboards section, picture from the skill's jumper set) takes up the
+  Wire tool. **Right-click** on the bench (not a right-drag) puts the Wire tool, or any tool, down.
+- **Faster dragging:** pointer moves are handled once a frame (`onMove` → `flushMove` → `handleMove`), so a
+  drag no longer raycasts and rebuilds wires for every mouse event. The soil moisture, LCD, traffic light and
+  colour sensor models had huge textures (soil: 14 × 960 × 2880 px, 24 MB); shrunk to 1024 px (soil 0.86 MB,
+  LCD 1.6 MB, traffic light 0.6 MB, TCS3200 0.9 MB), with no visible change in a side-by-side render.
+- **Multimeter:** its panel used the class `inst-meter`, which the Instruments drawer styles as two columns,
+  so the dial ran off the panel; now `inst-dmm`. The red outline is measured from visible meshes only and is
+  redrawn once a part's model has loaded.
+- **Look of the app (unslop):** the app already has a designed system (version 3: quiet neutral chrome,
+  Tariro red for the next action, Nunito, own icons), so this was a polish pass: form labels in ML, Vision,
+  camera and the dataset thumbnails from 700/800 to 600, table and hint padding on the 4 px grid. Instrument
+  displays keep their bold digits on purpose. No copy problems found.
+- **Test hook:** `__tariroBench.screenOfConnection(id)` (a hole's or pin's place on screen).
+- **Checked:** 1135 unit tests pass (1 skipped), typecheck and lint pass (lint also fixed in
+  `workbench-builtin-thumbs.mjs`). In headless Chrome: parts go into the breadboard on adding, duplicates are
+  gone from the list, the new breadboard renders with its holes and rails, a wire is drawn, right-click puts
+  the Wire tool down.
+- **Still open:**
+  1. Dragging a part onto the breadboard, and the Dupont ends close up, were not seen in a screenshot.
+  2. Drag smoothness was not measured on a phone.
+  3. The skill's banana test leads and multimeter probes are not used: the bench draws the instruments'
+     leads itself. The skill's mini (170) breadboard is not offered.
+

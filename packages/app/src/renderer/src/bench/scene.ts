@@ -26,6 +26,8 @@ import {
   type Fixture,
   DEFAULT_ARM_JOINTS,
   customPartOf,
+  occupiedHoles,
+  plugHoles,
   fixtureFootprint,
   CAR_MOUNTS,
   fixturePinName,
@@ -84,6 +86,9 @@ import {
   carSonarId,
 } from '@tariro-studio/core';
 import { carOdometer } from '../sim/odometer';
+import { loadGlb } from './glb';
+import breadboardHalfUrl from '@workbench-parts/bench/bench-breadboard-half.glb?url';
+import breadboardFullUrl from '@workbench-parts/bench/bench-breadboard-full.glb?url';
 import { buildChassis, WHEEL_DIAMETER, WHEEL_TRACK, WHEEL_TURNS_PER_SECOND, type ChassisView } from './chassisModel';
 import { buildMalkonOneBoard } from './malkonOneModel';
 import { buildMalkonEsp32Board } from './malkonEsp32Model';
@@ -199,6 +204,13 @@ export const BREADBOARD_ID = 'breadboard';
 
 const BB_D = 55;
 const BB_H = 8.5;
+/** Dupont jumper ends (as in the tariro-workbench-parts skill's jumper wires): housing size and cable radius, mm. */
+const DUPONT_W = 2.54;
+const DUPONT_L = 14;
+const DUPONT_CABLE_R = 0.75;
+const DUPONT_MAT = new THREE.MeshStandardMaterial({ color: 0x18181a, roughness: 0.55 });
+const DUPONT_DARK = new THREE.MeshStandardMaterial({ color: 0x050506, roughness: 0.9 });
+const DUPONT_METAL = new THREE.MeshStandardMaterial({ color: 0xc8c6be, metalness: 1, roughness: 0.35 });
 const PCB_Y = 4;
 const PCB_T = 1.6;
 const HEADER_H = 8.5;
@@ -311,7 +323,7 @@ export class BenchScene {
   /** The first layout has been drawn in full (until then every change draws everything). */
   private built = false;
   /** An obstacle or a kit being dragged (it can move while the program runs). */
-  private obDrag: { what: 'obstacle' | 'fixture'; id: string; part?: ArmPart | undefined; startX: number; startY: number; moved: boolean; grab: { dx: number; dz: number } } | null = null;
+  private obDrag: { what: 'obstacle' | 'fixture'; id: string; part?: ArmPart | undefined; startX: number; startY: number; moved: boolean; grab: { dx: number; dz: number }; plug?: { holes: string[]; ok: boolean } | undefined } | null = null;
   /** What the car's ultrasonic sensor last reported (cm), so it is only reported when it changes. */
   private sonarCm = -1;
   private place: BoardPlacement = ON_TABLE;
@@ -637,7 +649,8 @@ export class BenchScene {
         if (def) {
           const part = buildPartObject(def, { pinRadius: 1.3 });
           group.add(part.group);
-          void part.ready.then(() => this.requestRender());
+          // Its model loads after the part is drawn: an outline drawn round it before then is redrawn round the model.
+          void part.ready.then(() => (this.selected === f.id ? this.applySelection() : this.requestRender()));
           custom = { key: customKey(f), part };
         } else {
           // Its definition is gone from the project: a grey box where it stood, to remove.
@@ -689,13 +702,15 @@ export class BenchScene {
       view.group.rotation.y = (f.turn * Math.PI) / 180;
       // A learner's part pushed into the breadboard: on the breadboard's top, along the row its legs are in.
       // Across the centre channel (as a chip), its first half of legs lies along row e.
-      const straddle = f.holes?.length ? !!customPartOf(this.layout, f)?.plug?.straddle : false;
+      const plug = f.holes?.length ? customPartOf(this.layout, f)?.plug : undefined;
+      const straddle = !!plug?.straddle;
       const along = f.holes?.length ? (straddle ? f.holes.slice(0, f.holes.length / 2) : f.holes) : [];
       const a = along.length ? this.hole(along[0]!) : undefined;
       const b = along.length ? this.hole(along.at(-1)!) : undefined;
       const all = (f.holes ?? []).map((h) => this.hole(h)).filter((p): p is { x: number; z: number } => !!p);
       if (a && b && all.length) {
-        view.group.position.set(all.reduce((n, p) => n + p.x, 0) / all.length, BB_H, all.reduce((n, p) => n + p.z, 0) / all.length);
+        // Its legs go `depth` into the holes, so it sits that much lower (a module's header down to its plastic).
+        view.group.position.set(all.reduce((n, p) => n + p.x, 0) / all.length, BB_H - (plug?.depth ?? 0), all.reduce((n, p) => n + p.z, 0) / all.length);
         view.group.rotation.set(0, along.length > 1 ? Math.atan2(-(b.z - a.z), b.x - a.x) : (this.bb.turn * Math.PI) / 2, 0);
       }
     }
@@ -1793,6 +1808,11 @@ export class BenchScene {
     const p = placeOnBreadboard(this.bb, holePosition('bb:e5')!.x, 0);
     return this.screenOfPoint(new THREE.Vector3(p.x, BB_H, p.z));
   }
+  /** Tests: a connection point (a hole, a board pin, a part's pin) on the screen. */
+  screenOfConnection(id: string): { x: number; y: number } | undefined {
+    const p = this.pos(id);
+    return p ? this.screenOfPoint(new THREE.Vector3(p.x, this.connY(id), p.z)) : undefined;
+  }
   screenOfWire(id: string): { x: number; y: number } | undefined {
     const mesh = this.wireMeshes.get(id);
     const path = (mesh?.geometry as THREE.TubeGeometry | undefined)?.parameters.path;
@@ -1929,6 +1949,19 @@ export class BenchScene {
     body.castShadow = true;
     body.receiveShadow = true;
     g.add(body);
+    // The real breadboard (from the tariro-workbench-parts skill, on this grid): holes with their funnels,
+    // spring clips and print. The drawn one shows until it has loaded, and stays if it cannot load.
+    loadGlb(cols > COLUMNS ? breadboardFullUrl : breadboardHalfUrl)
+      .then((scene) => {
+        if (!g.parent) return;
+        const model = scene.clone(true);
+        model.scale.setScalar(1000);
+        model.position.set(cx, 0, 0);
+        g.add(model);
+        body.visible = false;
+        this.requestRender();
+      })
+      .catch((e: unknown) => console.warn('The breadboard model did not load:', e));
     return g;
   }
 
@@ -2597,46 +2630,76 @@ export class BenchScene {
     if (select) this.applySelection();
   }
 
-  /** Height of a wire's bends: just above the higher of its two ends. */
+  /** Height of a wire's bends: just above the higher of its two ends' housings. */
   private bendY(from: string, to: string): number {
-    return Math.max(this.connY(from), this.connY(to)) + 6;
+    return Math.max(this.connY(from), this.connY(to)) + DUPONT_L + 6;
+  }
+
+  /**
+   * A jumper wire's end, as the tariro-workbench-parts skill's Dupont jumpers are: a black 2.54 × 2.54 × 14 mm
+   * housing with its latch window, standing on the hole or header it is plugged into (a male pin, hidden in
+   * the hole), or pushed over a module's pin (a female socket, its mouth at the pin). Returns where the cable
+   * leaves its top.
+   */
+  private dupontEnd(into: THREE.Object3D, id: string, x: number, y: number, z: number): number {
+    const female = id.startsWith('fx:');
+    const y0 = female ? y - 1 : y;
+    const housing = new THREE.Mesh(new THREE.BoxGeometry(DUPONT_W, DUPONT_L, DUPONT_W), DUPONT_MAT);
+    housing.position.set(x, y0 + DUPONT_L / 2, z);
+    housing.castShadow = true;
+    // The latch window on its front, and the crimp's metal showing in the top where the cable enters.
+    const latch = new THREE.Mesh(new THREE.BoxGeometry(1.3, 3.2, 0.08), DUPONT_DARK);
+    latch.position.set(x, y0 + DUPONT_L * 0.62, z + DUPONT_W / 2 + 0.02);
+    const crimp = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.1, 1.5), DUPONT_METAL);
+    crimp.position.set(x, y0 + DUPONT_L + 0.04, z);
+    into.add(housing, latch, crimp);
+    if (female) {
+      // The socket's mouth at the bottom, where the pin goes in.
+      const mouth = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.08, 1.0), DUPONT_DARK);
+      mouth.position.set(x, y0 - 0.03, z);
+      into.add(mouth);
+    }
+    return y0 + DUPONT_L;
   }
 
   private makeWire(from: string, to: string, colour: string, via?: Array<{ x: number; z: number }>): THREE.Mesh | undefined {
     const a = this.pos(from);
     const b = this.pos(to);
     if (!a || !b) return undefined;
-    const ya = this.connY(from);
-    const yb = this.connY(to);
+    // Each end is a Dupont housing; the cable runs from the top of one to the top of the other.
+    const ends = new THREE.Group();
+    const ya = this.dupontEnd(ends, from, a.x, this.connY(from), a.z) - 1;
+    const yb = this.dupontEnd(ends, to, b.x, this.connY(to), b.z) - 1;
+    const withEnds = (mesh: THREE.Mesh): THREE.Mesh => {
+      mesh.castShadow = true;
+      mesh.add(ends);
+      return mesh;
+    };
     if (via?.length) {
       // Up out of each end, then through the bends the learner pulled, lying just above the parts.
       const h = this.bendY(from, to);
       const pts = [
-        new THREE.Vector3(a.x, ya - 1.5, a.z),
+        new THREE.Vector3(a.x, ya, a.z),
         new THREE.Vector3(a.x, ya + 4, a.z),
         ...via.map((v) => new THREE.Vector3(v.x, h, v.z)),
         new THREE.Vector3(b.x, yb + 4, b.z),
-        new THREE.Vector3(b.x, yb - 1.5, b.z),
+        new THREE.Vector3(b.x, yb, b.z),
       ];
       const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
-      const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 24 + via.length * 16, 0.55, 10, false), new THREE.MeshStandardMaterial({ color: colour, roughness: 0.45 }));
-      mesh.castShadow = true;
-      return mesh;
+      return withEnds(new THREE.Mesh(new THREE.TubeGeometry(curve, 24 + via.length * 16, DUPONT_CABLE_R, 10, false), new THREE.MeshStandardMaterial({ color: colour, roughness: 0.45 })));
     }
     const dist = Math.hypot(b.x - a.x, b.z - a.z);
     const lift = Math.min(4 + dist * 0.28, 32);
     // Straight up out of each hole, then a smooth arc between them, as a jumper wire lies.
     const pts = [
-      new THREE.Vector3(a.x, ya - 1.5, a.z),
+      new THREE.Vector3(a.x, ya, a.z),
       new THREE.Vector3(a.x, ya + lift * 0.5, a.z),
       new THREE.Vector3(a.x + (b.x - a.x) * 0.5, Math.max(ya, yb) + lift, a.z + (b.z - a.z) * 0.5),
       new THREE.Vector3(b.x, yb + lift * 0.5, b.z),
-      new THREE.Vector3(b.x, yb - 1.5, b.z),
+      new THREE.Vector3(b.x, yb, b.z),
     ];
     const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
-    const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 48, 0.55, 10, false), new THREE.MeshStandardMaterial({ color: colour, roughness: 0.45 }));
-    mesh.castShadow = true;
-    return mesh;
+    return withEnds(new THREE.Mesh(new THREE.TubeGeometry(curve, 48, DUPONT_CABLE_R, 10, false), new THREE.MeshStandardMaterial({ color: colour, roughness: 0.45 })));
   }
 
   private selectionBox: THREE.LineSegments | undefined;
@@ -2659,7 +2722,15 @@ export class BenchScene {
             : undefined;
     if (whole) {
       this.scene.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(whole);
+      // Only what is drawn: a part may carry hidden pieces (a meter's spare leads, a supply's unplugged mains lead).
+      const box = new THREE.Box3();
+      whole.traverseVisible((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh || !m.geometry) return;
+        m.geometry.computeBoundingBox();
+        box.union(m.geometry.boundingBox!.clone().applyMatrix4(m.matrixWorld));
+      });
+      if (box.isEmpty()) box.setFromObject(whole);
       box.expandByScalar(1.5);
       const size = box.getSize(new THREE.Vector3());
       this.selectionBox = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(size.x, size.y, size.z)), new THREE.LineBasicMaterial({ color: 0xe50914 }));
@@ -2975,6 +3046,40 @@ export class BenchScene {
     return { count: on.length, ok: on.every((m) => (m.material as THREE.MeshBasicMaterial).color.getHex() === 0x3fb950), pixelRatio: this.renderer.getPixelRatio(), shadows: this.renderer.shadowMap.enabled };
   }
 
+  /**
+   * Where a part with breadboard legs would go if it were let go now: its legs' row centred where the
+   * part is, in the nearest breadboard row. `ok` when every leg finds a free hole. Undefined when it is
+   * not over the breadboard (or has no legs).
+   */
+  private plugSpot(f: Fixture): { holes: string[]; ok: boolean } | undefined {
+    const def = f.kind === 'custom' ? customPartOf(this.layout, f) : undefined;
+    const g = this.fixtures.get(f.id)?.view.group;
+    if (!def?.plug || !g || !this.breadboardGroup.visible) return undefined;
+    const at = g.getWorldPosition(new THREE.Vector3());
+    const local = fromBreadboard(this.bb, at.x, at.z);
+    const n = def.plug.straddle ? def.plug.pins.length / 2 : def.plug.pins.length;
+    const first = nearestHole(local.x - ((n - 1) / 2) * PITCH, local.z, PITCH * 1.6, this.bb.cols);
+    const p = first ? parseHole(first) : undefined;
+    if (!first || !p) return undefined;
+    const holes = plugHoles(def, def.plug.straddle ? `bb:e${p.col}` : first, this.bb.cols);
+    if (!holes) return { holes: [], ok: false };
+    const taken = occupiedHoles(this.layout, f.id);
+    return { holes, ok: !holes.some((h) => taken.has(h)) };
+  }
+
+  /** Rings on these breadboard holes: green when a part fits there, red when not. */
+  private showHoles(holes: readonly string[], ok: boolean): void {
+    this.legMarkers.forEach((m, i) => {
+      const id = holes[i];
+      const p = id ? this.pos(id) : undefined;
+      m.visible = !!p;
+      if (!p || !id) return;
+      m.position.set(p.x, this.connY(id) + 0.06, p.z);
+      (m.material as THREE.MeshBasicMaterial).color.setHex(ok ? 0x3fb950 : 0xff5252);
+    });
+    this.requestRender();
+  }
+
   private showMarker(id: string | undefined, ok: boolean): void {
     if (!id) {
       this.marker.visible = false;
@@ -3267,7 +3372,25 @@ export class BenchScene {
 
   private downAt: { x: number; y: number; partId?: string | undefined; wireId?: string | undefined; whole?: 'board' | 'breadboard' | undefined } | null = null;
 
+  /**
+   * Pointer moves are handled once a frame (the last one in it): a mouse or pen reports far more moves
+   * than the screen shows, and each can move a part, raycast the bench and redraw its wires. Dragging
+   * then keeps up with the pointer, also with heavy models and on phones.
+   */
+  private pendingMove: PointerEvent | undefined;
+  private moveFrame = 0;
   private onMove = (e: PointerEvent): void => {
+    this.pendingMove = e;
+    if (!this.moveFrame) this.moveFrame = requestAnimationFrame(() => this.flushMove());
+  };
+  private flushMove(): void {
+    if (this.moveFrame) cancelAnimationFrame(this.moveFrame);
+    this.moveFrame = 0;
+    const e = this.pendingMove;
+    this.pendingMove = undefined;
+    if (e) this.handleMove(e);
+  }
+  private handleMove(e: PointerEvent): void {
     if (this.mode.kind === 'select' && !(e.buttons & 1) && !this.cableDrag && !this.obDrag && !this.drag && !this.objDrag && !this.wireDrag) {
       const over = this.fixtures.size ? this.cableAt(e) : undefined;
       const canvas = this.renderer.domElement;
@@ -3344,7 +3467,12 @@ export class BenchScene {
         this.placeObstacles();
         // The sensor hears it move at once.
         this.reportSonar();
-      } else this.placeFixtures();
+      } else {
+        this.placeFixtures();
+        // A part with breadboard legs over the breadboard: rings on the holes they would go into.
+        d.plug = this.plugSpot(now as Fixture);
+        this.showHoles(d.plug?.holes ?? [], !!d.plug?.ok);
+      }
       if (this.selected === d.id) this.applySelection();
       this.requestRender();
       return;
@@ -3470,6 +3598,8 @@ export class BenchScene {
   };
 
   private onUp = (e: PointerEvent): void => {
+    // The last move first, so a part is put down where the pointer let go.
+    if (this.pendingMove) this.flushMove();
     this.controls.enabled = true;
     if (this.markDown) {
       const d = this.markDown;
@@ -3521,7 +3651,16 @@ export class BenchScene {
         this.placeObstacles();
         this.reportSonar();
         this.events.obstacles(this.obstacles.map((x) => ({ ...x.o })));
-      } else this.events.fixtures(this.fixtureList());
+      } else {
+        // Dropped over the breadboard where its legs fit: pushed in.
+        const kit = this.fixtures.get(d.id)?.f;
+        if (kit && d.plug?.ok) {
+          kit.holes = d.plug.holes;
+          this.placeFixtures();
+        }
+        this.showHoles([], true);
+        this.events.fixtures(this.fixtureList());
+      }
       // What was moved is what the learner is working with: its details show (to turn or remove it).
       this.events.select(d.id);
       this.requestRender();

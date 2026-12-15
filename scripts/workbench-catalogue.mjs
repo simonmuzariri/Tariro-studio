@@ -86,6 +86,9 @@ page.on('console', (m) => m.type() === 'error' && console.error(m.text()));
 await page.goto(`http://localhost:${port}/`);
 await page.waitForFunction('window.READY');
 
+/** Pin kinds (the models' anchor `kind`) that go into a breadboard hole, and how deep (mm): a lead 4, a header pin 6. */
+const LEG_KINDS = { through_hole: 4, male_header_straight: 6, male_header_straight_down: 6, male_header_down: 6, male_header_right_angle: 6, pcb_pin_bent: 4, pcb_pin_straight: 4 };
+
 const r1 = (n) => Math.round(n * 10) / 10;
 const entries = [];
 for (const file of files) {
@@ -97,18 +100,28 @@ for (const file of files) {
   const centre = shot.min.map((v, i) => (v + shot.max[i]) / 2);
   const used = new Set();
   const pins = [];
+  const legKinds = new Map();
   for (const p of shot.pins) {
     let id = p.name.replace(/[^A-Za-z0-9_+-]/g, '').slice(0, 12) || 'P';
     for (let n = 2; used.has(id); n++) id = `${id.slice(0, 10)}_${n}`;
     used.add(id);
     const label = String(p.extras.silkscreen ?? p.extras.pin ?? p.name).slice(0, 40);
     pins.push({ id, name: label, role: roleOf(p.name, p.extras), position: [r1((p.at[0] - centre[0]) * 1000), r1((p.at[1] - shot.min[1]) * 1000), r1((p.at[2] - centre[2]) * 1000)] });
+    // Pins that push into a breadboard, grouped by kind and the way they point (not up: those take jumper wires).
+    const dir = (p.extras.direction ?? []).map((v) => Math.round(v));
+    if (LEG_KINDS[p.extras.kind] !== undefined && dir.length === 3 && dir[1] !== 1) {
+      const k = `${p.extras.kind} ${dir.join(',')}`;
+      if (!legKinds.has(k)) legKinds.set(k, { pins: [], dir, depth: LEG_KINDS[p.extras.kind] });
+      legKinds.get(k).pins.push(id);
+    }
   }
+  // The biggest such group is the part's breadboard legs (catalogueDef checks they make one row on the grid).
+  const legs = m.breadboard === false || m.group === 'Boards' ? undefined : [...legKinds.values()].sort((a, b) => b.pins.length - a.pins.length)[0];
   if (pins.length > 32) {
     console.warn(`${file}: ${pins.length} pins, keeping the first 32`);
     pins.length = 32;
   }
-  entries.push({ file, key: m.key, name: m.name, group: m.group, keywords: m.keywords ?? [], description: m.description ?? '', size: mm, pins, behaviour: m.behaviour ?? { model: 'none' } });
+  entries.push({ file, key: m.key, name: m.name, group: m.group, keywords: m.keywords ?? [], description: m.description ?? '', size: mm, pins, behaviour: m.behaviour ?? { model: 'none' }, ...(legs ? { legs } : {}), ...(m.hidden ? { hidden: true } : {}) });
   console.log(`${file}: ${mm.join(' × ')} mm, ${pins.length} pins`);
 }
 await browser.close();
@@ -149,6 +162,13 @@ export interface CatalogueEntry {
   size: [number, number, number];
   pins: PartPin[];
   behaviour: PartBehaviour;
+  /**
+   * Pins that push into a breadboard (a header row or a part's leads): their ids, the way their tips
+   * point in the model (glTF axes), and how far they go into the holes (mm). Missing: wired from the table.
+   */
+  legs?: { pins: string[]; dir: [number, number, number]; depth: number };
+  /** Kept for projects and examples that use it, but not in the parts list (the same part is built in). */
+  hidden?: boolean;
 }
 
 export const CATALOGUE_GROUPS: string[] = ${JSON.stringify(groups)};
