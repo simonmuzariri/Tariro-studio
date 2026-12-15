@@ -6,6 +6,8 @@ import { Check, ChevronDown, DevBoard, X } from '../ui/icons';
 const PICTURES: Record<string, string> = Object.fromEntries(
   Object.entries(import.meta.glob<string>('../assets/boards/thumbs/*.png', { eager: true, query: '?url', import: 'default' })).map(([path, url]) => [path.replace(/^.*\/(.+)\.png$/, '$1'), url]),
 );
+/** The board's picture (Select Board and the workbench's parts list use the same one). */
+export const boardPicture = (id: string): string | undefined => PICTURES[id];
 
 interface Props {
   boards: readonly BoardDefinition[];

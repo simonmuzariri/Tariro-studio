@@ -77,6 +77,10 @@ function legsOf(p: Part): Record<string, string> {
       return { vcc: p.vcc, data: p.data, gnd: p.gnd };
     case 'oled':
       return { gnd: p.gnd, vcc: p.vcc, sda: p.sda, scl: p.scl };
+    case 'bench-supply':
+      return { pos: p.pos, neg: p.neg, gnd: p.gnd };
+    case 'meter':
+      return { a: p.a, com: p.com, vohm: p.vohm };
     default:
       // The board's own motor driver, and modules not placed on the workbench.
       return {};

@@ -60,6 +60,12 @@ interface Options {
 }
 
 /** With nothing on the workbench, a typed program drives the board's own LED on pin 13. */
+/** JSON.stringify's replacer that leaves out a bench supply's and a meter's settings. */
+function instrumentFree(this: unknown, key: string, value: unknown): unknown {
+  const kind = (this as { kind?: string } | null)?.kind;
+  return (kind === 'bench-supply' || kind === 'meter') && ['volts', 'amps', 'on', 'dial'].includes(key) ? undefined : value;
+}
+
 const builtinLed = (board: BoardDefinition): Circuit => {
   const pin = board.pins.builtinLed ?? 13;
   return {
@@ -82,7 +88,8 @@ export function useSimulation({ workspace, board, layout, log, onBlock, blocked,
   const circuit = analysis ? analysis.circuit : typed ? builtinLed(board) : derived.circuit;
   // Rebuild the simulator only when the circuit itself changes, so editing an unrelated block
   // does not reset switches and sliders.
-  const circuitKey = JSON.stringify(circuit);
+  // A bench supply's knobs and a meter's dial are set on the running simulator (below), not by rebuilding it.
+  const circuitKey = JSON.stringify(circuit, instrumentFree);
   const sim = useMemo(() => new CircuitSimulator(circuit, board), [circuitKey, board]); // eslint-disable-line react-hooks/exhaustive-deps
   // The bench's Safety mode (off: parts burn out) and its room (every light and soil sensor reads it).
   const safety = layout?.safety !== false;
@@ -96,6 +103,12 @@ export function useSimulation({ workspace, board, layout, log, onBlock, blocked,
     }
   }, [sim, roomLight, roomSoil]);
   const [, repaint] = useState(0);
+  const instruments = JSON.stringify(
+    circuit.parts.flatMap((p): Array<[string, Parameters<CircuitSimulator['setInstrument']>[1]]> => (p.kind === 'bench-supply' ? [[p.id, { volts: p.volts, amps: p.amps, on: p.on }]] : p.kind === 'meter' ? [[p.id, { dial: p.dial }]] : [])),
+  );
+  useEffect(() => {
+    for (const [id, settings] of JSON.parse(instruments) as Array<[string, Parameters<CircuitSimulator['setInstrument']>[1]]>) sim.setInstrument(id, settings);
+  }, [sim, instruments]);
   const [running, setRunning] = useState(false);
   const [outcome, setOutcome] = useState<{ ok: boolean; message: string } | null>(null);
   const run = useRef<LiveRun | null>(null);

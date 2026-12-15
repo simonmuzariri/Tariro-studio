@@ -23,7 +23,7 @@ import { MALKON_ESP32_OUTLINE, MALKON_ESP32_PINS } from './malkon-esp32.js';
 import { CATALOGUE_BOARD_MODELS, DEVBOARD_OUTLINES, DEVKITC_PINS, ESP32_CAM_PINS, ESP32_DEVKIT_V1_PINS, NODEMCU_PINS, PICO_PINS, S3_SUPERMINI_PINS, XIAO_C3_PINS, type CatalogueBoardModel } from './devboards.js';
 import { SMRS_PINS, type BenchPin } from './smrs.js';
 import { BOARD_OUTLINES, MEGA_PINS, NANO_PINS, UNO_PINS } from './arduino-boards.js';
-import { CustomPartSchema, customCircuitParts, footprint, type CustomPart } from '../parts/customPart.js';
+import { CustomPartSchema, InstrumentSchema, customCircuitParts, footprint, type CustomPart } from '../parts/customPart.js';
 
 export const PITCH = 2.54; // mm between holes
 /** Columns of a half-size breadboard (400 holes), the default. */
@@ -40,6 +40,55 @@ export type PlaceableKind = (typeof PLACEABLE)[number];
 
 /** A connection: a breadboard hole or rail hole, a board pin, or a pin of a kit on the table ("fx:pca-1:SDA"). */
 const ConnId = z.string().regex(/^(bb:[a-j]([1-9]|[1-5]\d|6[0-3])|bb:(top|bot)[+-]([1-9]|[1-5]\d|6[0-3])|pin:[A-Za-z0-9]{1,6}|fx:[a-z0-9-]{1,40}:[A-Za-z0-9_+-]{1,12})$/);
+/**
+ * The robot car's parts, fitted one by one as on a real kit. The 2WD car: its chassis (deck, side plates,
+ * bumper), a TT motor on each side, a wheel on each motor, the ball caster under the front, its battery. The 4WD car:
+ * its two plates with their standoffs, the four motors in their brackets, the four wheels, the battery
+ * holder.
+ */
+export const CAR_PARTS = ['chassis', 'motor-left', 'motor-right', 'wheel-left', 'wheel-right', 'caster', 'motors', 'wheel-front-left', 'wheel-front-right', 'wheel-rear-left', 'wheel-rear-right', 'battery'] as const;
+export type CarPart = (typeof CAR_PARTS)[number];
+const CAR_STEPS_2WD: readonly CarPart[] = ['chassis', 'motor-left', 'motor-right', 'wheel-left', 'wheel-right', 'caster', 'battery'];
+const CAR_STEPS_4WD: readonly CarPart[] = ['chassis', 'motors', 'wheel-front-left', 'wheel-front-right', 'wheel-rear-left', 'wheel-rear-right', 'battery'];
+/** The building order of a robot car (2WD or 4WD). */
+export const carSteps = (fourWheel: boolean | undefined): readonly CarPart[] => (fourWheel ? CAR_STEPS_4WD : CAR_STEPS_2WD);
+/** The parts on a robot car: what has been fitted, or all of them (a car put on the bench built). */
+export const carFitted = (car: { fitted?: readonly CarPart[] | undefined; fourWheel?: boolean | undefined }): readonly CarPart[] => car.fitted ?? carSteps(car.fourWheel);
+/** What a car still needs before it can drive: its motors and wheels (a 2WD car its caster too). */
+export function carMissing(car: { fitted?: readonly CarPart[] | undefined; fourWheel?: boolean | undefined }): CarPart[] {
+  const have = carFitted(car);
+  return carSteps(car.fourWheel).filter((s) => s !== 'battery' && !have.includes(s));
+}
+export const CAR_PART_NAMES: Record<CarPart, string> = {
+  chassis: 'Chassis',
+  'motor-left': 'Left motor',
+  'motor-right': 'Right motor',
+  'wheel-left': 'Left wheel',
+  'wheel-right': 'Right wheel',
+  caster: 'Ball caster',
+  motors: 'Four motors',
+  'wheel-front-left': 'Front left wheel',
+  'wheel-front-right': 'Front right wheel',
+  'wheel-rear-left': 'Rear left wheel',
+  'wheel-rear-right': 'Rear right wheel',
+  battery: 'Battery',
+};
+/** How each part goes on, as an assembly sheet says it. */
+export const CAR_PART_HOW: Record<CarPart, string> = {
+  chassis: 'Lay the chassis on the table: the deck with its side plates and bumper.',
+  'motor-left': 'Screw the left TT motor to the left side plate, its shaft out and its wires to the front. It is Motor A.',
+  'motor-right': 'Screw the right TT motor to the right side plate. It is Motor B.',
+  'wheel-left': 'Push the left wheel onto the left motor’s shaft (the flats line up).',
+  'wheel-right': 'Push the right wheel onto the right motor’s shaft.',
+  caster: 'Screw the ball caster under the front of the deck: the car rests on it and its two wheels.',
+  motors: 'Strap the four TT motors into their brackets under the bottom plate: the left pair is Motor A, the right pair Motor B.',
+  'wheel-front-left': 'Push the front left wheel onto its motor’s shaft.',
+  'wheel-front-right': 'Push the front right wheel onto its motor’s shaft.',
+  'wheel-rear-left': 'Push the rear left wheel onto its motor’s shaft.',
+  'wheel-rear-right': 'Push the rear right wheel onto its motor’s shaft.',
+  battery: 'Put the battery on the car: the 9 V battery on the 2WD deck (its leads to the board’s battery input), the 4 × AA holder between the 4WD’s plates.',
+};
+
 export const PlacedPartSchema = z.object({
   id: z.string().regex(/^[a-z0-9-]{1,40}$/),
   kind: z.enum(PLACEABLE),
@@ -72,6 +121,12 @@ export const PlacedPartSchema = z.object({
   sonar: z.object({ trig: z.string().max(4), echo: z.string().max(4) }).optional(),
   /** The robot car with four driven wheels (the 4WD kit): the left pair is Motor A, the right pair Motor B. */
   fourWheel: z.boolean().optional(),
+  /** The robot car's parts fitted so far, in building order (see carSteps). Missing: the whole car, built. */
+  fitted: z.array(z.enum(CAR_PARTS)).max(CAR_PARTS.length).optional(),
+  /** The board taken off the robot car (it stands on the table). Missing: on the car's deck. */
+  boardOff: z.boolean().optional(),
+  /** Where the robot car stands on the table before it drives, millimetres from its usual place. */
+  home: z.object({ x: z.number().min(-900).max(900), z: z.number().min(-900).max(900) }).optional(),
   /** FC-51 IR sensor: the range set on its trimmer, cm. */
   rangeCm: z.number().min(2).max(30).optional(),
   /** Slot speed sensor: slots in the disc turning in it. */
@@ -177,6 +232,8 @@ export const FixtureSchema = z.object({
   lead: z.string().regex(/^(ch(\d|1[0-5])(@[a-z0-9-]{1,40})?)?$/).optional(),
   /** PCA9685: its I²C address, 0x40 plus the solder jumpers A0–A5 that are closed (0x40 when missing). */
   address: z.number().int().min(0x40).max(0x7f).optional(),
+  /** A bench instrument (a supply, a multimeter): its plug, power button, knobs or dial, as the learner set them. */
+  instrument: InstrumentSchema.optional(),
   /** Servo (on its own): where its horn points while no program drives it, 0–180°. */
   angle: z.number().min(0).max(180).optional(),
   /** Servo arm: the parts fitted so far, in building order. Missing: the whole arm, built. */
@@ -721,10 +778,16 @@ export function nearestBoardColumn(layout: CircuitLayout, board: BoardDefinition
   return best;
 }
 
+/** Is the board on the robot car's deck (there is a car, and the board has not been taken off it)? */
+export function boardOnCar(layout: CircuitLayout): boolean {
+  const car = layout.parts.find((p) => p.kind === 'chassis');
+  return !!car && !car.boardOff;
+}
+
 /** Where the board is for this layout: on the table, on the robot car's deck, or plugged into the breadboard. */
 export function boardPlacement(layout: CircuitLayout, board?: BoardDefinition): BoardPlacement {
   const car = layout.parts.find((p) => p.kind === 'chassis');
-  if (car) return car.fourWheel ? ON_CHASSIS_4WD : ON_CHASSIS;
+  if (car && !car.boardOff) return car.fourWheel ? ON_CHASSIS_4WD : ON_CHASSIS;
   const holes = board ? boardHoles(layout, board) : undefined;
   if (board && holes) {
     // Its pins' middle over the middle of the holes they are in, turned with the breadboard.
@@ -1140,7 +1203,7 @@ export function analyseLayout(layout: CircuitLayout, board: BoardDefinition): La
     }
     const n = (customCounts.get(def.id) ?? 0) + 1;
     customCounts.set(def.id, n);
-    parts.push(...customCircuitParts(def, f.id, n > 1 ? `${def.name} ${n}` : def.name, (pin) => kitNode(fixtureConn(f.id, pin))));
+    parts.push(...customCircuitParts(def, f.id, n > 1 ? `${def.name} ${n}` : def.name, (pin) => kitNode(fixtureConn(f.id, pin)), f.instrument));
   }
   // The servo arms: each servo's lead in a board pin or a channel of the first PCA9685 (its power then from V+).
   for (const f of layout.fixtures ?? []) {

@@ -7,7 +7,7 @@
  *
  * Needs the web app's dev server: npx vite --config packages/app/vite.web.config.ts --port 5199
  * Run:  CHROME=/usr/bin/google-chrome node scripts/workbench-builtin-thumbs.mjs [http://localhost:5199/]
- * (ONLY=led,battery makes just those.)
+ * (ONLY=led,battery makes just those; ONLY=breadboard the two breadboards.)
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -40,7 +40,7 @@ async function freshBench() {
   await page.getByRole('button', { name: 'Workbench', exact: true }).click();
   await page.waitForFunction(() => !!globalThis.__tariroBench, null, { timeout: 30_000 });
   // A new project's bench may start empty: parts in the breadboard need one.
-  await page.getByTestId('bench-breadboard-size').selectOption('half');
+  if ((await page.getByTestId('bench-breadboard-half').getAttribute('aria-pressed')) !== 'true') await page.getByTestId('bench-breadboard-half').click();
 }
 
 /** Add a part with its parts-list button; returns the new part's id (or kit id). */
@@ -89,5 +89,13 @@ for (const [testId, file] of [...PARTS.map((k) => [k, k]), ...CARS, ...KITS].fil
     return (l?.parts ?? []).filter((p) => p.kind !== 'dc-motor').length + (l?.fixtures ?? []).length;
   });
   if (left) throw new Error(`${testId} was not taken off the bench`);
+}
+// The breadboards, each size on its own (nothing on it).
+if (!only || only.includes('breadboard')) {
+  for (const size of ['half', 'full']) {
+    if ((await page.getByTestId(`bench-breadboard-${size}`).getAttribute('aria-pressed')) !== 'true') await page.getByTestId(`bench-breadboard-${size}`).click();
+    await page.waitForTimeout(800);
+    await shoot('breadboard', `builtin-breadboard-${size}.png`);
+  }
 }
 await browser.close();

@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   Box,
   Cable,
@@ -59,6 +59,13 @@ import {
   DEFAULT_ARM_JOINTS,
   PCA_ARM_JOINTS,
   ARM_PARTS,
+  boardOnCar,
+  CAR_PART_HOW,
+  CAR_PART_NAMES,
+  carFitted,
+  carMissing,
+  carSteps,
+  type CarPart,
   ARM_PART_NAMES,
   ARM_PART_NEEDS,
   ARM_PART_STEPS,
@@ -80,6 +87,7 @@ import {
   CAR_MOUNTS,
   partsSize,
   type CustomPart,
+  type InstrumentSettings,
   fixtureConn,
   parseFixtureConn,
   leadPin,
@@ -145,6 +153,9 @@ import PartCreator from '../parts/PartCreator';
 import { listParts, onLibraryChange, type LibraryEntry } from '../parts/partLibrary';
 import { builtinThumb, CATALOGUE, catalogueDef, catalogueThumb, type CatalogueEntry } from './catalogue';
 import { PartsDrawer, type PartTile } from './PartsDrawer';
+import { boardPicture } from '../hardware/BoardButton';
+import { BEEP_HZ, benchSound, BUZZER_HZ } from './buzzerSound';
+import { InstrumentControls } from './InstrumentControls';
 
 interface Props {
   board: BoardDefinition;
@@ -205,8 +216,10 @@ const OBSTACLE_KINDS: Array<[Obstacle['kind'], IconType, string]> = [
   ['can', Square, 'Can'],
   ['barrier', SquareDot, 'Barrier'],
 ];
+/** Catalogue models that are also boards in the board list (shown once, as the board). */
+const BOARD_MODELS = new Set(['nodemcu', 'esp32-devkit', 'esp32-s3-mini', 'xiao-c3', 'esp32-cam']);
 /** The parts list's sections, in the order a learner scans them. */
-const DRAWER_ORDER = ['Basics', 'Sensors', 'Displays', 'Motion', 'Switching', 'Robot cars', 'Boards', 'Power & tools', 'Kits'];
+const DRAWER_ORDER = ['Boards', 'Breadboards', 'Basics', 'Sensors', 'Displays', 'Motion', 'Switching', 'Robot cars', 'Power & tools', 'Kits'];
 /** Catalogue parts that come in colours: one tile each, with a swatch per colour (key prefix → the tile's name). */
 const FAMILIES: Array<{ prefix: string; name: string; colours: Record<string, [string, string]> }> = [
   {
@@ -543,6 +556,11 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
             const l = live.current.layout;
             update({ ...l, breadboardAt: at });
           },
+          moveCar: (at) => {
+            const l = live.current.layout;
+            update({ ...l, parts: l.parts.map((p) => (p.kind === 'chassis' ? { ...p, home: at } : p)) });
+            setNotice('Robot car put down here. It starts from here when the program runs; Put the car back brings it here.');
+          },
           updateWire: (id, patch) => {
             const l = live.current.layout;
             update({
@@ -570,6 +588,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
         legMarkers: () => scene.current?.legMarkerHoles(),
         partLegs: () => scene.current?.partLegHoles(),
         screenOfBreadboard: () => scene.current?.screenOfBreadboard(),
+        screenOfCar: () => scene.current?.screenOfCar(),
         screenOfWire: (id: string) => scene.current?.screenOfWire(id),
         layout: () => scene.current?.currentLayout(),
         armGrasp: (id: string) => scene.current?.armGrasp(id),
@@ -658,6 +677,13 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
   useEffect(() => scene.current?.setXray(xray), [xray]);
   useEffect(() => scene.current?.setRoomLight(layout?.room?.light ?? 1), [layout?.room?.light]);
   useEffect(() => scene.current?.setSimulation(sim.state, sim.running));
+  // A buzzer that is sounding is heard (an active buzzer: one note whenever it has power).
+  const buzzing = sim.running && sim.sim.circuit.parts.some((p) => p.kind === 'buzzer' && (sim.state.parts[p.id]?.level ?? 0) > 0);
+  // A multimeter on continuity beeps while its leads see under about 50 Ω, as a real one does.
+  const beeping = sim.sim.circuit.parts.some((p) => p.kind === 'meter' && p.dial === 'cont' && (sim.state.parts[p.id]?.ohms ?? Infinity) < 50);
+  useEffect(() => benchSound.set('buzzer', buzzing ? BUZZER_HZ : undefined), [buzzing]);
+  useEffect(() => benchSound.set('continuity', beeping ? BEEP_HZ : undefined), [beeping]);
+  useEffect(() => () => benchSound.stopAll(), []);
 
   // A project opened (or a board chosen in the toolbar) with the board on the breadboard: move it aside,
   // as part of what was opened, so undo does not bring the overlap back.
@@ -1064,6 +1090,29 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
     setCreator(null);
     setNotice(`${def.name} on the bench is now version ${def.version}.${wires.length < l.wires.length ? ' Wires to pins it no longer has came off.' : ''}`);
   };
+  /** Fit a part to the robot car (it needs what holds it: a wheel its motor), or take it off again (with what it holds). */
+  const toggleCarPart = (part: CarPart) => {
+    if (!carPart) return;
+    const have = carFitted(carPart);
+    const needs = (x: CarPart): CarPart | undefined =>
+      x === 'chassis' ? undefined : x === 'wheel-left' ? 'motor-left' : x === 'wheel-right' ? 'motor-right' : x.startsWith('wheel-') ? 'motors' : 'chassis';
+    if (have.includes(part)) {
+      // Off with everything that hangs on it.
+      const off = new Set<CarPart>([part]);
+      for (let grew = true; grew; ) {
+        grew = false;
+        for (const x of have) if (!off.has(x) && off.has(needs(x)!)) grew = !!off.add(x);
+      }
+      patchPart(carPart.id, { fitted: have.filter((x) => !off.has(x)) });
+      return setNotice(`${[...off].map((x) => CAR_PART_NAMES[x]).join(', ')} taken off the robot car.`);
+    }
+    const first = needs(part);
+    if (first && !have.includes(first)) return setNotice(`Fit the ${CAR_PART_NAMES[first].toLowerCase()} first: the ${CAR_PART_NAMES[part].toLowerCase()} goes on it.`);
+    const next = carSteps(carPart.fourWheel).filter((x) => x === part || have.includes(x));
+    patchPart(carPart.id, { fitted: next });
+    setSelected(carPart.id);
+    setNotice(`${CAR_PART_NAMES[part]}: ${CAR_PART_HOW[part]}${carMissing({ ...carPart, fitted: next }).length ? '' : ' The car is built: it can drive.'}`);
+  };
   const addPart = (kind: PlaceableKind, sensors = false, fourWheel = false) => {
     if (kind === 'chassis') {
       const existing = layout.parts.find((p) => p.kind === 'chassis');
@@ -1085,25 +1134,18 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
       const fitted = sensors ? carSensorPins(board) : undefined;
       update({
         ...layout,
-        parts: [...layout.parts, { id, kind, row: 0, col: 1, rotation: 0, ...(fitted ?? {}), ...(fourWheel ? { fourWheel: true } : {}) }, ...motors],
+        // Built from the ground up, as a real kit is: it starts as the bare chassis.
+        parts: [...layout.parts, { id, kind, row: 0, col: 1, rotation: 0, fitted: ['chassis' as const], ...(fitted ?? {}), ...(fourWheel ? { fourWheel: true } : {}) }, ...motors],
       });
       setSelected(id);
       setMode({ kind: 'select' });
-      if (sensors)
-        return setNotice(
-          fitted?.encoders && fitted.sonar
-            ? `Robot car with sensors added: wheel encoders on pins ${fitted.encoders.left} (left) and ${fitted.encoders.right} (right), the ultrasonic sensor's TRIG on pin ${fitted.sonar.trig} and ECHO on pin ${fitted.sonar.echo}. A wall stands 50 cm ahead of it.`
-            : 'Robot car added. This board does not have the pins for its encoders and ultrasonic sensor: choose them in its settings.',
-        );
-      setNotice(
-        !boardShown
-          ? `${fourWheel ? '4WD robot car' : 'Robot car'} added. Put a board on it (Board, in the list) to wire its motors.`
-          : motorTerminals(board).length
-            ? fourWheel
-              ? `4WD robot car added: the board is on its top plate, the two left motors are wired to Motor A (pins ${driverPins('A')}) and the two right ones to Motor B (pins ${driverPins('B')}).`
-              : `Robot car added: the board is on its deck, the left motor is wired to Motor A (pins ${driverPins('A')}) and the right one to Motor B (pins ${driverPins('B')}).`
-            : 'Robot car added, with the board on its deck. This board has no motor terminals: wire the motors through a motor driver.',
-      );
+      const sensing =
+        sensors && fitted?.encoders && fitted.sonar
+          ? ` It has wheel encoders on pins ${fitted.encoders.left} (left) and ${fitted.encoders.right} (right), and the ultrasonic sensor's TRIG on pin ${fitted.sonar.trig} and ECHO on pin ${fitted.sonar.echo}; a wall stands 50 cm ahead of it.`
+          : sensors
+            ? ' This board does not have the pins for its encoders and ultrasonic sensor: choose them in its settings.'
+            : '';
+      setNotice(`${fourWheel ? '4WD robot car' : 'Robot car'}: the bare chassis is on the bench. Build it from Build the robot car in the parts list: ${carSteps(fourWheel).slice(1).map((x) => CAR_PART_NAMES[x].toLowerCase()).join(', ')}.${sensing}`);
       return;
     }
     // On a board with motor terminals a motor goes there first, as on the real robot.
@@ -1237,6 +1279,10 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
   // The layout's own checks, then what the simulator finds while it runs (a servo with no power, too much current).
   const benchProblems = [
     ...(sim.source === 'bench' ? sim.problems : sim.problems.filter((p) => p.severity === 'error' && !p.partId)),
+    // A robot car still being built cannot drive: say what it still needs.
+    ...(carPart && carMissing(carPart).length
+      ? [{ message: `The robot car is not finished: fit its ${carMissing(carPart).map((x) => CAR_PART_NAMES[x].toLowerCase()).join(', ')} (Build the robot car, in the parts list). It cannot drive until then.`, severity: 'warning' as const, partId: carPart.id }]
+      : []),
     ...(sim.running && sim.source === 'bench' ? sim.state.problems.map((message) => ({ message, severity: 'warning' as const })) : []),
     // A gripper servo told to close past where the jaws meet presses them together: a real one strains and gets hot.
     ...(sim.running && sim.source === 'bench'
@@ -1251,6 +1297,41 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
 
   // The parts list: every part as a tile with its picture, in the sections of DRAWER_ORDER.
   const partTiles: PartTile[] = [
+    // Every board in one section: the one on the bench is pressed; tapping it again puts it away.
+    ...boards.map((b): PartTile => {
+      const on = boardShown && b.id === board.id;
+      const name = b.name.replace(/\s*\(.*\)$/, '').replace(/^Arduino\s+/, '').replace(/\s+2560$/, '');
+      return {
+        key: `board-${b.id}`,
+        name,
+        group: 'Boards',
+        keywords: ['board', 'microcontroller', b.vendor, b.name, b.family],
+        pic: boardPicture(b.id),
+        Icon: CircuitBoard,
+        testId: `bench-board-${b.id}`,
+        disabled: false,
+        active: on,
+        tip: on ? `Take the ${name} off the bench` : `Put the ${name} on the bench (your program is then for this board)`,
+        onAdd: () => (on || b.id === board.id ? toggleBoard() : chooseBoard(b.id)),
+      };
+    }),
+    ...(['half', 'full'] as const).map((size): PartTile => {
+      const on = breadboardShown && (layout.breadboardSize ?? 'half') === size;
+      const name = size === 'half' ? 'Breadboard 400 holes' : 'Breadboard 830 holes';
+      return {
+        key: `breadboard-${size}`,
+        name,
+        group: 'Breadboards',
+        keywords: ['breadboard', size, size === 'half' ? 'half size 400' : 'full size 830'],
+        pic: builtinThumb(`breadboard-${size}`),
+        Icon: SquareDot,
+        testId: `bench-breadboard-${size}`,
+        disabled: false,
+        active: on,
+        tip: on ? 'Put the breadboard away' : `Put a ${size === 'half' ? 'half-size (30 columns)' : 'full-size (63 columns)'} breadboard on the bench`,
+        onAdd: () => (on ? toggleBreadboard() : breadboardShown ? setBreadboardSize(size) : size === (layout.breadboardSize ?? 'half') ? toggleBreadboard() : setBreadboardSize(size)),
+      };
+    }),
     ...PALETTE_GROUPS.flatMap(([group, items]) =>
       items.map(([kind, Icon, name]): PartTile => {
         const noBoard = kind !== 'servo' && !breadboardShown && needsBreadboard(kind);
@@ -1271,7 +1352,8 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
     { key: 'chassis', name: 'Robot car', group: 'Robot cars', keywords: ['2wd', 'chassis', 'robot'], pic: builtinThumb('chassis'), Icon: Bot, testId: 'bench-add-chassis', disabled: false, tip: 'Add a robot car chassis: the board goes on its deck, with two motors', onAdd: () => addPart('chassis') },
     { key: 'sensor-car', name: 'Robot car with sensors', group: 'Robot cars', keywords: ['2wd', 'chassis', 'encoder', 'ultrasonic'], pic: builtinThumb('chassis-sensors'), Icon: Radar, testId: 'bench-add-sensor-car', disabled: false, tip: 'Add a robot car with wheel encoders and an ultrasonic sensor on its front, and a wall in front of it', onAdd: () => addPart('chassis', true) },
     { key: '4wd', name: '4WD robot car', group: 'Robot cars', keywords: ['4wd', 'four wheel', 'four-wheel', 'chassis', 'robot'], pic: builtinThumb('chassis-4wd'), Icon: Bot, testId: 'bench-add-4wd', disabled: false, tip: 'Add a 4WD robot car: four driven wheels, the left pair on Motor A and the right pair on Motor B', onAdd: () => addPart('chassis', false, true) },
-    ...catalogueTiles((e) => insertCustom(catalogueDef(e))),
+    // Catalogue boards that are programmable boards now are in the Boards section above, as boards.
+    ...catalogueTiles((e) => insertCustom(catalogueDef(e))).filter((t) => !BOARD_MODELS.has(t.key)),
     ...KITS.map(([kind, Icon, name]): PartTile => ({ key: `kit-${kind}`, name: kind === 'servo-arm' ? 'Servo arm (built)' : name, group: 'Kits', pic: builtinThumb(`kit-${kind}`), Icon, testId: `bench-add-kit-${kind}`, disabled: false, tip: KIT_TIPS[kind], onAdd: () => addFixture(kind) })),
   ];
 
@@ -1293,59 +1375,6 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
             <X className="icon sm" />
           </button>
         </span>
-        <div className="bench-picks">
-        <label className="bench-pick">
-          <span className="bench-pick-label">
-            <CircuitBoard className="icon" aria-hidden="true" />
-            Board
-          </span>
-          <select
-            value={boardShown ? board.id : ''}
-            onChange={(e) => {
-              const id = e.target.value;
-              if (!id) return boardShown && toggleBoard();
-              if (id === board.id) return !boardShown && toggleBoard();
-              chooseBoard(id);
-            }}
-            disabled={sim.running}
-            aria-label="Board on the bench"
-            data-tip="Which board is on the bench (your program is for this board)"
-            data-testid="bench-board-choice"
-            data-board={board.id}
-          >
-            <option value="">None</option>
-            {boards.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name.replace(/\s*\(.*\)$/, '').replace(/^Arduino\s+/, '').replace(/\s+Robotics$/, '').replace(/\s+2560$/, '')}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="bench-pick">
-          <span className="bench-pick-label">
-            <SquareDot className="icon" aria-hidden="true" />
-            Breadboard
-          </span>
-          <select
-            value={breadboardShown ? (layout.breadboardSize ?? 'half') : ''}
-            onChange={(e) => {
-              const size = e.target.value as '' | 'half' | 'full';
-              if (!size) return breadboardShown && toggleBreadboard();
-              if (!breadboardShown && size === (layout.breadboardSize ?? 'half')) return toggleBreadboard();
-              setBreadboardSize(size);
-            }}
-            disabled={sim.running}
-            aria-label="Breadboard on the bench"
-            data-tip="Half size (400 holes) or full size (830 holes)"
-            data-testid="bench-breadboard-size"
-            data-size={layout.breadboardSize ?? 'half'}
-          >
-            <option value="">None</option>
-            <option value="half">400 holes</option>
-            <option value="full">830 holes</option>
-          </select>
-        </label>
-        </div>
         <input
           type="search"
           className="bench-search"
@@ -1357,6 +1386,43 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
           data-testid="bench-part-search"
         />
         <PartsDrawer tiles={partTiles} groups={DRAWER_ORDER} query={partQuery} disabledAll={sim.running} />
+        {!searching && carPart && (
+          <>
+            <span className="bench-heading">Build the robot car</span>
+            {carSteps(carPart.fourWheel).map((part, i) => {
+              const fitted = carFitted(carPart).includes(part);
+              return (
+                <button
+                  key={part}
+                  type="button"
+                  className={`bench-tool${fitted ? ' active' : ''}`}
+                  onClick={() => toggleCarPart(part)}
+                  disabled={sim.running}
+                  aria-pressed={fitted}
+                  data-tip={fitted ? `Take the ${CAR_PART_NAMES[part].toLowerCase()} off` : CAR_PART_HOW[part]}
+                  data-testid={`bench-car-part-${part}`}
+                >
+                  {part.startsWith('wheel') ? <CircleDot className="icon" aria-hidden="true" /> : part.startsWith('motor') ? <Cog className="icon" aria-hidden="true" /> : part === 'battery' ? <Zap className="icon" aria-hidden="true" /> : <Bot className="icon" aria-hidden="true" />}
+                  <span>{CAR_PART_NAMES[part]}</span>
+                  {fitted ? <Check className="icon bench-fitted" aria-label="fitted" /> : <span className="bench-step">{i + 1}</span>}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              className={`bench-tool${boardShown && boardOnCar(layout) ? ' active' : ''}`}
+              onClick={() => (boardShown ? patchPart(carPart.id, { boardOff: carPart.boardOff ? undefined : true }) : toggleBoard())}
+              disabled={sim.running}
+              aria-pressed={boardShown && boardOnCar(layout)}
+              data-tip={!boardShown ? 'Put the board on the car (the one chosen in Boards)' : boardOnCar(layout) ? 'Take the board off the car, onto the table' : 'Put the board back on the car’s deck'}
+              data-testid="bench-car-board"
+            >
+              <CircuitBoard className="icon" aria-hidden="true" />
+              <span>Board on the car</span>
+              {boardShown && boardOnCar(layout) ? <Check className="icon bench-fitted" aria-label="on the car" /> : <span className="bench-step">{carSteps(carPart.fourWheel).length + 1}</span>}
+            </button>
+          </>
+        )}
         {!searching && (
         <>
         <span className="bench-heading">Build the Servo Mini Arm</span>
@@ -1919,6 +1985,8 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
                 def={customPartOf(layout, fixture)!}
                 id={fixture.id}
                 sim={sim}
+                instrument={fixture.instrument}
+                onInstrument={(next) => patchFixture(fixture.id, { instrument: next })}
                 onEdit={() => setCreator({ initial: customPartOf(layout, fixture)!, editing: true })}
                 newer={library.find((e) => e.part.id === fixture.part && compareVersions(e.part.version, customPartOf(layout, fixture)!.version) > 0)?.part}
                 onUpdate={updateCustom}
@@ -2364,7 +2432,15 @@ interface FastenProps {
   onUnfasten(): void;
 }
 
-function CustomPartPanel({ def, id, sim, onEdit, newer, onUpdate, plug, fasten, disabled }: { def: CustomPart; id: string; sim: Simulation; onEdit(): void; newer: CustomPart | undefined; onUpdate(def: CustomPart): void; plug: PlugProps | undefined; fasten: FastenProps; disabled: boolean }) {
+function CustomPartPanel({ def, id, sim, onEdit, newer, onUpdate, plug, fasten, disabled, instrument, onInstrument }: { def: CustomPart; id: string; sim: Simulation; onEdit(): void; newer: CustomPart | undefined; onUpdate(def: CustomPart): void; plug: PlugProps | undefined; fasten: FastenProps; disabled: boolean; instrument: InstrumentSettings | undefined; onInstrument(next: InstrumentSettings): void }) {
+  const model = def.behaviour.model;
+  if (model === 'bench-supply' || model === 'meter')
+    return (
+      <fieldset className="bench-joint" data-testid="bench-custom">
+        <legend>{model === 'meter' ? 'Multimeter' : 'Bench power supply · 0–30 V, 0–5 A'}</legend>
+        <InstrumentControls model={model} settings={instrument} reading={sim.state.parts[id]} onChange={onInstrument} />
+      </fieldset>
+    );
   const control = customControl(def);
   const input = sim.state.parts[id]?.input ?? (control === 'detect' ? 1 : control === 'level' ? 0.5 : 0);
   const what = 'what' in def.behaviour && def.behaviour.what ? def.behaviour.what : undefined;

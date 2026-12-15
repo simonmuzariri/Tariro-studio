@@ -176,7 +176,23 @@ export type Part =
   /** A DHT11 temperature and humidity sensor: DATA (with its pull-up) answers the program's reads. */
   | (Base & { kind: 'dht'; vcc: string; data: string; gnd: string })
   /** A 0.96" SSD1306 OLED on I²C (0x3C): shows what the program writes. */
-  | (Base & { kind: 'oled'; vcc: string; gnd: string; sda: string; scl: string });
+  | (Base & { kind: 'oled'; vcc: string; gnd: string; sda: string; scl: string })
+  /**
+   * A bench power supply (CV/CC): while `on`, + is `volts` above − until the load draws `amps`, then it
+   * holds `amps` and the voltage falls (CC). + and − float; GND is the case's earth.
+   */
+  | (Base & { kind: 'bench-supply'; pos: string; neg: string; gnd: string; volts: number; amps: number; on: boolean })
+  /** A multimeter on the bench: what its dial is set to decides what it does between its jacks. */
+  | (Base & { kind: 'meter'; a: string; com: string; vohm: string; dial: MeterDial });
+
+/** A multimeter's dial positions (as on the bench's meter, from OFF clockwise). */
+export const METER_DIALS = ['off', 'acv', 'dcv', 'mv', 'ohm', 'cont', 'diode', 'aca', 'dca'] as const;
+export type MeterDial = (typeof METER_DIALS)[number];
+/** A bench supply's output resistance (its leads and sense), ohms. */
+const SUPPLY_OHMS = 0.02;
+/** A meter on a volts range: 10 MΩ between V/Ω and COM. On an amps range: its 50 mΩ shunt between A and COM. */
+const METER_V_OHMS = 10e6;
+const METER_SHUNT_OHMS = 0.05;
 
 export interface Circuit {
   parts: Part[];
@@ -217,6 +233,10 @@ export interface PartState {
   burnt?: boolean;
   /** With Safety mode off: a battery short-circuited, getting hot. */
   hot?: boolean;
+  /** Bench supply: holding its current limit (CC) instead of its voltage (CV). */
+  cc?: boolean;
+  /** Multimeter on Ω, continuity or diode: what it measures between its jacks, ohms (Infinity: open, "OL"). */
+  ohms?: number;
   problem?: string;
 }
 
@@ -405,6 +425,8 @@ export class CircuitSimulator implements LiveBoard {
   /** Steppers: where each has turned to (steps), and what was on its inputs last (to see the next step). */
   private readonly stepperAt = new Map<string, { steps: number; last: number | undefined }>();
   /** Each OLED's text (it keeps it until cleared or powered off). */
+  /** A bench supply in CC: the voltage it gives to hold its current limit (missing: its set voltage). */
+  private readonly supplyOut = new Map<string, number>();
   private readonly oleds = new Map<string, Array<{ text: string; x: number; y: number; size: number }>>();
   /** Milliseconds, for things that change with time (a slotted disc turning). The simulation sets it to its own clock. */
   clock: () => number = () => Date.now();
@@ -434,6 +456,19 @@ export class CircuitSimulator implements LiveBoard {
     for (const p of circuit.parts) if (p.kind === 'colour-sensor') this.colours.set(p.id, SAMPLE_COLOURS['white']!);
     this.logic = boardLogic(board);
     this.state = this.compute();
+  }
+
+  /**
+   * Turn a bench supply's knobs, press its power button or pull its plug, or turn a meter's dial, while
+   * the circuit runs (the circuit is not rebuilt, so a running program carries on).
+   */
+  setInstrument(partId: string, settings: { volts?: number; amps?: number; on?: boolean; dial?: MeterDial }): void {
+    const p = this.circuit.parts.find((q) => q.id === partId);
+    if (!p || (p.kind !== 'bench-supply' && p.kind !== 'meter')) return;
+    const before = JSON.stringify(p);
+    if (p.kind === 'bench-supply') Object.assign(p, { volts: settings.volts ?? p.volts, amps: settings.amps ?? p.amps, on: settings.on ?? p.on });
+    else if (settings.dial) p.dial = settings.dial;
+    if (JSON.stringify(p) !== before) this.update();
   }
 
   /** Called with the new state whenever the circuit changes. */
@@ -842,6 +877,18 @@ export class CircuitSimulator implements LiveBoard {
         case 'oled':
           els.push({ type: 'R', id: p.id, a: p.vcc, b: p.gnd, ohms: MODULE.oled.ohms });
           break;
+        case 'bench-supply':
+          // Its output floats, as a real bench supply's does: only what is wired to it sees it.
+          els.push({ type: 'R', id: `${p.id}:float`, a: p.neg, b: GROUND, ohms: 100e6 });
+          els.push({ type: 'R', id: `${p.id}:earth`, a: p.gnd, b: GROUND, ohms: 100e6 });
+          if (!powered || !p.on) break;
+          els.push({ type: 'V', id: `${p.id}:cell`, pos: `${p.id}:src`, neg: p.neg, volts: this.supplyOut.get(p.id) ?? p.volts });
+          els.push({ type: 'R', id: p.id, a: `${p.id}:src`, b: p.pos, ohms: SUPPLY_OHMS });
+          break;
+        case 'meter':
+          if (p.dial === 'dcv' || p.dial === 'acv' || p.dial === 'mv') els.push({ type: 'R', id: p.id, a: p.vohm, b: p.com, ohms: METER_V_OHMS });
+          else if (p.dial === 'dca' || p.dial === 'aca') els.push({ type: 'R', id: p.id, a: p.a, b: p.com, ohms: METER_SHUNT_OHMS });
+          break;
         case 'motor':
           els.push({ type: 'R', id: `${p.id}:dir`, a: p.direction, b: GROUND, ohms: 100_000 });
           els.push({ type: 'R', id: `${p.id}:speed`, a: p.speed, b: GROUND, ohms: 100_000 });
@@ -1033,6 +1080,17 @@ export class CircuitSimulator implements LiveBoard {
    * used. A small test voltage (0.3 V) is applied, so LEDs read as open, as they do on most
    * meters. Infinity means no path ("OL" on a meter).
    */
+  /**
+   * A meter's diode test: the voltage across a and b while it pushes about 1 mA from a to b (a 3 V
+   * source behind 2.2 kΩ), with the power off. An LED or diode the right way reads its forward
+   * voltage; open reads about 3 V ("OL" on a meter).
+   */
+  measureDiode(a: string, b: string): number {
+    if (a === b) return 0;
+    const sol = solve([...this.partElements(false), { type: 'V', id: 'diode-test', pos: 'diode-test:src', neg: b, volts: 3 }, { type: 'R', id: 'diode-test:r', a: 'diode-test:src', b: a, ohms: 2200 }], b);
+    return (sol.volts[a] ?? 0) - (sol.volts[b] ?? 0);
+  }
+
   measureResistance(a: string, b: string): number {
     if (a === b) return 0;
     const TEST = 0.3;
@@ -1069,6 +1127,27 @@ export class CircuitSimulator implements LiveBoard {
             changed = true;
           }
         }
+      if (!changed) break;
+      sol = solve([...els, ...this.partElements(true)]);
+      this.lastVolts = sol.volts;
+    }
+    // A bench supply whose load draws more than its current limit holds the limit (CC): its voltage falls
+    // to what the load takes at that current. Each solve starts from the set voltage (CV).
+    const supplies = this.circuit.parts.filter((q): q is Extract<Part, { kind: 'bench-supply' }> => q.kind === 'bench-supply' && q.on && !q.fault);
+    this.supplyOut.clear();
+    for (let round = 0; round < 6 && supplies.length; round++) {
+      let changed = false;
+      for (const q of supplies) {
+        const amps = Math.abs(sol.amps[q.id] ?? 0);
+        if (amps <= q.amps * 1.002) continue;
+        const out = (sol.volts[q.pos] ?? 0) - (sol.volts[q.neg] ?? 0);
+        const load = Math.max(out / amps, 0);
+        const now = this.supplyOut.get(q.id) ?? q.volts;
+        const next = Math.min(Math.max(q.amps * (load + SUPPLY_OHMS), 0), q.volts);
+        if (Math.abs(next - now) < 1e-4) continue;
+        this.supplyOut.set(q.id, next);
+        changed = true;
+      }
       if (!changed) break;
       sol = solve([...els, ...this.partElements(true)]);
       this.lastVolts = sol.volts;
@@ -1268,6 +1347,27 @@ export class CircuitSimulator implements LiveBoard {
         case 'dht':
           s = { volts: v(p.vcc) - v(p.gnd), milliamps: mA(p.id), level: this.moduleOn.get(p.id) ? 1 : 0, input: this.inputs.get(p.id) ?? 0.5, amount: dhtTemperature(this.inputs.get(p.id) ?? 0.5) };
           break;
+        case 'bench-supply': {
+          const amps = mA(p.id);
+          s = { volts: p.on ? v(p.pos) - v(p.neg) : 0, milliamps: p.on ? amps : 0, level: p.on ? 1 : 0, cc: p.on && this.supplyOut.has(p.id) };
+          break;
+        }
+        case 'meter': {
+          s = { volts: v(p.vohm) - v(p.com), milliamps: 0, level: p.dial === 'off' ? 0 : 1 };
+          if (p.dial === 'acv' || p.dial === 'aca') s.volts = 0;
+          if (p.dial === 'dca' || p.dial === 'aca') {
+            s.milliamps = p.dial === 'dca' ? mA(p.id) : 0;
+            s.volts = 0;
+            // On an amps range the meter is a wire: across a supply it shorts it and its fuse blows.
+            if (Math.abs(mA(p.id)) > 10_000) s.problem = `${p.label}: on A the meter is almost a wire (50 mΩ). Across a supply it shorts it and blows its fuse. To measure current, put the meter in the circuit's path (in series), with the red lead in A.`;
+          }
+          if (p.dial === 'ohm' || p.dial === 'cont') s.ohms = this.measureResistance(p.vohm, p.com);
+          if (p.dial === 'diode') s.volts = this.measureDiode(p.vohm, p.com);
+          // Ohms with the circuit powered read wrongly on a real meter (and can harm it).
+          if ((p.dial === 'ohm' || p.dial === 'cont' || p.dial === 'diode') && Math.abs(v(p.vohm) - v(p.com)) > 0.05)
+            s.problem = `${p.label}: there is a voltage between its leads. Measure resistance with the power off: a real meter reads wrongly, and can be damaged.`;
+          break;
+        }
         case 'oled': {
           const across = v(p.vcc) - v(p.gnd);
           if (!this.moduleOn.get(p.id)) this.oleds.delete(p.id);

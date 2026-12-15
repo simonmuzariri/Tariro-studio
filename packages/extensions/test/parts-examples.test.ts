@@ -260,6 +260,9 @@ describe('the parts examples work in the simulator', { timeout: 60_000 }, () => 
     const { samples } = await simulate('part-multimeter', 4000);
     expect(between(samples, 100, 1900).every((s) => lit(s, 'led'))).toBe(true);
     expect(between(samples, 2100, 3900).every((s) => !lit(s, 'led'))).toBe(true);
+    // On DC volts the meter reads the LED's forward voltage while it is lit, and 0 V while it is off.
+    expect(between(samples, 100, 1900).every((s) => Math.abs((s.state.parts['meter']?.volts ?? 0) - 2) < 0.4)).toBe(true);
+    expect(between(samples, 2100, 3900).every((s) => Math.abs(s.state.parts['meter']?.volts ?? 1) < 0.05)).toBe(true);
   });
 
   it.each(['board-esp32-devkit-v1', 'board-esp8266-nodemcu', 'board-esp32-s3-supermini', 'board-xiao-esp32c3', 'board-esp32-cam', 'part-esp-boards'])('%s: blinks', async (name) => {

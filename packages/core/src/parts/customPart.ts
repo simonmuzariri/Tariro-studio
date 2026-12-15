@@ -12,7 +12,7 @@
  * on the table (as the bench's other kits).
  */
 import { z } from 'zod';
-import type { LedColour, Part } from '../sim/circuit.js';
+import { METER_DIALS, type LedColour, type Part } from '../sim/circuit.js';
 
 export const PART_FORMAT = 'tariro-part';
 /** The version of this file format. A part saved by a newer app is refused with a clear message. */
@@ -195,6 +195,14 @@ export const BehaviourSchema = z.discriminatedUnion('model', [
   z.object({ model: z.literal('dht'), vcc: PinRef, data: PinRef, gnd: PinRef }),
   /** An SSD1306 OLED on I²C. */
   z.object({ model: z.literal('oled'), vcc: PinRef, gnd: PinRef, sda: PinRef, scl: PinRef }),
+  /**
+   * A bench power supply: + and − float (GND is mains earth). It gives the voltage its knobs set until the
+   * load draws the current limit its knobs set, then holds that current (CV, then CC). Only while it is
+   * plugged in and switched on (the fixture's `instrument`).
+   */
+  z.object({ model: z.literal('bench-supply'), pos: PinRef, neg: PinRef, gnd: PinRef }),
+  /** A multimeter: the dial (the fixture's `instrument`) says what it measures between its jacks. */
+  z.object({ model: z.literal('meter'), a: PinRef, com: PinRef, vohm: PinRef }),
 ]);
 export type PartBehaviour = z.infer<typeof BehaviourSchema>;
 export type BehaviourModel = PartBehaviour['model'];
@@ -216,6 +224,8 @@ export const BEHAVIOUR_NAMES: Record<BehaviourModel, string> = {
   'step-dir': 'Stepper on a STEP/DIR driver',
   dht: 'Temperature and humidity sensor (DHT11)',
   oled: 'OLED display (I²C)',
+  'bench-supply': 'Bench power supply',
+  meter: 'Multimeter',
 };
 /** The pins each behaviour is wired through, with what each one is for. */
 export const BEHAVIOUR_PINS: Record<BehaviourModel, Array<{ key: string; label: string; role: PinRole }>> = {
@@ -305,6 +315,16 @@ export const BEHAVIOUR_PINS: Record<BehaviourModel, Array<{ key: string; label: 
     { key: 'gnd', label: 'GND', role: 'ground' },
     { key: 'sda', label: 'SDA', role: 'i2c-sda' },
     { key: 'scl', label: 'SCL', role: 'i2c-scl' },
+  ],
+  'bench-supply': [
+    { key: 'pos', label: '+ output', role: 'power' },
+    { key: 'neg', label: '− output', role: 'ground' },
+    { key: 'gnd', label: 'GND (earth)', role: 'ground' },
+  ],
+  meter: [
+    { key: 'vohm', label: 'V/Ω jack (red lead)', role: 'signal' },
+    { key: 'com', label: 'COM jack (black lead)', role: 'ground' },
+    { key: 'a', label: 'A jack (red lead, for current)', role: 'signal' },
   ],
 };
 
@@ -754,7 +774,7 @@ function fnv1a(s: string): string {
  * The circuit parts a custom part on the bench becomes: its behaviour's model, wired to the nets its
  * pins are on (`nodeOf(pinId)`). A part with no electronics adds nothing.
  */
-export function customCircuitParts(def: CustomPart, id: string, label: string, nodeOf: (pin: string) => string): Part[] {
+export function customCircuitParts(def: CustomPart, id: string, label: string, nodeOf: (pin: string) => string, inst: InstrumentSettings = {}): Part[] {
   const b = def.behaviour;
   const n = (pin: string) => nodeOf(pin);
   switch (b.model) {
@@ -819,8 +839,29 @@ export function customCircuitParts(def: CustomPart, id: string, label: string, n
       return [{ kind: 'dht', id, label, vcc: n(b.vcc), data: n(b.data), gnd: n(b.gnd) }];
     case 'oled':
       return [{ kind: 'oled', id, label, vcc: n(b.vcc), gnd: n(b.gnd), sda: n(b.sda), scl: n(b.scl) }];
+    case 'bench-supply': {
+      const set = supplySettings(inst);
+      return [{ kind: 'bench-supply', id, label, pos: n(b.pos), neg: n(b.neg), gnd: n(b.gnd), volts: set.volts, amps: set.amps, on: set.plugged && set.on }];
+    }
+    case 'meter':
+      return [{ kind: 'meter', id, label, a: n(b.a), com: n(b.com), vohm: n(b.vohm), dial: inst.dial ?? 'off' }];
   }
 }
+
+/**
+ * What the learner has set on a bench instrument (a fixture's `instrument`): a supply's mains plug,
+ * power button and knobs; a multimeter's dial.
+ */
+export const InstrumentSchema = z.object({
+  plugged: z.boolean().optional(),
+  on: z.boolean().optional(),
+  volts: z.number().min(0).max(30).optional(),
+  amps: z.number().min(0).max(5).optional(),
+  dial: z.enum(METER_DIALS).optional(),
+});
+export type InstrumentSettings = z.infer<typeof InstrumentSchema>;
+/** A bench supply's settings with its defaults: unplugged, off, 5.00 V, 1.000 A (as a new one is set). */
+export const supplySettings = (inst: InstrumentSettings = {}) => ({ plugged: inst.plugged ?? false, on: inst.on ?? false, volts: inst.volts ?? 5, amps: inst.amps ?? 1 });
 
 /** What the learner operates on the bench for this part (as for the built-in parts). */
 export function customControl(def: CustomPart): 'press' | 'toggle' | 'detect' | 'level' | undefined {

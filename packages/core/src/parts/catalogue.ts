@@ -25,8 +25,39 @@ export function catalogueEntry(key: string): CatalogueEntry {
   return e;
 }
 
+/**
+ * Parts that stand up on the bench instead of lying as their model is built: how far each one leans
+ * back from lying face-up, degrees about its width (the multimeter stands on its tilt stand, its
+ * display at the top, facing the learner).
+ */
+const STANDING: Record<string, number> = { multimeter: 70 };
+
 /** A catalogue part as a part of the learner's own kind, ready to put on the bench. */
 export function catalogueDef(e: CatalogueEntry): CustomPart {
+  const tilt = STANDING[e.key];
+  return tilt === undefined ? lyingDef(e) : standUp(lyingDef(e), tilt);
+}
+
+/** The part stood up: its model turned `deg` about its width, resting on the table, its pins turned with it. */
+function standUp(def: CustomPart, deg: number): CustomPart {
+  const [w, h, d] = def.dimensions;
+  const t = (deg * Math.PI) / 180;
+  const [c, s] = [Math.cos(t), Math.sin(t)];
+  const tall = h * c + d * s;
+  const deep = h * s + d * c;
+  const turn = ([x, y, z]: [number, number, number]): [number, number, number] => {
+    const [py, pz] = [y - h / 2, z];
+    return [x, py * c - pz * s + tall / 2, py * s + pz * c].map((v) => Math.round(v * 100) / 100) as [number, number, number];
+  };
+  return {
+    ...def,
+    dimensions: [w, tall, deep],
+    shapes: def.shapes.map((sh) => ({ ...sh, position: [0, tall / 2, 0], rotation: [deg, 0, 0] })),
+    pins: def.pins.map((p) => ({ ...p, position: turn(p.position) })),
+  };
+}
+
+function lyingDef(e: CatalogueEntry): CustomPart {
   const [w, h, d] = e.size;
   const asset: PartAsset = { id: 'model', name: `${CATALOGUE_PREFIX}${e.file}`, mime: 'model/gltf-binary', data: '' };
   const t = '2026-12-14T00:00:00.000Z';

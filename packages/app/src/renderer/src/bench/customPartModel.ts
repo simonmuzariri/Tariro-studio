@@ -7,7 +7,8 @@
  */
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import type { CustomPart, MaterialKind, PartAsset, PartPin, Shape, TextureKind } from '@tariro-studio/core';
+import type { CustomPart, InstrumentSettings, MaterialKind, PartAsset, PartPin, Shape, TextureKind } from '@tariro-studio/core';
+import { instrumentActivity } from './instrumentModels';
 import { catalogueModelUrl } from './catalogue';
 import { loadGlb } from './glb';
 
@@ -17,6 +18,13 @@ export interface PartActivity {
   angle?: number | undefined;
   rgb?: [number, number, number] | undefined;
   oled?: Array<{ text: string; x: number; y: number; size: number }> | undefined;
+  /** Bench instruments: what the simulator measures (output or between the meter's jacks). */
+  volts?: number | undefined;
+  milliamps?: number | undefined;
+  ohms?: number | undefined;
+  cc?: boolean | undefined;
+  /** Bench instruments: the plug, power button, knobs or dial, as the learner set them. */
+  instrument?: InstrumentSettings | undefined;
 }
 
 export interface PartObject {
@@ -338,6 +346,7 @@ const LIGHT: Record<string, number> = { red: 0xff2a1a, yellow: 0xffc400, green: 
  */
 function modelActivity(def: CustomPart, shapes: Map<string, THREE.Object3D>): (state: PartActivity, dt: number) => void {
   const b = def.behaviour;
+  if (b.model === 'bench-supply' || b.model === 'meter') return instrumentActivity(b.model, shapes);
   if (!['light', 'rgb', 'relay', 'motor', 'oled'].includes(b.model)) return () => {};
   const found = new Map<string, THREE.Mesh[]>();
   const nodes = (re: RegExp): THREE.Mesh[] => {

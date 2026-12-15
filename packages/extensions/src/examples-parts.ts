@@ -6,7 +6,7 @@
  * Parts from the catalogue stand on the table and are wired with jumper wires (`fx:<id>:<pin>`);
  * resistors and LEDs go in the breadboard. Pins avoid 0 and 1 (the USB serial port).
  */
-import { catalogueDef, catalogueEntry, type BlockJson, type CircuitLayout, type CustomPart, type Fixture, type PlacedPart, type Wire } from '@tariro-studio/core';
+import { catalogueDef, catalogueEntry, type BlockJson, type CircuitLayout, type CustomPart, type Fixture, type InstrumentSettings, type PlacedPart, type Wire } from '@tariro-studio/core';
 import type { ExampleProject } from './examples.js';
 import { block, forever, n, program, set, t, v, wait, workspace } from './build.js';
 
@@ -60,10 +60,10 @@ class Bench {
     return this;
   }
   /** A catalogue part on the table at x, z (mm, the breadboard's middle at 0, 0; the learner's side +z). Returns its pins. */
-  cat(key: string, id: string, x: number, z: number, turn = 0): (pin: string) => string {
+  cat(key: string, id: string, x: number, z: number, turn = 0, instrument?: InstrumentSettings): (pin: string) => string {
     const def = catalogueDef(catalogueEntry(key));
     if (!this.customParts.some((d) => d.id === def.id)) this.customParts.push(def);
-    this.fixtures.push({ id, kind: 'custom', part: def.id, x, z, turn });
+    this.fixtures.push({ id, kind: 'custom', part: def.id, x, z, turn, ...(instrument ? { instrument } : {}) });
     return (pin) => `fx:${id}:${pin}`;
   }
   kit(f: Fixture): this {
@@ -578,7 +578,8 @@ const relay1 = (() => {
   b.wire(r('VCC'), 'pin:5V', RED);
   b.wire(r('GND'), 'pin:GND', BLACK);
   b.wire(r('S'), 'pin:7', GREEN);
-  const psu = b.cat('bench-psu', 'psu', -200, 40);
+  // The bench supply plugged in, switched on, set to 5.00 V with a 0.500 A current limit.
+  const psu = b.cat('bench-psu', 'psu', -200, 40, 0, { plugged: true, on: true, volts: 5, amps: 0.5 });
   const lamp = b.cat('led-cob', 'lamp', 70, 85);
   const [from, to] = b.resistor(3, 100);
   b.wire(psu('POS'), r('K1_COM'), RED);
@@ -700,7 +701,7 @@ const a4988 = (() => {
   const b = new Bench({ breadboard: false });
   const d = b.cat('a4988', 'driver', 0, 80);
   b.cat('nema17', 'motor', 90, 80);
-  const bat = b.cat('bench-psu', 'psu', -170, 60);
+  const bat = b.cat('bench-psu', 'psu', -170, 60, 0, { plugged: true, on: true, volts: 12, amps: 1.5 });
   b.wire(d('VDD'), 'pin:5V', RED);
   b.wire(d('GND'), 'pin:GND', BLACK);
   b.wire(d('STEP'), 'pin:3', ORANGE);
@@ -712,7 +713,7 @@ const a4988 = (() => {
   return ex({
     name: 'part-a4988-nema17',
     title: 'NEMA 17 stepper on an A4988',
-    description: 'The A4988 driver turns the NEMA 17 one step for each pulse on STEP (pin 3); DIR (pin 4) sets the way. 200 steps is one turn: a turn one way, then back. (Set the bench supply to 12 V for a real motor.)',
+    description: 'The A4988 driver turns the NEMA 17 one step for each pulse on STEP (pin 3); DIR (pin 4) sets the way. 200 steps is one turn: a turn one way, then back. (The bench supply is set to 12 V with a 1.5 A limit, as a real NEMA 17 needs.)',
     boards: UNO,
     extensions: ['basic'],
     layout: b.layout(),
@@ -836,14 +837,14 @@ const rgbBare = (() => {
 const multimeter = (() => {
   const b = new Bench();
   b.led(3, 'green', 'led', 'pin:13');
-  const meter = b.cat('multimeter', 'meter', 110, 70);
+  const meter = b.cat('multimeter', 'meter', 110, 70, 0, { dial: 'dcv' });
   // Its probes on the LED's legs: V/Ω on the long leg, COM on GND.
   b.wire(meter('VOHM'), 'bb:a7', RED);
   b.wire(meter('COM'), 'bb:top-8', BLACK);
   return ex({
     name: 'part-multimeter',
     title: 'Measure an LED with the multimeter',
-    description: 'The LED on pin 13 turns on and off every 2 seconds. The multimeter’s probes are on its long leg and GND: open Instruments to read the voltage (about 2 V while it is lit).',
+    description: 'The LED on pin 13 turns on and off every 2 seconds. The multimeter is on DC volts with its leads on the LED’s long leg and GND: its screen reads about 2 V while the LED is lit, 0 V while it is off. Turn its dial to try the other ranges.',
     boards: UNO,
     extensions: ['basic'],
     layout: b.layout(),

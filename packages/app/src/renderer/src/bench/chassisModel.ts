@@ -9,7 +9,7 @@
  * The left motor is Motor A and the right one Motor B, as on the Tariro robot.
  */
 import * as THREE from 'three';
-import { CHASSIS } from '@tariro-studio/core';
+import { CHASSIS, type CarPart } from '@tariro-studio/core';
 import modelUrl from '@workbench-parts/robot-chassis.glb?url';
 import model4wdUrl from '@workbench-parts/robot-car-4wd.glb?url';
 import { loadGlb } from './glb';
@@ -45,6 +45,50 @@ export interface ChassisView {
   spin(side: Side, speed: number, dt: number): void;
   /** How far a wheel has turned, in turns (positive = rolling forward); for tests. */
   turns(side: Side): number;
+  /** Show only the parts fitted so far (the car being built), or all of them. */
+  setFitted(parts: readonly CarPart[]): void;
+}
+
+/**
+ * Which of the car's parts each piece of a model belongs to: the 2WD model names its pieces in
+ * `extras.label` (left and right by which side of the car they are on); the 4WD model in its node names.
+ */
+function pieceOf2wd(label: string, left: boolean): CarPart | undefined {
+  if (/^(Top deck plate|Left side plate|Right side plate|Front bumper|Rear wall)/.test(label)) return 'chassis';
+  if (/^(DC motor|Gearbox housing|Motor terminals|Output shaft)/.test(label)) return left ? 'motor-left' : 'motor-right';
+  if (/^(Wheel \(|Rubber tire|Wheel rim)/.test(label)) return left ? 'wheel-left' : 'wheel-right';
+  if (/^Ball caster/.test(label)) return 'caster';
+  return undefined;
+}
+function pieceOf4wd(name: string): CarPart | undefined {
+  const wheel = /^wheel_(F|R)(L|R)_/.exec(name);
+  if (wheel) return `wheel-${wheel[1] === 'F' ? 'front' : 'rear'}-${wheel[2] === 'L' ? 'left' : 'right'}` as CarPart;
+  if (/^motor_/.test(name)) return 'motors';
+  if (/^battery_/.test(name)) return 'battery';
+  if (/^(plate_|standoffs|screws|nuts|mount_top_plate)/.test(name)) return 'chassis';
+  return undefined;
+}
+/** Each mesh of a loaded model with the car part it belongs to, so a car being built shows only what is on it. */
+function pieces(root: THREE.Object3D, group: THREE.Group, fourWheel: boolean): Array<[THREE.Object3D, CarPart]> {
+  const out: Array<[THREE.Object3D, CarPart]> = [];
+  root.updateWorldMatrix(true, true);
+  root.traverse((o) => {
+    if (!(o as THREE.Mesh).isMesh) return;
+    let part: CarPart | undefined;
+    if (fourWheel) part = pieceOf4wd(o.name) ?? (o.parent ? pieceOf4wd(o.parent.name) : undefined);
+    else {
+      // The nearest labelled piece it is part of.
+      for (let a: THREE.Object3D | null = o; a && !part; a = a.parent) {
+        const label = a.userData['label'] as string | undefined;
+        if (!label) continue;
+        const centre = new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3());
+        part = pieceOf2wd(label, group.worldToLocal(centre).x < 0);
+        if (!part) break;
+      }
+    }
+    if (part) out.push([o, part]);
+  });
+  return out;
 }
 
 /**
@@ -65,6 +109,11 @@ export function buildChassis(onReady: (root: THREE.Object3D) => void, fourWheel 
   const wheels: Partial<Record<Side, { node: THREE.Object3D; sign: number }>> = {};
   const angle: Record<Side, number> = { A: 0, B: 0 };
   const speeds: Record<Side, number> = { A: 0, B: 0 };
+  let parts: Array<[THREE.Object3D, CarPart]> = [];
+  let showing: readonly CarPart[] | undefined;
+  const show = () => {
+    if (showing) for (const [m, part] of parts) m.visible = showing.includes(part);
+  };
 
   // A straight arrow beside each wheel, pointing the way that motor pushes the car.
   const arrows = {} as Record<Side, { group: THREE.Group; mat: THREE.MeshBasicMaterial }>;
@@ -110,6 +159,8 @@ export function buildChassis(onReady: (root: THREE.Object3D) => void, fourWheel 
         // Rolling forward, the top of a wheel moves forwards (−z), like the car.
         wheels[side] = { node, sign: after.z - before.z < 0 ? 1 : -1 };
       }
+      parts = pieces(copy, group, false);
+      show();
       onReady(copy);
     },
     (e: unknown) => console.warn('The chassis model did not load:', e),
@@ -137,6 +188,10 @@ export function buildChassis(onReady: (root: THREE.Object3D) => void, fourWheel 
     },
     turns: (side) => angle[side] / (Math.PI * 2),
     speed: (side) => speeds[side],
+    setFitted(list) {
+      showing = list;
+      show();
+    },
   };
 }
 
@@ -149,6 +204,11 @@ function build4wd(onReady: (root: THREE.Object3D) => void): ChassisView {
   const wheels: Record<Side, Array<{ node: THREE.Object3D; sign: number; base: number }>> = { A: [], B: [] };
   const angle: Record<Side, number> = { A: 0, B: 0 };
   const speeds: Record<Side, number> = { A: 0, B: 0 };
+  let parts: Array<[THREE.Object3D, CarPart]> = [];
+  let showing: readonly CarPart[] | undefined;
+  const show = () => {
+    if (showing) for (const [m, part] of parts) m.visible = showing.includes(part);
+  };
   loadGlb(model4wdUrl).then(
     (scene) => {
       const copy = scene.clone(true);
@@ -187,6 +247,8 @@ function build4wd(onReady: (root: THREE.Object3D) => void): ChassisView {
         // Rolling forward, the top of a wheel moves forwards (−z in the car's frame), like the car.
         wheels[side].push({ node: pivot, base: pivot.rotation.z, sign: group.worldToLocal(after.clone()).z - group.worldToLocal(before.clone()).z < 0 ? 1 : -1 });
       }
+      parts = pieces(copy, group, true);
+      show();
       onReady(copy);
     },
     (e: unknown) => console.warn('The 4WD chassis model did not load:', e),
@@ -207,5 +269,9 @@ function build4wd(onReady: (root: THREE.Object3D) => void): ChassisView {
     },
     turns: (side) => angle[side] / (Math.PI * 2),
     speed: (side) => speeds[side],
+    setFitted(list) {
+      showing = list;
+      show();
+    },
   };
 }

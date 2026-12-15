@@ -1,7 +1,7 @@
 # Session reference: where Tariro Studio stands
 
 A handover for the next working session: what was built, what was decided, how the project
-runs, and what is still open. It is a summary of the work up to 14 December 2026. For the
+runs, and what is still open. It is a summary of the work up to 15 December 2026. For the
 details, read the commits and the documents it points to.
 
 To pick up from here, start a new session with: "Read docs/SESSION_REFERENCE.md and carry on."
@@ -132,7 +132,8 @@ Java 25 is not used.
 
 | Commit | What |
 |---|---|
-| (this commit) | **Boards, the 4WD car and an example for every part (14 December 2026, night):** five ESP boards, the 4WD robot car, 53 catalogue parts, pictures for every part, the parts list redesigned, 36 part examples. See section 11. |
+| (this commit) | **Real instruments, cars built by hand, rebuilt basic parts (15 December 2026):** one Boards section with pictures, the buzzer's sound, a bench supply and multimeter that work like real ones, robot cars built part by part and moved by hand, the eight drawn-in-code parts rebuilt with the parts skill. See section 12. |
+| `8029472` | **Boards, the 4WD car and an example for every part (14 December 2026, night):** five ESP boards, the 4WD robot car, 53 catalogue parts, pictures for every part, the parts list redesigned, 36 part examples. See section 11. |
 | `60d8216` | **Part catalogue on the workbench (14 December 2026):** 35 parts from the tariro-workbench-parts skill, a parts search with pictures, and a tap on the bench folds the parts list. See section 5a. |
 | `58cf642` | **Workbench features after BenchTwin and CrumbSim:** see section 5. |
 | `c5a2d39` | **Website redesign** in the style of BenchTwin, Tinkercad and CrumbSim: see section 6. |
@@ -345,3 +346,64 @@ to go ahead, so the unslop direction was not shown for approval first.
      there, though the unit test does): check how the app's run reaches `display`.
   2. The NodeMCU blink does not compile yet; the compiler's error was not read.
   3. Lint, the e2e suite, a phone check and new installers were not run.
+
+## 12. Real instruments, cars built by hand, rebuilt basic parts (15 December 2026)
+
+What the user asked for: older parts in the same quality as the catalogue's; a picture for every board in
+Select Board; the buzzer making its sound; all boards together on the workbench, without the drop-downs above
+the parts list; boards put on and taken off the robot car; the car moved by hand and every robot built from
+the ground up, each part chosen and placed by the user; a bench supply that shows only what the user set,
+plugs into the mains, switches on and off and is set with its knobs; a multimeter that stands on its own and
+works as a real one. Then: check the parts skill for new parts.
+
+- **Boards and breadboards** (`Workbench.tsx`): the board and breadboard drop-downs are gone. The parts list
+  starts with a Boards section (all 13 boards, pictures from `assets/boards/thumbs`, the one on the bench
+  pressed; tapping it again puts it away) and a Breadboards section (400 and 830 holes). The catalogue's ESP
+  models that are boards now (`BOARD_MODELS`) are not listed twice; the ESP32-CAM-MB stays. Select Board has
+  pictures for the five ESP boards (`boardPicture()` in `BoardButton.tsx`). Test ids: `bench-board-<id>`,
+  `bench-breadboard-half|full` (the e2e suite uses them).
+- **Sounds** (`bench/buzzerSound.ts`, `benchSound`): a buzzer that is sounding plays an active buzzer's note
+  (2.7 kHz); a multimeter on continuity beeps (4 kHz) under 50 Ω.
+- **Bench supply** (catalogue `bench-psu`, behaviour `bench-supply`; circuit part `bench-supply`): CV until
+  the load draws the current limit, then CC (the voltage falls; a short just holds the limit). Its settings
+  are the fixture's `instrument` (`plugged`, `on`, `volts` 0–30, `amps` 0–5; new: unplugged, off, 5 V, 1 A).
+  The panel (`InstrumentControls.tsx`) has the mains plug, the power button and four knobs (V and A, coarse
+  and fine: drag, wheel or arrow keys). On the model (`instrumentModels.ts`) the knobs turn, the button sits
+  in, a mains lead shows while plugged in, and the screen shows only the output and the set values.
+- **Multimeter** (catalogue `multimeter`, behaviour `meter`): stands on its opened tilt stand (`STANDING` in
+  `parts/catalogue.ts` leans it 70°, pins turned with it). Dial: OFF, V~, V⎓, mV, Ω, continuity, diode, A~,
+  A⎓ (`METER_DIALS`). Volts: 10 MΩ across V/Ω–COM; amps: 50 mΩ shunt A–COM (across a supply: "fuse blows");
+  ohms and diode test with the power off (`measureResistance`, `measureDiode`), a warning if there is a
+  voltage. The 3D dial turns and the LCD shows the reading.
+- **Settings without a rebuild:** `CircuitSimulator.setInstrument()` changes a supply's knobs or a meter's
+  dial while a program runs; `useSimulation` leaves those fields out of the circuit key.
+- **Robot cars built by hand** (`layout.ts`: `CAR_PARTS`, `carSteps`, `carFitted`, `carMissing`): a new car is
+  the bare chassis (`fitted: ['chassis']`); Build the robot car in the parts list fits each part (2WD: motors,
+  wheels, ball caster, battery; 4WD: motors, four wheels, battery holder). Tapping a fitted part takes it off
+  with what hangs on it. Only fitted pieces show (`setFitted` in `chassisModel.ts`); it drives once its motors
+  and wheels are on, and Problems says what is missing. A car with no `fitted` (examples, older projects) is
+  built. **Board on the car** puts the board on the deck or takes it off (`boardOff`, `boardOnCar()`). A
+  selected car is dragged about the table (grabbing the board on it moves the car too); it starts from there
+  (`home`). Test hook: `__tariroBench.screenOfCar()`.
+- **Basic parts rebuilt** (`workbench-parts/bench/`, 12 GLBs, about 3 MB): LEDs (one per colour), RGB LED,
+  LDR, resistor (bands painted for its value at run time), 6 × 6 mm button (plunger moves), slide switch
+  (lever slides), trimmer with a knob (turns), 12 mm active buzzer. Built by
+  `workbench-parts/scripts/bench_basics.py` in the bench's part frame (first leg's hole at the origin, legs
+  along +x on the 2.54 mm grid, 4 mm into the holes). Loaded by `bench/basicModels.ts`. Pictures remade with
+  `ONLY=led,resistor,... node scripts/workbench-builtin-thumbs.mjs`; breadboard pictures with `ONLY=breadboard`.
+- **Running the skill's scripts on this PC:** they import examples that write to `/home/claude/tariro_parts`.
+  Copy the skill's `scripts/` and `examples/` to a folder, replace that path (and `NotoSansCJK-Medium` with
+  `-Bold`), and run with `SKILL_DIR=<the copy>`. Python playwright is not installed: render checks were done
+  with a small Node script using the repo's Playwright and `/usr/bin/google-chrome` (SwiftShader).
+- **Skill check:** the skill (unchanged since 14 December, 01:17) has no part the workbench lacks; the models
+  in `~/Downloads` are older ones already in use. The breadboard was kept as it is.
+- **Checked:** 1097 unit tests pass (1 skipped), with new tests for the supply and the meter
+  (`core/test/bench-instruments.test.ts`) and the meter example; typecheck and lint pass. Seen in headless
+  Chrome: the supply's knobs and screen, the meter standing with its dial and LCD, both cars built step by step,
+  the car dragged with and without its board, the eight parts in a breadboard.
+- **Still open:**
+  1. The Electron e2e suite was not run (its board, breadboard and car steps were updated).
+  2. The supply's knobs and the meter's dial are worked from the panel, not by dragging them on the 3D model.
+  3. `tone()` frequencies are not passed to the simulator; the buzzer always plays the active buzzer's note.
+  4. Still open from section 11: OLED text on the 3D bench, the NodeMCU blink compile, a phone check, new
+     installers.

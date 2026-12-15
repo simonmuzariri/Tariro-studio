@@ -1973,3 +1973,41 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 .bench-swatch:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .bench-swatch:disabled { opacity: 0.45; cursor: not-allowed; }
 @media (max-width: 760px) { .bench-search { min-height: 40px; font-size: 16px; } .bench-swatch { width: 20px; height: 20px; } }
+
+/* ───────── Bench instruments: the supply's and the multimeter's front panels ───────── */
+.inst { display: grid; gap: 10px; }
+.inst-row { display: flex; gap: 8px; align-items: center; }
+.inst-power { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: 0; border-radius: 6px; background: #2a2f3a; color: #c9d0dc; font: 600 var(--fs-sm) var(--font-ui); cursor: pointer; box-shadow: 0 2px 0 #12151b; transition: transform var(--t-fast), box-shadow var(--t-fast); }
+.inst-power span { color: #8a93a3; }
+.inst-power.on { transform: translateY(2px); box-shadow: 0 0 0 #12151b; }
+.inst-power.on span { color: #3ddc84; }
+.inst-screen { display: grid; align-items: center; min-height: 64px; padding: 8px 12px; border-radius: 6px; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.inst-screen.psu { grid-template-columns: 1fr auto; background: #05070a; box-shadow: inset 0 0 0 2px #23272f; }
+.inst-screen.psu .v { font-size: 26px; font-weight: 700; color: #ffd84a; }
+.inst-screen.psu .a { grid-column: 1; font-size: 20px; font-weight: 700; color: #4ee6ff; }
+.inst-screen.psu .mode { grid-row: 1 / 3; grid-column: 2; align-self: start; padding: 2px 6px; border-radius: 4px; font-size: var(--fs-xs); font-weight: 700; color: #05070a; background: #3ddc84; }
+.inst-screen.psu .mode.cc { background: #ff5a4a; }
+.inst-screen.dark { background: #0b0d10; }
+.inst-screen.lcd { grid-template-columns: auto 1fr auto; gap: 8px; background: #b8c4ae; color: #1c231b; box-shadow: inset 0 0 0 2px #59634f; }
+.inst-screen.lcd.dark { background: #5d6a5a; }
+.inst-screen.lcd .lcd-mode { align-self: start; font-size: var(--fs-xs); font-weight: 700; }
+.inst-screen.lcd .lcd-main { justify-self: end; font-size: 32px; font-weight: 700; letter-spacing: 1px; }
+.inst-screen.lcd .lcd-unit { font-size: 16px; font-weight: 700; }
+.inst-knobs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.knob { display: grid; justify-items: center; gap: 4px; }
+.knob-cap { position: relative; width: 44px; height: 44px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #4a505c, #1d2027 70%); box-shadow: 0 3px 6px rgb(0 0 0 / 0.35), inset 0 0 0 3px #2b2f37; cursor: ns-resize; touch-action: none; outline-offset: 3px; }
+.knob-cap:focus-visible { outline: 2px solid var(--focus); }
+.knob-mark { position: absolute; inset: 0; }
+.knob-mark::after { content: ''; position: absolute; left: 50%; top: 5px; width: 3px; height: 12px; margin-left: -1.5px; border-radius: 2px; background: #f2f2f2; }
+.knob-label { display: grid; justify-items: center; font-size: var(--fs-xs); font-weight: 600; color: var(--text-2); line-height: 1.2; }
+.knob-label small { font-weight: 500; color: var(--muted); }
+.inst-set { margin: 0; font-size: var(--fs-xs); color: var(--muted); line-height: 1.45; }
+.inst-set b { color: var(--text); font-family: var(--font-mono); font-weight: 600; }
+.meter-dial { position: relative; width: 196px; height: 176px; margin: 0 auto; border-radius: 12px; background: #2c8c8a; box-shadow: inset 0 0 0 2px #1f6765; outline-offset: 2px; }
+.meter-dial:focus-visible { outline: 2px solid var(--focus); }
+.meter-knob { position: absolute; left: 50%; top: 54%; width: 76px; height: 76px; margin: -38px 0 0 -38px; border-radius: 50%; background: #e9ece9; box-shadow: 0 3px 6px rgb(0 0 0 / 0.35), inset 0 0 0 6px #d3d8d3; transition: transform 160ms var(--ease, ease); }
+.meter-knob span { position: absolute; left: 50%; top: 4px; width: 8px; height: 34px; margin-left: -4px; border-radius: 4px; background: #1b1e22; }
+.meter-pos { position: absolute; transform: translate(-50%, -50%); min-width: 30px; height: 22px; padding: 0 4px; border: 0; border-radius: 4px; background: transparent; color: #f3f7f6; font: 700 11px var(--font-mono); cursor: pointer; }
+.meter-pos.amps { color: #ffd84a; }
+.meter-pos:hover { background: rgb(255 255 255 / 0.14); }
+.meter-pos.on { background: #f3f7f6; color: #1b1e22; }

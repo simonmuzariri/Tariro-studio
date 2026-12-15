@@ -268,7 +268,7 @@ export const CATALOGUE: CatalogueEntry[] = [
    "psu",
    "bench"
   ],
-  "description": "30 V / 5 A bench power supply",
+  "description": "30 V / 5 A bench power supply: plug it in, switch it on, set the volts and the current limit with its knobs",
   "size": [
    113.6,
    168,
@@ -307,10 +307,10 @@ export const CATALOGUE: CatalogueEntry[] = [
    }
   ],
   "behaviour": {
-   "model": "battery",
+   "model": "bench-supply",
    "pos": "POS",
    "neg": "NEG",
-   "volts": 5
+   "gnd": "GND"
   }
  },
  {
@@ -2391,7 +2391,13 @@ export const CATALOGUE: CatalogueEntry[] = [
    "dmm",
    "volt"
   ],
-  "description": "Handheld multimeter with test leads",
+  "description": "Multimeter on its stand: turn the dial to measure volts, ohms, continuity, diodes or amps",
+  "behaviour": {
+   "model": "meter",
+   "a": "A",
+   "com": "COM",
+   "vohm": "VOHM"
+  },
   "size": [
    76,
    52.1,
@@ -2428,10 +2434,7 @@ export const CATALOGUE: CatalogueEntry[] = [
      62.5
     ]
    }
-  ],
-  "behaviour": {
-   "model": "none"
-  }
+  ]
  },
  {
   "file": "nema17-17hs19.glb",

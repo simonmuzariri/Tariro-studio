@@ -11,6 +11,9 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
+  boardOnCar,
+  carFitted,
+  carMissing,
   OBSTACLE_SIZE,
   type Obstacle,
   type ArmJointName,
@@ -87,6 +90,7 @@ import { buildMalkonEsp32Board } from './malkonEsp32Model';
 import { buildMotor } from './motorModel';
 import { buildServoModel } from './servoModel';
 import { buildBattery, buildCarBattery, buildModule, encoderDisc } from './moduleModels';
+import { BASIC_MODELS, loadBasic, resistorBandTexture } from './basicModels';
 import { buildColourSensor, buildLcd, buildPump, buildSoilPot, type PumpModule } from './tableModels';
 import { buildBoardModel } from './boardModels';
 import { buildArduinoBoard } from './arduinoModel';
@@ -152,6 +156,8 @@ export interface BenchEvents {
   moveBoard(at: { x: number; z: number }): void;
   /** The breadboard was dragged (offset of its centre, mm). */
   moveBreadboard(at: { x: number; z: number }): void;
+  /** The robot car was dragged to another place on the table (millimetres from its usual place). */
+  moveCar(at: { x: number; z: number }): void;
   /** A wire's end moved to another connection, or its bends changed. */
   updateWire(id: string, patch: { from?: string; to?: string; via?: Array<{ x: number; z: number }> }): void;
   /** The obstacles were moved, turned, added or removed (all of them, as they are now). */
@@ -280,6 +286,10 @@ export class BenchScene {
   private readonly carParts = new THREE.Group();
   /** Where the car has driven to from its starting place: millimetres, and its turn (radians, + = left). */
   private carPose = { x: 0, z: 0, heading: 0 };
+  /** The car has driven away from where it was put (Put the car back returns it there). */
+  private carDriven = false;
+  /** The car being dragged across the table (by the learner, with it selected). */
+  private carDrag: { startX: number; startY: number; moved: boolean; grab: { dx: number; dz: number } } | null = null;
   /** The wheel turns of the simulated chip the car has already moved by. */
   private odo = { A: 0, B: 0, run: -1 };
   /** Obstacles on the table (walls, boxes, cones) and their models: the car's ultrasonic sensor sees them and the car stops against them. */
@@ -562,8 +572,12 @@ export class BenchScene {
     this.breadboardGroup.visible = showsBreadboard(layout);
     this.boardRoot.visible = showsBoard(layout);
     if (!layout.parts.some((p) => p.kind === 'chassis')) this.resetCar();
-    // A car standing where it started faces the way it was turned to.
-    else if (!this.carPose.x && !this.carPose.z && this.carPose.heading !== this.homeHeading()) this.resetCar();
+    // A car standing where it started (or moved there) stands where it was put, facing the way it was turned to.
+    else if (this.carAtHome() || this.carPose.heading !== this.homeHeading()) this.resetCar();
+    // The board rides on the car's deck, or stands on the table once it is taken off the car.
+    const rides = boardOnCar(layout);
+    if (rides && this.boardPivot.parent !== this.carInner) this.carInner.add(this.boardPivot);
+    else if (!rides && this.boardPivot.parent !== this.scene) this.scene.add(this.boardPivot);
     for (const v of this.views.values()) this.disposeGroup(v.group);
     this.views.clear();
     this.pumps.clear();
@@ -1153,8 +1167,9 @@ export class BenchScene {
     let any = false;
     for (const { f, custom } of this.fixtures.values()) {
       if (!custom) continue;
-      const st = this.running ? this.state?.parts[f.id] : undefined;
-      custom.part.setActivity({ level: st?.level ?? 0, angle: st?.angle, rgb: st?.rgb, oled: st?.oled }, dt);
+      // An instrument works whether or not the program runs (a supply that is on, a meter on its dial).
+      const st = this.running || f.instrument ? this.state?.parts[f.id] : undefined;
+      custom.part.setActivity({ level: st?.level ?? 0, angle: st?.angle, rgb: st?.rgb, oled: st?.oled, volts: st?.volts, milliamps: st?.milliamps, ohms: st?.ohms, cc: st?.cc, instrument: f.instrument }, dt);
       any = true;
     }
     if (any) this.requestRender();
@@ -1394,7 +1409,7 @@ export class BenchScene {
    * board, framed from the front at an angle on a clear background, as a PNG data URL.
    */
   thumbnail(id: string, size = 256): string | undefined {
-    const target = id === BOARD_ID ? this.boardPivot : (this.views.get(id)?.group ?? this.fixtures.get(id)?.view.group);
+    const target = id === BOARD_ID ? this.boardPivot : id === BREADBOARD_ID ? this.breadboardGroup : (this.views.get(id)?.group ?? this.fixtures.get(id)?.view.group);
     if (!target) return undefined;
     const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
     try {
@@ -1553,11 +1568,11 @@ export class BenchScene {
   private pos(id: string): { x: number; z: number; y?: number } | undefined {
     if (id.startsWith('fx:')) return this.kitPinPos(id);
     const p = connectionPosition(this.board, id, this.place, this.bb);
-    return p && id.startsWith('pin:') ? { ...p, ...this.onCar(p.x, p.z) } : p;
+    return p && id.startsWith('pin:') && boardOnCar(this.layout) ? { ...p, ...this.onCar(p.x, p.z) } : p;
   }
   private pinPos(id: string): { x: number; z: number; y?: number } | undefined {
     const p = pinPosition(this.board, id, this.place);
-    return p ? { ...p, ...this.onCar(p.x, p.z) } : p;
+    return p && boardOnCar(this.layout) ? { ...p, ...this.onCar(p.x, p.z) } : p;
   }
   /** A connection's place before the car moved (what the car's own drawings use). */
   private basePos(id: string): { x: number; z: number; y?: number } | undefined {
@@ -1578,10 +1593,21 @@ export class BenchScene {
     return car ? (car.rotation * Math.PI) / 180 : 0;
   }
 
+  /** Where the car was put on the table before it drives (millimetres from its usual place). */
+  private carHome(): { x: number; z: number } {
+    return this.layout.parts.find((p) => p.kind === 'chassis')?.home ?? { x: 0, z: 0 };
+  }
+  /** Has the car not driven since it was put down (it stands where it was put, or where it last was)? */
+  private carAtHome(): boolean {
+    return !this.carDriven;
+  }
+
   resetCar(): void {
     const home = this.homeHeading();
-    const away = this.carPose.x || this.carPose.z || this.carPose.heading !== home;
-    this.carPose = { x: 0, z: 0, heading: home };
+    const at = this.carHome();
+    const away = this.carPose.x !== at.x || this.carPose.z !== at.z || this.carPose.heading !== home;
+    this.carPose = { x: at.x, z: at.z, heading: home };
+    this.carDriven = false;
     this.applyCarPose();
     this.sonarCm = -1;
     this.reportSonar();
@@ -1626,6 +1652,7 @@ export class BenchScene {
       right = surface('B');
     }
     if (!left && !right) return;
+    this.carDriven = true;
     // In small steps (about 2 mm), so a slow frame still curves, and stops at the wall, where it should.
     const steps = Math.min(400, Math.max(1, Math.ceil(Math.max(Math.abs(left), Math.abs(right)) / 2)));
     for (let i = 0; i < steps; i++) this.rollCar(left / steps, right / steps);
@@ -1756,6 +1783,11 @@ export class BenchScene {
     this.scene.updateMatrixWorld(true);
     const c = new THREE.Box3().setFromObject(this.boardPivot).getCenter(new THREE.Vector3());
     return this.screenOfPoint(c.setY(PCB_Y + PCB_T + this.place.lift));
+  }
+  /** A point on the robot car's deck (its rear, clear of the board), on screen; for tests. */
+  screenOfCar(): { x: number; y: number } {
+    const p = this.onCar(0, CHASSIS.z + 45);
+    return this.screenOfPoint(new THREE.Vector3(p.x, CHASSIS.deckHeight, p.z));
   }
   screenOfBreadboard(): { x: number; y: number } {
     const p = placeOnBreadboard(this.bb, holePosition('bb:e5')!.x, 0);
@@ -2056,7 +2088,6 @@ export class BenchScene {
     };
     const legs = PART_KINDS[p.kind].legs.map((l) => l.offset * PITCH);
     const span = legs[legs.length - 1]!;
-    const leg = (x: number, height: number) => add(new THREE.CylinderGeometry(0.25, 0.25, height, 8), this.legMaterial, x, BB_H + height / 2, 0);
     let update: PartView['update'] = () => {};
     let tick: PartView['tick'];
     /** A loaded model: tagged as this part (for picking), see-through as the placement preview. */
@@ -2075,95 +2106,140 @@ export class BenchScene {
 
     switch (p.kind) {
       case 'led': {
+        // The 5 mm LED model: its lens and die light up, with a soft glow round it.
         const colour = LED_COLOURS[p.colour ?? 'red'] ?? 0xff2a1f;
-        for (const x of legs) leg(x, 3.2);
-        const lensMat = mat(colour, { transparent: true, opacity: 0.82, roughness: 0.15, emissive: colour, emissiveIntensity: 0.05 });
         const cx = span / 2;
-        add(new THREE.CylinderGeometry(2.7, 2.7, 0.9, 32), lensMat, cx, BB_H + 3.6, 0);
-        add(new THREE.CylinderGeometry(2.45, 2.45, 4.2, 32), lensMat, cx, BB_H + 6.1, 0);
-        add(new THREE.SphereGeometry(2.45, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2), lensMat, cx, BB_H + 8.2, 0);
         const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: colour, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0 }));
-        glow.position.set(cx, BB_H + 7, 0);
+        glow.position.set(cx, BB_H + 8, 0);
         glow.scale.setScalar(22);
         group.add(glow);
-        update = (s) => {
-          const level = s?.level ?? 0;
-          lensMat.emissiveIntensity = 0.05 + level * 2.6;
-          lensMat.opacity = 0.82 + level * 0.15;
+        let lit: { lens?: THREE.MeshStandardMaterial; die?: THREE.MeshStandardMaterial; core?: THREE.MeshStandardMaterial } = {};
+        let level = 0;
+        const show = () => {
           glow.material.opacity = level * 0.85;
           glow.scale.setScalar(14 + level * 16);
+          for (const [m, k] of [[lit.lens, 0.9], [lit.die, 12], [lit.core, 3]] as const) {
+            if (!m) continue;
+            m.emissive.setHex(colour);
+            m.emissiveIntensity = level * k;
+          }
+        };
+        loadBasic(BASIC_MODELS.led[p.colour ?? 'red'] ?? BASIC_MODELS.led['red']!, group, BB_H, (m) => {
+          const std = (n: string) => m.node(n)?.material as THREE.MeshStandardMaterial | undefined;
+          lit = { lens: std('lens'), die: std('die'), core: std('glow') };
+          show();
+          tagModel(m.root);
+        }, (e) => console.warn('The LED model did not load:', e));
+        update = (s) => {
+          level = s?.level ?? 0;
+          show();
         };
         break;
       }
       case 'resistor': {
-        // Leads come up from both holes and bend over to the body.
-        for (const x of legs) leg(x, 3.5);
-        add(new THREE.CylinderGeometry(0.25, 0.25, span, 8).rotateZ(Math.PI / 2), this.legMaterial, span / 2, BB_H + 3.5, 0);
-        const bodyLen = 6.3;
-        add(new THREE.CapsuleGeometry(1.15, bodyLen - 2.3, 6, 16).rotateZ(Math.PI / 2), mat(0xe2c79a), span / 2, BB_H + 3.5, 0);
-        resistorBands(p.ohms ?? 220).forEach((c, i) => {
-          const band = add(new THREE.CylinderGeometry(1.2, 1.2, 0.55, 20).rotateZ(Math.PI / 2), new THREE.MeshStandardMaterial({ color: c, roughness: 0.4 }), span / 2 - 2.2 + i * 1.25 + (i === 3 ? 0.6 : 0), BB_H + 3.5, 0);
-          band.castShadow = false;
-        });
+        // The resistor model, its colour bands painted for its value.
+        const bands = resistorBandTexture(resistorBands(p.ohms ?? 220));
+        loadBasic(BASIC_MODELS.resistor, group, BB_H, (m) => {
+          const body = m.node('resistor_body')?.material as THREE.MeshStandardMaterial | undefined;
+          if (body) {
+            body.map = bands;
+            body.needsUpdate = true;
+          }
+          tagModel(m.root);
+        }, (e) => console.warn('The resistor model did not load:', e));
         break;
       }
       case 'button': {
-        for (const x of legs) leg(x, 1);
-        add(new THREE.BoxGeometry(6, 3.4, 6), mat(0x1c1c1c), span / 2, BB_H + 1.7, 0);
-        const cap = add(new THREE.CylinderGeometry(1.8, 1.8, 1.6, 24), mat(0x9a9fa6), span / 2, BB_H + 4.2, 0);
+        // The 6 × 6 mm tactile switch: its plunger goes down while it is pressed.
+        let plunger: THREE.Object3D | undefined;
+        let rest = 0;
+        let pressed = false;
+        const show = () => {
+          if (plunger) plunger.position.y = rest - (pressed ? 0.0006 : 0);
+        };
+        loadBasic(BASIC_MODELS.button, group, BB_H, (m) => {
+          plunger = m.node('plunger');
+          rest = plunger?.position.y ?? 0;
+          show();
+          tagModel(m.root);
+        }, (e) => console.warn('The button model did not load:', e));
         update = (s) => {
-          cap.position.y = BB_H + ((s?.input ?? 0) >= 0.5 ? 3.6 : 4.2);
+          pressed = (s?.input ?? 0) >= 0.5;
+          show();
         };
         break;
       }
       case 'switch': {
-        for (const x of legs) leg(x, 1);
-        add(new THREE.BoxGeometry(span + 3.5, 3.6, 3.6), mat(0x2b5fb6), span / 2, BB_H + 1.8, 0);
-        const knob = add(new THREE.BoxGeometry(1.6, 2.6, 1.6), mat(0x1a1a1a), span / 2, BB_H + 4.6, 0);
+        // The slide switch: its lever slides towards leg 1 while it is on.
+        let lever: THREE.Object3D | undefined;
+        let rest = 0;
+        let on = false;
+        const show = () => {
+          if (lever) lever.position.x = rest + (on ? -0.0012 : 0.0012);
+        };
+        loadBasic(BASIC_MODELS.switch, group, BB_H, (m) => {
+          lever = m.node('lever');
+          rest = lever?.position.x ?? 0;
+          show();
+          tagModel(m.root);
+        }, (e) => console.warn('The switch model did not load:', e));
         update = (s) => {
-          knob.position.x = span / 2 + ((s?.input ?? 0) >= 0.5 ? -1.2 : 1.2);
+          on = (s?.input ?? 0) >= 0.5;
+          show();
         };
         break;
       }
       case 'potentiometer': {
-        for (const x of legs) leg(x, 1);
-        add(new THREE.BoxGeometry(span + 4.5, 5, 6.5), mat(0x2463c9), span / 2, BB_H + 2.5, -0.8);
-        add(new THREE.CylinderGeometry(2.6, 2.6, 1.6, 24), mat(0xb9bdc4, { metalness: 0.6 }), span / 2, BB_H + 5.8, -0.8);
-        const knob = new THREE.Group();
-        knob.position.set(span / 2, BB_H + 6.6, -0.8);
-        const k = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.4, 4, 24), mat(0xf0f0f0));
-        k.position.y = 2;
-        k.castShadow = true;
-        k.userData['partId'] = p.id;
-        const tick = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.3, 1.8), new THREE.MeshBasicMaterial({ color: 0xe50914 }));
-        tick.position.set(0, 4.05, -1.1);
-        knob.add(k, tick);
-        group.add(knob);
+        // The trimmer with its knob, which turns with the position (270° end to end).
+        let knob: THREE.Group | undefined;
+        let input = 0.5;
+        const show = () => {
+          if (knob) knob.rotation.y = THREE.MathUtils.degToRad(135 - input * 270);
+        };
+        loadBasic(BASIC_MODELS.potentiometer, group, BB_H, (m) => {
+          knob = m.pivot('knob_axis', ['knob', 'knob_pointer']);
+          show();
+          tagModel(m.root);
+        }, (e) => console.warn('The potentiometer model did not load:', e));
         update = (s) => {
-          knob.rotation.y = THREE.MathUtils.degToRad(135 - (s?.input ?? 0.5) * 270);
+          input = s?.input ?? 0.5;
+          show();
         };
         break;
       }
       case 'rgb-led': {
-        // Four legs (the second, the common one, is longest), a frosted lens that glows in the mixed colour.
-        legs.forEach((x, i) => leg(x, i === 1 ? 4 : 3.2));
-        const lensMat = mat(0xf2f2f2, { transparent: true, opacity: 0.85, roughness: 0.35, emissive: 0x000000 });
+        // The clear 4-lead RGB LED: its glow body takes the mixed colour, and tints the lens.
         const cx = span / 2;
-        add(new THREE.CylinderGeometry(2.9, 2.9, 0.9, 32), lensMat, cx, BB_H + 3.6, 0);
-        add(new THREE.CylinderGeometry(2.6, 2.6, 4.4, 32), lensMat, cx, BB_H + 6.2, 0);
-        add(new THREE.SphereGeometry(2.6, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2), lensMat, cx, BB_H + 8.4, 0);
         const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), transparent: true, opacity: 0, depthWrite: false }));
-        halo.position.set(cx, BB_H + 7.5, 0);
+        halo.position.set(cx, BB_H + 9, 0);
         halo.scale.set(16, 16, 1);
         group.add(halo);
-        update = (st) => {
-          const [r, g, b] = st?.rgb ?? [0, 0, 0];
+        let mats: { glow?: THREE.MeshStandardMaterial; lens?: THREE.MeshStandardMaterial } = {};
+        let rgbNow: [number, number, number] = [0, 0, 0];
+        const show = () => {
+          const [r, g, b] = rgbNow;
           const lit = Math.max(r, g, b);
           const colour = new THREE.Color(r, g, b);
-          lensMat.emissive.copy(colour);
-          lensMat.emissiveIntensity = lit > 0 ? 0.6 + lit : 0;
+          if (mats.glow) {
+            mats.glow.emissive.copy(colour);
+            mats.glow.emissiveIntensity = lit > 0 ? 4 : 0;
+            mats.glow.opacity = 0.18 + lit * 0.6;
+          }
+          if (mats.lens) {
+            mats.lens.emissive.copy(colour);
+            mats.lens.emissiveIntensity = lit * 0.5;
+          }
           halo.material.color.copy(lit > 0 ? colour : new THREE.Color(0xffffff));
           halo.material.opacity = lit * 0.8;
+        };
+        loadBasic(BASIC_MODELS['rgb-led'], group, BB_H, (m) => {
+          mats = { glow: m.node('led_glow')?.material as THREE.MeshStandardMaterial | undefined, lens: m.node('led_lens')?.material as THREE.MeshStandardMaterial | undefined };
+          show();
+          tagModel(m.root);
+        }, (e) => console.warn('The RGB LED model did not load:', e));
+        update = (st) => {
+          rgbNow = st?.rgb ?? [0, 0, 0];
+          show();
         };
         break;
       }
@@ -2283,37 +2359,26 @@ export class BenchScene {
         break;
       }
       case 'ldr': {
-        for (const x of legs) leg(x, 4);
-        const disc = add(new THREE.CylinderGeometry(2.6, 2.6, 1.6, 32), mat(0xe8d9b5, { roughness: 0.4 }), span / 2, BB_H + 4.8, 0);
-        // The zig-zag track that changes with light.
-        const track = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.05, 0.35), new THREE.MeshBasicMaterial({ color: 0xb3541e }));
-        for (let i = -2; i <= 2; i++) {
-          const t = track.clone();
-          t.position.set(span / 2, BB_H + 5.63, i * 0.8);
-          group.add(t);
-        }
+        // The GL5528 light sensor, its face catching the room's light.
+        loadBasic(BASIC_MODELS.ldr, group, BB_H, (m) => tagModel(m.root), (e) => console.warn('The light sensor model did not load:', e));
         const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: 0xffe082, transparent: true, opacity: 0, depthWrite: false }));
-        glow.position.set(span / 2, BB_H + 7, 0);
+        glow.position.set(span / 2, BB_H + 8, 0);
         glow.scale.set(12, 12, 1);
         group.add(glow);
         update = (st) => {
           glow.material.opacity = (st?.input ?? 0.5) * 0.6;
         };
-        void disc;
         break;
       }
       case 'buzzer': {
-        for (const x of legs) leg(x, 1);
-        const body = add(new THREE.CylinderGeometry(6, 6, 7.5, 40), mat(0x161616), span / 2, BB_H + 4.75, 0);
-        add(new THREE.CylinderGeometry(1, 1, 0.2, 16), new THREE.MeshBasicMaterial({ color: 0x000000 }), span / 2, BB_H + 8.55, 0);
+        // The 12 mm active buzzer: rings pulse out of its sound hole while it sounds.
+        loadBasic(BASIC_MODELS.buzzer, group, BB_H, (m) => tagModel(m.root), (e) => console.warn('The buzzer model did not load:', e));
         const ring = new THREE.Mesh(new THREE.RingGeometry(6.5, 7.3, 40), new THREE.MeshBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0, side: THREE.DoubleSide }));
         ring.rotation.x = -Math.PI / 2;
-        ring.position.set(span / 2, BB_H + 8.7, 0);
+        ring.position.set(span / 2, BB_H + 9.7, 0);
         group.add(ring);
         update = (s) => {
-          const on = (s?.level ?? 0) > 0;
-          ring.material.opacity = on ? 0.8 : 0;
-          body.scale.set(on ? 1.03 : 1, 1, on ? 1.03 : 1);
+          ring.material.opacity = (s?.level ?? 0) > 0 ? 0.8 : 0;
         };
         break;
       }
@@ -2470,8 +2535,8 @@ export class BenchScene {
         return new THREE.Vector3(at.x, PCB_Y + 1.6 + 5, CHASSIS.boardZ - CHASSIS.z + at.z + 1);
       };
       // The 4WD kit carries its own 4 × AA holder between its plates.
-      if (!p.fourWheel) car.group.add(
-        buildCarBattery(
+      if (!p.fourWheel) {
+        const battery = buildCarBattery(
           (root) => {
             root.traverse((o) => (o.userData['partId'] = p.id));
             this.applySelection();
@@ -2479,8 +2544,11 @@ export class BenchScene {
           },
           (e) => console.warn('The car battery model did not load:', e),
           smrs ? [input(450), input(508)] : undefined,
-        ),
-      );
+        );
+        // Only once it has been put on the car (a car being built).
+        battery.visible = carFitted(p).includes('battery');
+        car.group.add(battery);
+      }
       // The ultrasonic sensor on the front bumper, its transducers looking ahead (−z).
       if (p.sonar) {
         const sonar = buildModule(
@@ -2498,9 +2566,12 @@ export class BenchScene {
         sonar.setLeds(true, false);
         car.group.add(sonar.group);
       }
+      // A car being built shows only what is fitted; it drives once its motors and wheels are on.
+      car.setFitted(carFitted(p));
+      const ready = carMissing(p).length === 0;
       if (p.id !== 'ghost') {
         this.chassis = car;
-        tick = (dt) => this.driveCar(car, dt);
+        tick = (dt) => (ready ? this.driveCar(car, dt) : undefined);
       }
     } else {
       const first = this.hole(legHoles(p)?.[0] ?? `bb:${ROWS[p.row]}${p.col}`) ?? { x: 0, z: 0 };
@@ -3153,8 +3224,21 @@ export class BenchScene {
       }
     }
     const whole = !partId && !wireId && this.mode.kind === 'select' && !this.running ? this.wholeAt(e) : undefined;
+    // The robot car, once selected, is picked up and moved about the table (a first click selects it);
+    // grabbing the board on its deck picks up the whole car too.
+    const car = this.layout.parts.find((p) => p.kind === 'chassis');
+    const grabsCar = !!car && (this.layout.parts.find((p) => p.id === partId)?.kind === 'chassis' || (whole === 'board' && boardOnCar(this.layout)));
+    if (this.mode.kind === 'select' && grabsCar && !this.running && (this.selected === car.id || this.selected === BOARD_ID)) {
+      const p = this.tablePoint(e);
+      if (p) {
+        this.carDrag = { startX: e.clientX, startY: e.clientY, moved: false, grab: { dx: p.x - this.carPose.x, dz: p.z - CHASSIS.z - this.carPose.z } };
+        this.controls.enabled = false;
+        this.renderer.domElement.setPointerCapture(e.pointerId);
+        return;
+      }
+    }
     // The board and the breadboard move once selected (a first click selects), so looking around over them stays easy.
-    const onCar = this.layout.parts.some((p) => p.kind === 'chassis');
+    const onCar = boardOnCar(this.layout);
     if (whole && this.selected === (whole === 'board' ? BOARD_ID : BREADBOARD_ID) && !(whole === 'board' && onCar)) {
       const p = this.tablePoint(e);
       if (p) {
@@ -3291,6 +3375,17 @@ export class BenchScene {
       this.requestRender();
       return;
     }
+    if (this.carDrag) {
+      const d = this.carDrag;
+      if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) > 4) d.moved = true;
+      if (!d.moved) return;
+      const p = this.tablePoint(e);
+      if (!p) return;
+      this.carPose.x = Math.min(Math.max(Math.round(p.x - d.grab.dx), -TABLE_REACH + 100), TABLE_REACH - 100);
+      this.carPose.z = Math.min(Math.max(Math.round(p.z - CHASSIS.z - d.grab.dz), -TABLE_REACH + 100), TABLE_REACH - 100);
+      this.applyCarPose();
+      return;
+    }
     if (this.objDrag) {
       const d = this.objDrag;
       if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) > 4) d.moved = true;
@@ -3308,7 +3403,7 @@ export class BenchScene {
       this.selectionBox?.position.add(shift);
       d.at = at;
       // A board with its pins underneath (Nano, Pico, DevKitC) plugs into the breadboard where it is dropped on it.
-      const plugs = d.what === 'board' && plugsIntoBreadboard(this.board) && !this.layout.parts.some((p) => p.kind === 'chassis');
+      const plugs = d.what === 'board' && plugsIntoBreadboard(this.board) && !boardOnCar(this.layout);
       const f = breadboardFootprint(breadboardPlacement(this.layout));
       const overBreadboard = showsBreadboard(this.layout) && Math.abs(at.x - f.x) <= f.w / 2 && Math.abs(at.z - f.z) <= f.d / 2;
       const plugIn = plugs && overBreadboard && nearestBoardColumn(this.layout, this.board, at) !== undefined;
@@ -3440,6 +3535,18 @@ export class BenchScene {
       if (d.moved && d.kind === 'via' && !d.pending) this.events.updateWire(d.wireId, { via: d.via });
       else if (d.moved && d.kind !== 'via' && d.target) this.events.updateWire(d.wireId, { [d.kind]: d.target });
       else this.rebuildWires(); // nothing changed: snap back
+      return;
+    }
+    if (this.carDrag) {
+      const d = this.carDrag;
+      this.carDrag = null;
+      this.controls.enabled = true;
+      if (this.renderer.domElement.hasPointerCapture(e.pointerId)) this.renderer.domElement.releasePointerCapture(e.pointerId);
+      if (d.moved) {
+        // Put down here: this is where it starts from now.
+        this.carDriven = false;
+        this.events.moveCar({ x: Math.max(-900, Math.min(900, this.carPose.x)), z: Math.max(-900, Math.min(900, this.carPose.z)) });
+      }
       return;
     }
     if (this.objDrag) {

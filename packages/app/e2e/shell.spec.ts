@@ -13,14 +13,23 @@ const pkg = JSON.parse(readFileSync(join(appDir, 'package.json'), 'utf8')) as { 
 let app: ElectronApplication | undefined;
 let page: Page;
 
-/** The parts list's Board and Breadboard choices, used as on/off switches ("None" puts it away). */
+/** The parts list's Boards and Breadboards tiles: the one on the bench is pressed; tapping it again puts it away. */
+const boardsOn = () => page.locator('.bench-tile-add[data-testid^="bench-board-"][aria-pressed="true"]');
+const breadboardsOn = () => page.locator('.bench-tile-add[data-testid^="bench-breadboard-"][aria-pressed="true"]');
 async function toggleBenchBoard() {
-  const pick = page.getByTestId('bench-board-choice');
-  await pick.selectOption((await pick.inputValue()) ? '' : (await pick.getAttribute('data-board'))!);
+  const id = await page.getByTestId('board-button').getAttribute('data-board');
+  await page.getByTestId(`bench-board-${id}`).click();
+}
+/** Build the robot car on the bench: fit every part still missing, in order (Build the robot car). */
+async function buildCar() {
+  const steps = page.locator('[data-testid^="bench-car-part-"]');
+  await expect(steps.first()).toBeVisible();
+  for (let i = 0; i < (await steps.count()); i++) if ((await steps.nth(i).getAttribute('aria-pressed')) !== 'true') await steps.nth(i).click();
+  await expect(page.getByTestId('bench-hint')).toContainText('The car is built');
 }
 async function toggleBreadboard() {
-  const pick = page.getByTestId('bench-breadboard-size');
-  await pick.selectOption((await pick.inputValue()) ? '' : (await pick.getAttribute('data-size'))!);
+  if (await breadboardsOn().count()) await breadboardsOn().first().click();
+  else await page.getByTestId('bench-breadboard-half').click();
 }
 let profile: string;
 
@@ -206,6 +215,7 @@ test('ENCODER: the robot car’s wheel encoders feed the speed-holding program o
   await expect(page.getByTestId('bench-canvas')).toBeVisible({ timeout: 20_000 });
   await toggleBenchBoard();
   await page.getByTestId('bench-add-chassis').click();
+  await buildCar();
   // Encoders on the pins the program uses (left 2, right 3).
   await page.getByTestId('bench-enc-left').selectOption('2');
   await page.getByTestId('bench-enc-right').selectOption('3');
@@ -237,6 +247,7 @@ test('SENSOR CAR: the robot car with sensors comes with wheel encoders, an ultra
   await toggleBenchBoard();
   await page.getByTestId('bench-add-sensor-car').click();
   await expect(page.getByTestId('bench-hint')).toContainText('wheel encoders on pins 2 (left) and 3 (right)');
+  await buildCar();
   await expect(page.getByTestId('bench-enc-left')).toHaveValue('2');
   await expect(page.getByTestId('bench-enc-right')).toHaveValue('3');
   await expect(page.getByTestId('bench-sonar-trig')).toHaveValue('12');
@@ -342,6 +353,7 @@ test('OBSTACLES: the learner drags the wall closer, turns it, adds a box and a c
   await expect(page.getByTestId('bench-canvas')).toBeVisible({ timeout: 20_000 });
   await toggleBenchBoard();
   await page.getByTestId('bench-add-sensor-car').click();
+  await buildCar();
   const sonar = () => page.evaluate<number | undefined>(`window.__tariroBench.carSonarCm()`);
   const obstacles = () => page.evaluate<Array<{ id: string; kind: string; x: number; z: number; turn: number }>>(`window.__tariroBench.obstacles()`);
   expect(await sonar()).toBeGreaterThan(49);
@@ -913,14 +925,14 @@ test('BENCH: the 3D view draws, builds Blink from the blocks and lights the LED 
   await expect(page.getByTestId('block-workspace')).toBeHidden();
   // The bench starts empty: the learner chooses what goes on it.
   await expect(page.getByTestId('bench-empty')).toContainText('The bench is empty');
-  await expect(page.getByTestId('bench-board-choice')).toHaveValue('');
-  await expect(page.getByTestId('bench-breadboard-size')).toHaveValue('');
+  await expect(boardsOn()).toHaveCount(0);
+  await expect(breadboardsOn()).toHaveCount(0);
 
   await page.getByTestId('bench-build').click();
   await expect(page.getByTestId('bench-hint')).toContainText('Built 2 parts and 3 wires');
   // Building puts the board and the breadboard on the bench.
-  await expect(page.getByTestId('bench-board-choice')).not.toHaveValue('');
-  await expect(page.getByTestId('bench-breadboard-size')).not.toHaveValue('');
+  await expect(boardsOn()).toHaveCount(1);
+  await expect(breadboardsOn()).toHaveCount(1);
   // The canvas really shows a scene: many different colours, not a blank fill.
   const shot = await canvas.screenshot();
   expect(shot.length).toBeGreaterThan(30_000);
@@ -1084,7 +1096,8 @@ test('BENCH: the robot car carries the board and its two motors, and the program
   const onTable = await pin13();
   // The car first, then the board onto it: its motors are wired to the terminals then.
   await page.getByTestId('bench-add-chassis').click();
-  await expect(page.getByTestId('bench-hint')).toContainText('Put a board on it');
+  await expect(page.getByTestId('bench-hint')).toContainText('the bare chassis is on the bench');
+  await buildCar();
   await toggleBenchBoard();
   await expect(page.getByTestId('bench-hint')).toContainText('left motor is wired to Motor A (pins 4 and 5)');
   await page.getByTestId('bench-add-chassis').click(); // selects the car
@@ -1144,12 +1157,13 @@ test('BENCH: the robot car drives forward on the bench, and the breadboard can b
   await expect(page.getByTestId('bench-hint')).toContainText('Take the parts and wires off the breadboard first');
   await page.getByTestId('bench-delete').click();
   await toggleBreadboard();
-  await expect(page.getByTestId('bench-breadboard-size')).toHaveValue('');
+  await expect(breadboardsOn()).toHaveCount(0);
   await expect(page.getByTestId('bench-add-led')).toBeDisabled();
   await expect(page.getByTestId('bench-add-chassis')).toBeEnabled();
 
   await toggleBenchBoard();
   await page.getByTestId('bench-add-chassis').click();
+  await buildCar();
   await page.getByTestId('bench-run').click();
   await page.waitForTimeout(1000);
   const p = await page.evaluate<{ x: number; z: number; heading: number }>(`window.__tariroBench.carPosition()`);
@@ -1379,8 +1393,8 @@ test('BENCH: any board on the bench; wires bend and re-plug, and the board and b
   };
 
   // Choose the board from the workbench: any of the boards, here the Arduino Uno, with its own layout.
-  await expect(page.getByTestId('bench-board-choice').locator('option')).toHaveCount(9); // every board, and None
-  await page.getByTestId('bench-board-choice').selectOption('arduino-uno');
+  await expect(page.locator('.bench-tile-add[data-testid^="bench-board-"]')).toHaveCount(13); // every board
+  await page.getByTestId('bench-board-arduino-uno').click();
   await expect(page.getByTestId('bench-props')).toContainText('Arduino Uno');
   expect(await page.evaluate(`window.__tariroBench.screenOf('pin:A4x2')`)).toBeTruthy(); // SDA, on the real Uno layout
   await toggleBreadboard();
@@ -1448,8 +1462,8 @@ test('BENCH: a full-size breadboard that turns, and undo and redo on the workben
   };
   await toggleBenchBoard();
   // No breadboard to start with; choose one with 830 holes.
-  await expect(page.getByTestId('bench-breadboard-size')).toHaveValue('');
-  await page.getByTestId('bench-breadboard-size').selectOption('full');
+  await expect(breadboardsOn()).toHaveCount(0);
+  await page.getByTestId('bench-breadboard-full').click();
   await expect.poll(async () => (await layout()).breadboardSize).toBe('full');
   // Turn it: select it (between its halves), then Turn.
   const gap = await screen('screenOfBreadboard()');
@@ -1465,7 +1479,7 @@ test('BENCH: a full-size breadboard that turns, and undo and redo on the workben
   await page.getByTestId('bench-tool-select').click();
   await expect.poll(async () => (await layout()).wires).toEqual([expect.objectContaining({ from: 'pin:13', to: 'bb:a50' })]);
   // It cannot shrink back while something is past column 30.
-  await page.getByTestId('bench-breadboard-size').selectOption('half');
+  await page.getByTestId('bench-breadboard-half').click();
   await expect(page.getByTestId('bench-hint')).toContainText('past column 30');
   expect((await layout()).breadboardSize).toBe('full');
 
@@ -1696,7 +1710,7 @@ test('BENCH: a Nano, a Pico and an ESP32 DevKitC plug into the breadboard across
   await expect(page.getByTestId('bench-canvas')).toBeVisible({ timeout: 20_000 });
   await toggleBreadboard();
   for (const [id, cols] of [['arduino-nano', 'columns 8–22'], ['pico', 'columns 6–25'], ['esp32-s3-devkitc', 'columns 5–26']] as const) {
-    await page.getByTestId('bench-board-choice').selectOption(id);
+    await page.getByTestId(`bench-board-${id}`).click();
     const plug = page.getByTestId('bench-board-plug');
     if (await plug.isChecked()) await plug.uncheck();
     await plug.check();
@@ -1714,7 +1728,7 @@ test('BENCH: a Nano, a Pico and an ESP32 DevKitC plug into the breadboard across
   await expect(page.getByTestId('bench-board-help')).toContainText('plugged into the breadboard');
 
   // Choosing a Nano with the breadboard out puts it straight into the breadboard, at the free right end.
-  await page.getByTestId('bench-board-choice').selectOption('arduino-nano');
+  await page.getByTestId('bench-board-arduino-nano').click();
   await expect(page.getByTestId('bench-board-plug')).toBeChecked();
   await expect(page.getByTestId('bench-board-col')).toHaveText('columns 16–30');
 
@@ -1734,7 +1748,7 @@ test('BENCH: a Nano, a Pico and an ESP32 DevKitC plug into the breadboard across
     await page.getByTestId('bench-build').click();
     await expect(page.getByTestId('bench-hint')).toContainText('Built 2 parts', { timeout: 3000 });
   }).toPass({ timeout: 30_000 });
-  await expect(page.getByTestId('bench-breadboard-size')).toHaveValue('full');
+  await expect(page.getByTestId('bench-breadboard-full')).toHaveAttribute('aria-pressed', 'true');
   await page.getByTestId('bench-run').click();
   await expect.poll(async () => Number(await benchItem('led').getAttribute('data-level')), { timeout: 5000 }).toBeGreaterThan(0.5);
   await page.getByTestId('bench-stop').click();
