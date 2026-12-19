@@ -1,7 +1,7 @@
 # Session reference: where Tariro Studio stands
 
 A handover for the next working session: what was built, what was decided, how the project
-runs, and what is still open. It is a summary of the work up to 15 December 2026. For the
+runs, and what is still open. It is a summary of the work up to 20 December 2026. For the
 details, read the commits and the documents it points to.
 
 To pick up from here, start a new session with: "Read docs/SESSION_REFERENCE.md and carry on."
@@ -98,13 +98,16 @@ Tariro Online end to end, with a teacher, a 10-year-old student and a phone. It 
 
 ### Test builds for Linux and Android
 
-Last built 11 December 2026 from `m6-micropython`.
+Linux installers last built 20 December 2026 from `m6-micropython` (with the PCB Designer). The
+Android APK was last built 11 December 2026.
 
 ```bash
 npm run package
 ```
 Builds the Linux installers into `packages/app/release/`: `Tariro-Studio-0.1.0-x86_64.AppImage`
-(about 337 MB) and `tariro-studio_0.1.0_amd64.deb` (about 273 MB). It takes about 15 minutes.
+(about 314 MB) and `tariro-studio_0.1.0_amd64.deb` (about 243 MB). It takes about 15 minutes.
+The release build cannot be driven by Playwright (its Electron fuses block the inspector flags), so
+the e2e suite runs on the dev build; smoke-test a package by starting `release/linux-unpacked/tariro-studio`.
 The packing step needs about 1.5 GB of free disk space.
 
 ```bash
@@ -116,15 +119,16 @@ Builds the Android test APK: `packages/app/android/app/build/outputs/apk/debug/a
 install it. The SDK (build-tools 35, android-36) and a JDK 21 are in `~/Android`. The system
 Java 25 is not used.
 
-- **Copies for testing** are in `~/Downloads`: `Tariro-Studio-0.1.0-x86_64.AppImage`,
-  `tariro-studio_0.1.0_amd64.deb` and `Tariro-Studio-0.1.0-debug.apk`.
+- **Copies for testing** are in `~/Downloads`: `Tariro-Studio-0.1.0-x86_64.AppImage` and
+  `tariro-studio_0.1.0_amd64.deb` (both 20 December 2026, with the PCB Designer), and
+  `Tariro-Studio-0.1.0-debug.apk` (11 December).
 - **Installing on a phone:** `~/Android/sdk/platform-tools/adb install -r <apk>`. The phone
   needs USB debugging on and a cable that carries data. Check with `lsusb` that the phone
   appears. Without a cable, send the APK to the phone (Drive, email) or use wireless
   debugging (`adb pair`, then `adb connect`). The APK has not been installed on a phone yet.
 - **Installing on Linux:** `sudo apt install ./tariro-studio_0.1.0_amd64.deb`, or make the
   AppImage executable and run it.
-- **Disk space is short** (about 1.8 GB free on 11 December 2026). Delete the old
+- **Disk space is short** (about 4 GB free on 20 December 2026, after KiCad's ~6 GB Flatpak install). Delete the old
   `packages/app/release/` before running `npm run package`. The npm cache (`~/.npm/_cacache`,
   about 1 GB) can be cleared if more room is needed.
 
@@ -132,6 +136,8 @@ Java 25 is not used.
 
 | Commit | What |
 |---|---|
+| (20 Dec, PCB Designer) | **PCB Designer (16 to 20 December 2026):** circuit-board design inside Tariro Studio with KiCad as the hidden engine: projects, schematic and PCB editing, live previews, 3D, ERC/DRC, manufacturing exports, the Electronics Assistant, an EDA-style layout and the user's own icons. See section 15. |
+| (20 Dec, PCB Designer) | **Robot car IR distance sensors:** two Sharp-type IR sensors on the car's bumper corners (`irPair` on the chassis, `carIrPins`, `carIrId`), simulated as analog dividers the workbench sets from the wall distance; the ML wall-avoiding car example uses them. Test: `core/test/car-ir.test.ts`. |
 | (15 Dec, breadboard plugging) | **Real instruments, cars built by hand, rebuilt basic parts (15 December 2026):** one Boards section with pictures, the buzzer's sound, a bench supply and multimeter that work like real ones, robot cars built part by part and moved by hand, the eight drawn-in-code parts rebuilt with the parts skill. See section 12. |
 | (15 Dec, breadboard plugging) | **Breadboard plugging, the skill's breadboards and jumper wires, faster dragging (15 December 2026):** catalogue sensors and displays push into the breadboard, 7 new parts, duplicates hidden, the skill's breadboards on the bench, Dupont jumper ends, right-click puts a tool down, lighter models. See section 13. |
 | `8029472` | **Boards, the 4WD car and an example for every part (14 December 2026, night):** five ESP boards, the 4WD robot car, 53 catalogue parts, pictures for every part, the parts list redesigned, 36 part examples. See section 11. |
@@ -282,6 +288,13 @@ whether to label or hide them.
    behaviours for the boards, drivers, relays and OLED, and breadboard plugging for the
    3-pin modules.
 
+10. **PCB Designer** (section 15): try the Linux build by hand (the packaged app was only
+    smoke-tested); no autorouter (route by hand or add Freerouting); KiCad's IPC API not used yet;
+    the engine is not bundled with the installer (users install KiCad themselves; if it is ever
+    bundled, the GPL needs its licence text and a source offer shipped with it); the editing
+    windows still show KiCad's name; no Windows or macOS test; the browser and Android builds
+    only have the Assistant and project downloads.
+
 ## 10. Documents to read for more
 
 - **Phase 10:** `docs/PHASE10_INTEGRATION.md`, with the acceptance criteria, the hardware
@@ -289,6 +302,8 @@ whether to label or hide them.
 - **Commercial readiness:** `docs/COMMERCIAL_READINESS_AUDIT.md`.
 - **Tariro Online design:** `docs/ONLINE_V1_DESIGN.md`.
 - **Sign-in setup:** `docs/SIGN_IN_SETUP.md`.
+- **PCB Designer:** `docs/PCB_DESIGNER.md` (architecture, finding KiCad, security, licences, tests;
+  internal, so it names KiCad). Screenshots: `docs/evidence/pcb-designer/`.
 - **App design and progress:** `docs/IDE_DESIGN.md`, `docs/DEVELOPMENT_PROGRESS.md`,
   `docs/EXPANSION_PLAN.md`.
 
@@ -497,3 +512,48 @@ Done in unslop polish mode: the existing design system kept, only fit, touch siz
 - **Still open:** the Electron e2e suite was not run (adding a car no longer adds motors); not tried on a real
   phone or tablet, or in the Android build; a car motor wired to the breadboard keeps its leads where they were
   drawn while the car drives.
+
+## 15. PCB Designer (16 to 20 December 2026)
+
+What the user asked for: a professional PCB design module inside Tariro Studio, built on KiCad rather
+than a new engine: projects, schematic and PCB editing, component libraries, 3D, design checks,
+manufacturing exports and an AI Electronics Assistant that makes real, editable projects. Later:
+redesign it with the unslop and frontend-design skills (no emoji), use the user's three icons,
+**never name KiCad in the interface** (users should see "a PCB tool inside Tariro Studio"), and take
+the editor layout from EasyEDA (`https://easyeda.com/editor`).
+
+- **Where it is:** toolbar button **PCB** and a **PCB Designer** card on the Home screen (More). A
+  full-window panel: `packages/app/src/renderer/src/pcb/` (`PcbDesigner.tsx`, `pcb.css`,
+  `Board3D.tsx`, `BoardThumb.tsx`, `PartGlyph.tsx`). Projects live in `~/Documents/Tariro PCB`.
+- **Engine:** KiCad 8 or later, run as separate programs. `main/services/kicad.ts` finds it
+  (`TARIRO_KICAD_CLI`, Windows/macOS installs, `kicad-cli` on PATH, the Flathub app
+  `org.kicad.KiCad` and its library extensions), runs only fixed kicad-cli operations (no shell,
+  time limits) and opens KiCad's own editors on a project. `main/services/pcb-projects.ts` does
+  projects, folders, import checks, snapshots (last 25), previews, ERC/DRC, netlists and exports.
+  IPC: the `pcb:*` channels in `core/src/ipc.ts`.
+- **On this computer:** KiCad 10.0.9 from Flathub, user install (the user agreed). The Flatpak only
+  sees the home folder, so projects outside it get a clear message. Its libraries are mounted at
+  `/app/extensions/Library/...` inside the sandbox; `kicad.ts` maps the host paths.
+- **Generating projects** (`core/src/pcb/`): an S-expression parser and writer, a 19-part catalogue
+  (pins checked against KiCad 10's libraries), `generateKicadProject` (schematic with wire stubs and
+  labels, power symbols, PWR_FLAGs, no-connects; board with outline, footprints placed and linked,
+  M3 holes as real parts, GND pour; KiCad's library symbols and footprints copied in when found,
+  generated ones in the project's own `tariro` library otherwise), five templates, the design
+  review, ERC/DRC report parsing and the offline Assistant (`designFromRequest`, `answerQuestion`;
+  no language model). A generated ESP32 temperature monitor gets ERC 0 errors and DRC 0 violations,
+  0 schematic mismatches, only the connections left to route.
+- **Look:** unslop pass, then an EDA layout after EasyEDA (structure only, not their branding): a
+  left rail (Projects, Parts, History), a Parts panel with schematic-symbol glyphs by category and
+  library search, document tabs (Start/Project, Schematic, PCB layout, 3D view, Checks, Export,
+  Assistant), a Start page with quick actions and example boards drawn from their real generated
+  geometry, a dotted work surface, and a status bar. The user's icons (originals in
+  `assets/pcb/source/`, 256 px copies in `assets/pcb/`) mark the PCB Designer, the schematic editor
+  and the Assistant.
+- **No KiCad in the interface:** it is "the PCB engine", "the schematic editor", "the PCB editor". The
+  e2e test fails if "KiCad" appears in the panel. KiCad's own editor windows still show its name.
+  Internal code, file formats and `docs/PCB_DESIGNER.md` still say KiCad.
+- **Tests:** `core/test/pcb.test.ts` (29), `app/test/pcb-projects.test.ts` (10, one runs real
+  KiCad end to end), `app/e2e/pcb.spec.ts` (3, Electron with real KiCad; dev-only
+  `TARIRO_PCB_ROOT` keeps test projects out of `~/Documents`). Whole repo: 1181 unit tests pass
+  (1 skipped), lint and typecheck pass.
+- **Still open:** see item 10 in section 9.

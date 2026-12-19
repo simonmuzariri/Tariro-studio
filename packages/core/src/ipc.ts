@@ -10,6 +10,30 @@
 import { z } from 'zod';
 import { ProjectSchema, type Project } from './project.js';
 import { DroneCommandSchema, DroneLinkStateSchema, type DroneCommand } from './drone/tello.js';
+import { CircuitDesignSchema, type CircuitDesign } from './pcb/design.js';
+import type { CheckReport, Netlist, ReviewFinding } from './pcb/checks.js';
+import {
+  CheckReportSchema,
+  KicadStatusSchema,
+  LibraryEntrySchema,
+  NetlistSchema,
+  PcbEditorSchema,
+  PcbExportKindSchema,
+  PcbFileSchema,
+  PcbProjectId,
+  PcbProjectInfoSchema,
+  PcbSnapshotSchema,
+  PcbTemplateSchema,
+  ReviewFindingSchema,
+  type KicadStatus,
+  type LibraryEntry,
+  type PcbEditor,
+  type PcbExportKind,
+  type PcbFile,
+  type PcbProjectInfo,
+  type PcbSnapshot,
+  type PcbTemplate,
+} from './pcb/ipc-types.js';
 
 export const AppInfoSchema = z.object({
   name: z.string(),
@@ -286,6 +310,45 @@ export const ipcContract = {
   'window:close': { args: z.tuple([]), result: z.boolean() },
   'app:set-dirty': { args: z.tuple([z.boolean()]), result: z.boolean() },
   'app:confirm-close': { args: z.tuple([]), result: z.boolean() },
+
+  // ── PCB Designer (KiCad) ──
+  /** Find KiCad (kicad-cli, the editors, the libraries). `refresh` looks again. */
+  'pcb:status': { args: z.tuple([z.boolean()]), result: KicadStatusSchema },
+  /** The projects folder: its folders and the projects in it. */
+  'pcb:list': { args: z.tuple([]), result: z.object({ root: z.string(), folders: z.array(z.string()), projects: z.array(PcbProjectInfoSchema) }) },
+  'pcb:recent': { args: z.tuple([]), result: z.array(PcbProjectInfoSchema) },
+  'pcb:create': { args: z.tuple([z.object({ name: z.string().min(1).max(80), folder: z.string().max(80), template: PcbTemplateSchema })]), result: OrFailure(z.object({ project: PcbProjectInfoSchema, generated: z.array(z.string()) })) },
+  /** A design from the Electronics Assistant, written as a new KiCad project. */
+  'pcb:create-from-design': { args: z.tuple([CircuitDesignSchema, z.string().max(80)]), result: OrFailure(z.object({ project: PcbProjectInfoSchema, generated: z.array(z.string()) })) },
+  'pcb:create-folder': { args: z.tuple([z.string().min(1).max(80)]), result: OrFailure(z.object({ folder: z.string() })) },
+  'pcb:move': { args: z.tuple([PcbProjectId, z.string().max(80)]), result: OrFailure(PcbProjectInfoSchema) },
+  /** Move a project to the computer's trash (it can be restored from there). */
+  'pcb:trash': { args: z.tuple([PcbProjectId]), result: OrFailure(z.object({ ok: z.literal(true) })) },
+  /** Copy a KiCad project the user picks into the projects folder. Null = cancelled. */
+  'pcb:import': { args: z.tuple([z.string().max(80)]), result: OrFailure(PcbProjectInfoSchema).nullable() },
+  /** Open a KiCad project where it is (not copied). Null = cancelled. */
+  'pcb:open-dialog': { args: z.tuple([]), result: OrFailure(PcbProjectInfoSchema).nullable() },
+  'pcb:open': { args: z.tuple([PcbProjectId]), result: OrFailure(PcbProjectInfoSchema) },
+  'pcb:files': { args: z.tuple([PcbProjectId]), result: OrFailure(z.array(PcbFileSchema)) },
+  /** Open a KiCad editor on the project (a separate KiCad window the app keeps track of). */
+  'pcb:open-editor': { args: z.tuple([PcbProjectId, PcbEditorSchema]), result: z.object({ ok: z.boolean(), message: z.string() }) },
+  /** The schematic or one board side drawn by KiCad as SVG. */
+  'pcb:preview': { args: z.tuple([PcbProjectId, z.enum(['schematic', 'board-front', 'board-back'])]), result: OrFailure(z.object({ svgs: z.array(z.string().max(40 * 1024 * 1024)) })) },
+  /** The board as a 3D model (glTF binary), exported by KiCad with the parts' 3D models. */
+  'pcb:model3d': { args: z.tuple([PcbProjectId]), result: OrFailure(z.object({ glb: Bytes })) },
+  /** KiCad's ray-traced picture of the board (KiCad 9 or later). */
+  'pcb:render': { args: z.tuple([PcbProjectId, z.enum(['top', 'bottom', 'front', 'back', 'left', 'right'])]), result: OrFailure(z.object({ png: Bytes })) },
+  'pcb:check': { args: z.tuple([PcbProjectId, z.enum(['erc', 'drc'])]), result: OrFailure(CheckReportSchema) },
+  /** The schematic's netlist and the assistant's design review of it. */
+  'pcb:netlist': { args: z.tuple([PcbProjectId]), result: OrFailure(z.object({ netlist: NetlistSchema, review: z.array(ReviewFindingSchema) })) },
+  'pcb:export': { args: z.tuple([PcbProjectId, PcbExportKindSchema]), result: OrFailure(z.object({ dir: z.string(), files: z.array(z.string()), warnings: z.array(z.string()) })).nullable() },
+  /** Show the project (or its fabrication folder) in the file manager. */
+  'pcb:reveal': { args: z.tuple([PcbProjectId, z.enum(['project', 'fabrication'])]), result: z.boolean() },
+  'pcb:lib-search': { args: z.tuple([z.enum(['symbol', 'footprint']), z.string().max(80), z.string().max(120)]), result: OrFailure(z.object({ libraries: z.array(z.string()), entries: z.array(LibraryEntrySchema), truncated: z.boolean() })) },
+  'pcb:lib-preview': { args: z.tuple([z.enum(['symbol', 'footprint']), z.string().min(1).max(120), z.string().min(1).max(200)]), result: OrFailure(z.object({ svg: z.string().max(8 * 1024 * 1024) })) },
+  /** Copies of the project's KiCad files kept each time they change (newest first). */
+  'pcb:snapshots': { args: z.tuple([PcbProjectId]), result: z.array(PcbSnapshotSchema) },
+  'pcb:restore': { args: z.tuple([PcbProjectId, z.string().max(40)]), result: OrFailure(z.object({ ok: z.literal(true) })) },
 } as const;
 
 /** Main → renderer push events. */
@@ -311,6 +374,12 @@ export const eventContract = {
   /** The window is closing with unsaved changes; the renderer asks the learner what to do. */
   'app:close-requested': z.object({}),
   'window:state': z.object({ maximized: z.boolean() }),
+  /** A PCB project's KiCad files changed on disk (saved in KiCad). */
+  'pcb:changed': z.object({ id: z.string(), file: z.string() }),
+  /** A KiCad editor the app opened started or closed. */
+  'pcb:editor': z.object({ id: z.string(), editor: PcbEditorSchema, running: z.boolean() }),
+  /** Progress lines from kicad-cli. */
+  'pcb:log': z.object({ line: z.string() }),
 } as const;
 
 export type Channel = keyof typeof ipcContract;
@@ -466,6 +535,35 @@ export interface StudioBridge {
   media: {
     /** A photo or video the learner made (drone camera, phone camera), saved where they choose. */
     save(fileName: string, bytes: Uint8Array): Promise<{ path: string } | { error: string } | null>;
+  };
+  pcb: {
+    status(refresh: boolean): Promise<KicadStatus>;
+    list(): Promise<{ root: string; folders: string[]; projects: PcbProjectInfo[] }>;
+    recent(): Promise<PcbProjectInfo[]>;
+    create(req: { name: string; folder: string; template: PcbTemplate }): Promise<{ project: PcbProjectInfo; generated: string[] } | { error: string }>;
+    createFromDesign(design: CircuitDesign, folder: string): Promise<{ project: PcbProjectInfo; generated: string[] } | { error: string }>;
+    createFolder(name: string): Promise<{ folder: string } | { error: string }>;
+    move(id: string, folder: string): Promise<PcbProjectInfo | { error: string }>;
+    trash(id: string): Promise<{ ok: true } | { error: string }>;
+    import(folder: string): Promise<PcbProjectInfo | { error: string } | null>;
+    openDialog(): Promise<PcbProjectInfo | { error: string } | null>;
+    open(id: string): Promise<PcbProjectInfo | { error: string }>;
+    files(id: string): Promise<PcbFile[] | { error: string }>;
+    openEditor(id: string, editor: PcbEditor): Promise<{ ok: boolean; message: string }>;
+    preview(id: string, kind: 'schematic' | 'board-front' | 'board-back'): Promise<{ svgs: string[] } | { error: string }>;
+    model3d(id: string): Promise<{ glb: Uint8Array } | { error: string }>;
+    render(id: string, side: 'top' | 'bottom' | 'front' | 'back' | 'left' | 'right'): Promise<{ png: Uint8Array } | { error: string }>;
+    check(id: string, kind: 'erc' | 'drc'): Promise<CheckReport | { error: string }>;
+    netlist(id: string): Promise<{ netlist: Netlist; review: ReviewFinding[] } | { error: string }>;
+    exportFiles(id: string, kind: PcbExportKind): Promise<{ dir: string; files: string[]; warnings: string[] } | { error: string } | null>;
+    reveal(id: string, what: 'project' | 'fabrication'): Promise<boolean>;
+    libSearch(kind: 'symbol' | 'footprint', library: string, query: string): Promise<{ libraries: string[]; entries: LibraryEntry[]; truncated: boolean } | { error: string }>;
+    libPreview(kind: 'symbol' | 'footprint', library: string, name: string): Promise<{ svg: string } | { error: string }>;
+    snapshots(id: string): Promise<PcbSnapshot[]>;
+    restore(id: string, at: string): Promise<{ ok: true } | { error: string }>;
+    onChanged(cb: Listener<'pcb:changed'>): Unsubscribe;
+    onEditor(cb: Listener<'pcb:editor'>): Unsubscribe;
+    onLog(cb: Listener<'pcb:log'>): Unsubscribe;
   };
   serial: {
     list(): Promise<PortInfo[]>;

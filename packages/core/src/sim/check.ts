@@ -12,7 +12,7 @@
  */
 import type { BoardDefinition, PinUse } from '../types.js';
 import { CircuitSimulator, logicRail, nodeOfPinField, pinLabel, SUPPLY, SUPPLY_3V3, type Part } from './circuit.js';
-import { analyseLayout, carEncoderPins, carSonarPins, type CircuitLayout } from './layout.js';
+import { analyseLayout, carEncoderPins, carIrPins, carSonarPins, type CircuitLayout } from './layout.js';
 import { GROUND } from './solver.js';
 
 export interface WiringProblem {
@@ -115,6 +115,8 @@ export function checkWiring(pins: PinUse[], layout: CircuitLayout, board: BoardD
   for (const p of carEncoderPins(layout)) driverPins.add(p);
   // So is its ultrasonic sensor.
   for (const p of carSonarPins(layout)) driverPins.add(p);
+  // And its IR distance sensors.
+  for (const p of carIrPins(layout)) driverPins.add(p);
 
   // First use of each pin (a second, different use is the code generator's warning).
   const uses = new Map<string, PinUse & { node: string }>();

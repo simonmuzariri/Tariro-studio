@@ -84,6 +84,7 @@ import {
   breadboardFootprint,
   nearestBoardColumn,
   COLUMNS,
+  carIrId,
   carSonarId,
 } from '@tariro-studio/core';
 import { carOdometer } from '../sim/odometer';
@@ -242,6 +243,19 @@ const PIN_TOP = PCB_Y + PCB_T + HEADER_H;
 const TABLE_REACH = 1000;
 /** The car's front bumper, in its own frame (mm; the front is towards −z). */
 const CAR_FRONT = -70;
+/** The car's IR distance sensors: how far out from the middle they sit (mm), how far they turn out (degrees) and their reach (mm). */
+const IR_SENSOR_X = 45;
+const IR_SENSOR_TURN = 30;
+const IR_RANGE = 800;
+/**
+ * A Sharp GP2Y0A21-type IR distance sensor's output, as a fraction of 5 V, for an obstacle `mm` away:
+ * about 25 / (cm + 1) volts (2.3 V at 10 cm, 1.2 V at 20 cm, 0.6 V at 40 cm), and about 0.3 V with
+ * nothing in range. Closer than 10 cm it reads as 10 cm.
+ */
+export function irLevel(mm: number | undefined): number {
+  const cm = mm === undefined ? 80 : Math.min(80, Math.max(10, mm / 10));
+  return Math.round((25 / (cm + 1) / 5) * 1000) / 1000;
+}
 /** How far ahead of a car with an ultrasonic sensor its wall stands (mm). */
 const WALL_GAP = 500;
 const LED_COLOURS: Record<string, number> = {
@@ -348,6 +362,8 @@ export class BenchScene {
   private obDrag: { what: 'obstacle' | 'fixture'; id: string; part?: ArmPart | undefined; startX: number; startY: number; moved: boolean; grab: { dx: number; dz: number }; plug?: { holes: string[]; ok: boolean } | undefined } | null = null;
   /** What the car's ultrasonic sensor last reported (cm), so it is only reported when it changes. */
   private sonarCm = -1;
+  /** What the car's IR distance sensors last told the simulator (0…1 of 5 V; −1: not yet). */
+  private irSent = { left: -1, right: -1 };
   private place: BoardPlacement = ON_TABLE;
   /** The robot car, when there is one: motors on the board's terminals are its motors. */
   private chassis: ChassisView | undefined;
@@ -1200,6 +1216,12 @@ export class BenchScene {
       this.sonarCm = -1;
       this.reportSonar();
     }
+    if (car?.irPair)
+      for (const side of ['left', 'right'] as const) {
+        const got = state.parts[carIrId(car.id, side)]?.input;
+        if (got !== undefined && this.irSent[side] >= 0 && Math.abs(got - this.irSent[side]) > 0.002) this.irSent = { left: -1, right: -1 };
+      }
+    this.reportIr();
     this.updateParts();
     this.showCustomParts();
   }
@@ -1655,6 +1677,7 @@ export class BenchScene {
     this.carDriven = false;
     this.applyCarPose();
     this.sonarCm = -1;
+    this.irSent = { left: -1, right: -1 };
     this.reportSonar();
     if (away && this.layout.parts.some((p) => p.kind === 'chassis')) this.resetView();
   }
@@ -1747,6 +1770,7 @@ export class BenchScene {
     });
     this.placeObstacles();
     this.sonarCm = -1;
+    this.irSent = { left: -1, right: -1 };
     this.reportSonar();
   }
 
@@ -1778,6 +1802,7 @@ export class BenchScene {
 
   /** Tell the simulator what the car's ultrasonic sensor hears: the distance to the nearest obstacle ahead, or nothing within 4 m. */
   private reportSonar(): void {
+    this.reportIr();
     const car = this.layout.parts.find((q) => q.kind === 'chassis');
     if (!car?.sonar) return;
     const gap = this.sonarGap();
@@ -1785,6 +1810,49 @@ export class BenchScene {
     if (Math.abs(cm - this.sonarCm) < 0.5) return;
     this.sonarCm = cm;
     this.events.operate(carSonarId(car.id), cm / 400);
+  }
+
+  /**
+   * How far each IR distance sensor on the car's bumper is from the nearest obstacle in its beam, mm
+   * (undefined: nothing within 80 cm). They sit on the bumper's front corners, turned 30° out.
+   */
+  private irGaps(): { left: number | undefined; right: number | undefined } {
+    const gap = (side: 'left' | 'right') => {
+      if (!this.obstacles.length) return undefined;
+      const sx = side === 'left' ? -IR_SENSOR_X : IR_SENSOR_X;
+      const from = this.onCar(sx, CHASSIS.z + CAR_FRONT);
+      let best: number | undefined;
+      for (const spread of [-4, 0, 4]) {
+        const a = this.carPose.heading + ((side === 'left' ? IR_SENSOR_TURN : -IR_SENSOR_TURN) + spread) * (Math.PI / 180);
+        const dir = { x: -Math.sin(a), z: -Math.cos(a) };
+        for (const { o } of this.obstacles) {
+          const t = obstacleRay(o, from, dir);
+          if (t !== undefined && t <= IR_RANGE && (best === undefined || t < best)) best = t;
+        }
+      }
+      return best;
+    };
+    return { left: gap('left'), right: gap('right') };
+  }
+
+  /** Tell the simulator what the car's IR distance sensors read: a voltage that rises as a wall comes closer. */
+  private reportIr(): void {
+    const car = this.layout.parts.find((q) => q.kind === 'chassis');
+    if (!car?.irPair) return;
+    const gaps = this.irGaps();
+    for (const side of ['left', 'right'] as const) {
+      const level = irLevel(gaps[side]);
+      if (Math.abs(level - this.irSent[side]) < 0.002) continue;
+      this.irSent[side] = level;
+      this.events.operate(carIrId(car.id, side), level);
+    }
+  }
+
+  /** What the car's IR distance sensors see (for tests): cm to the nearest obstacle on each side, undefined beyond 80 cm. */
+  carIrCm(): { left: number | undefined; right: number | undefined } | undefined {
+    if (!this.layout.parts.find((q) => q.kind === 'chassis')?.irPair) return undefined;
+    const g = this.irGaps();
+    return { left: g.left === undefined ? undefined : g.left / 10, right: g.right === undefined ? undefined : g.right / 10 };
   }
 
   /** Where the car is (for tests): how far its ultrasonic sensor is from the nearest obstacle ahead, cm. */
@@ -2636,6 +2704,16 @@ export class BenchScene {
         sonar.group.position.set(1.5 * PITCH, 0, CAR_FRONT + 6);
         sonar.setLeds(true, false);
         car.group.add(sonar.group);
+      }
+      // The IR distance sensors on the bumper's front corners, turned out to look ahead-left and ahead-right.
+      if (p.irPair) {
+        for (const side of [-1, 1]) {
+          const ir = buildIrDistanceSensor();
+          ir.traverse((o) => (o.userData['partId'] = p.id));
+          ir.rotation.y = (-side * IR_SENSOR_TURN * Math.PI) / 180;
+          ir.position.set(side * IR_SENSOR_X, 2, CAR_FRONT + 10);
+          car.group.add(ir);
+        }
       }
       // A car being built shows only what is fitted; it drives once its motors and wheels are on.
       car.setFitted(carFitted(p));
@@ -4193,6 +4271,39 @@ function buildObstacle(kind: Obstacle['kind']): THREE.Group {
     band.position.y = 6 + (size.h - 6) * 0.42;
     g.add(base, cone, band);
   }
+  return g;
+}
+
+/**
+ * A Sharp GP2Y0A21-type IR distance sensor, as it sits on a car's bumper: a black case (45 × 14 × 13 mm)
+ * with its emitter and receiver lenses looking ahead (−z), its mounting tabs on the sides and a JST lead behind.
+ */
+function buildIrDistanceSensor(): THREE.Group {
+  const g = new THREE.Group();
+  const black = new THREE.MeshStandardMaterial({ color: 0x1d1f24, roughness: 0.55 });
+  const lens = new THREE.MeshStandardMaterial({ color: 0x2a1535, roughness: 0.15, metalness: 0.1 });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(30, 13, 14), black);
+  body.position.y = 6.5;
+  g.add(body);
+  for (const sx of [-1, 1]) {
+    const tab = new THREE.Mesh(new THREE.BoxGeometry(8, 2.5, 8), black);
+    tab.position.set(sx * 19, 1.25, 0);
+    g.add(tab);
+    const ring = new THREE.Mesh(new THREE.CylinderGeometry(5.2, 5.2, 4, 24), black);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(sx * 7.5, 7, -8);
+    g.add(ring);
+    const glass = new THREE.Mesh(new THREE.CircleGeometry(4.2, 24), lens);
+    glass.rotation.y = Math.PI;
+    glass.position.set(sx * 7.5, 7, -10.05);
+    g.add(glass);
+  }
+  const plug = new THREE.Mesh(new THREE.BoxGeometry(9, 5, 4), new THREE.MeshStandardMaterial({ color: 0xf2f0ea, roughness: 0.6 }));
+  plug.position.set(0, 6, 9);
+  g.add(plug);
+  g.traverse((o) => {
+    if (o instanceof THREE.Mesh) o.castShadow = true;
+  });
   return g;
 }
 

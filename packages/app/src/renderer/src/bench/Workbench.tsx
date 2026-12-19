@@ -621,6 +621,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
         wheelTurns: (id: string) => scene.current?.wheelTurns(id),
         carPosition: () => scene.current?.carPosition(),
         carSonarCm: () => scene.current?.carSonarCm(),
+        carIrCm: () => scene.current?.carIrCm(),
         obstacles: () => scene.current?.obstacleList(),
         screenOfObstacle: (id: string) => scene.current?.screenOfObstacle(id),
         fixtures: () => scene.current?.fixtureList(),
@@ -2314,7 +2315,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
           <>
             <h3>{OBSTACLE_NAMES[obstacle.kind]}</h3>
             <p className="bench-muted" data-testid="bench-obstacle-help">
-              {OBSTACLE_SIZE[obstacle.kind].w / 10} × {OBSTACLE_SIZE[obstacle.kind].d / 10} cm, {OBSTACLE_SIZE[obstacle.kind].h / 10} cm tall. Drag it anywhere on the table, even while the car drives: the ultrasonic sensor sees it at once.
+              {OBSTACLE_SIZE[obstacle.kind].w / 10} × {OBSTACLE_SIZE[obstacle.kind].d / 10} cm, {OBSTACLE_SIZE[obstacle.kind].h / 10} cm tall. Drag it anywhere on the table, even while the car drives: the car's sensors see it at once.
             </p>
             <div className="bench-actions">
               <button type="button" className="btn small" onClick={() => turnObstacle(obstacle.id)} data-keys="R" data-testid="bench-obstacle-turn">

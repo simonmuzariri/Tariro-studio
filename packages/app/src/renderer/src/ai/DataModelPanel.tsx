@@ -225,7 +225,7 @@ export default function DataModelPanel({ models, onChange, board, simulator, por
             : boardLink === 'off'
               ? 'The board is not connected.'
               : ''
-      : 'Readings come from the parts on the workbench (move a slider or a light level there).';
+      : 'Readings come from the parts on the workbench (move a slider or a light level there, or an obstacle in front of a robot car’s sensors).';
 
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>

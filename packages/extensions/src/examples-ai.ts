@@ -1,7 +1,7 @@
 /**
  * Stage mode example for Phase 5b: the AI decides, the robot moves (through the safety layer).
  */
-import { defaultStage, newImageModel, type DataModel, type ImageModel, type Stage } from '@tariro-studio/core';
+import { CHASSIS, defaultStage, newImageModel, type CircuitLayout, type DataModel, type ImageModel, type Obstacle, type Stage } from '@tariro-studio/core';
 import type { ExampleProject } from './examples.js';
 import { block, forever, n, program, workspace } from './build.js';
 
@@ -232,15 +232,43 @@ const wallProgram = workspace([
         extraState: { elseIfCount: 1, hasElse: true },
         inputs: { IF0: wallIs('clear'), IF1: wallIs('wall left') },
         do: {
-          DO0: [block('tariro_drive', { fields: { MOVE: 'FORWARD' }, inputs: { SPEED: n(45) } })],
-          DO1: [block('tariro_drive', { fields: { MOVE: 'SPIN_RIGHT' }, inputs: { SPEED: n(40) } })],
-          ELSE: [block('tariro_drive', { fields: { MOVE: 'SPIN_LEFT' }, inputs: { SPEED: n(40) } })],
+          DO0: [block('tariro_drive', { fields: { MOVE: 'FORWARD' }, inputs: { SPEED: n(35) } })],
+          // A turn goes on for a moment before it looks again, so a wall straight ahead (both sensors alike) cannot make it dither.
+          DO1: [block('tariro_drive', { fields: { MOVE: 'SPIN_RIGHT' }, inputs: { SPEED: n(40) } }), block('tariro_wait_ms', { inputs: { MS: n(300) } })],
+          ELSE: [block('tariro_drive', { fields: { MOVE: 'SPIN_LEFT' }, inputs: { SPEED: n(40) } }), block('tariro_wait_ms', { inputs: { MS: n(300) } })],
         },
       }),
       block('tariro_wait_ms', { inputs: { MS: n(50) } }),
     ),
   ),
 ]);
+
+/**
+ * The car on the workbench for it: two IR distance sensors on the bumper (left on A0, right on A1),
+ * in a pen of twelve walls (about 1 m square), with a box to hold up to its sensors while recording.
+ */
+const wallPen = (): Obstacle[] => {
+  const half = 540;
+  const walls: Obstacle[] = [];
+  for (const i of [-1, 0, 1]) {
+    walls.push({ id: `wall-n${i + 1}`, kind: 'wall', x: i * 360, z: CHASSIS.z - half, turn: 0 });
+    walls.push({ id: `wall-s${i + 1}`, kind: 'wall', x: i * 360, z: CHASSIS.z + half, turn: 0 });
+    walls.push({ id: `wall-w${i + 1}`, kind: 'wall', x: -half, z: CHASSIS.z + i * 360, turn: 90 });
+    walls.push({ id: `wall-e${i + 1}`, kind: 'wall', x: half, z: CHASSIS.z + i * 360, turn: 90 });
+  }
+  return [...walls, { id: 'box', kind: 'box', x: 330, z: CHASSIS.z + 330, turn: 0 }];
+};
+const wallCar = (): CircuitLayout => ({
+  version: 1,
+  board: true,
+  parts: [
+    { id: 'car', kind: 'chassis', row: 0, col: 1, rotation: 0, irPair: { left: 'A0', right: 'A1' } },
+    { id: 'motor-left', kind: 'dc-motor', row: 0, col: 1, rotation: 0, terminal: 'A' },
+    { id: 'motor-right', kind: 'dc-motor', row: 0, col: 1, rotation: 0, terminal: 'B' },
+  ],
+  wires: [],
+  obstacles: wallPen(),
+});
 
 /** Tariro Vision (OpenCV) finds a coloured ball and the robot chases it. */
 const chaseStage: Stage = (() => {
@@ -281,10 +309,11 @@ export const AI_EXAMPLES: ExampleProject[] = [
   {
     name: 'ml-wall-car',
     title: 'Machine learning car: avoid walls',
-    description: 'Two sensors at the front (A0, A1). In Machine learning (the ML button), record what "clear", "wall left" and "wall right" read like and train; the Tariro robot then steers away from walls on its own.',
+    description: 'Two sensors at the front (A0, A1). In Machine learning (the ML button), record what "clear", "wall left" and "wall right" read like (hold the box up to the car’s IR sensors on the workbench) and train; the Tariro robot then steers away from walls on its own.',
     kit: 'Robotics',
     boards: ['tariro'],
     extensions: ['ml'],
+    layout: wallCar(),
     workspace: wallProgram,
     dataModels: [wallModel],
   },

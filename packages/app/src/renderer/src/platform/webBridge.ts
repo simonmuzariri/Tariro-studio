@@ -428,6 +428,41 @@ export const webBridge: StudioBridge = {
                     : 'video/webm',
       ),
   },
+  // KiCad runs as a program on a computer, not in a browser or on a phone: the PCB Designer here
+  // offers the Electronics Assistant and KiCad project downloads only (see PcbDesigner.tsx).
+  pcb: (() => {
+    const msg = 'The PCB Designer needs the Tariro Studio desktop app on Windows, macOS or Linux.';
+    const fail = async () => ({ error: msg });
+    return {
+      status: async () => ({ found: false, version: null, major: null, location: null, editors: false, libraries: { symbols: null, footprints: null, models: null }, root: '', problem: msg }),
+      list: async () => ({ root: '', folders: [], projects: [] }),
+      recent: async () => [],
+      create: fail,
+      createFromDesign: fail,
+      createFolder: fail,
+      move: fail,
+      trash: fail,
+      import: fail,
+      openDialog: fail,
+      open: fail,
+      files: fail,
+      openEditor: async () => ({ ok: false, message: msg }),
+      preview: fail,
+      model3d: fail,
+      render: fail,
+      check: fail,
+      netlist: fail,
+      exportFiles: fail,
+      reveal: async () => false,
+      libSearch: fail,
+      libPreview: fail,
+      snapshots: async () => [],
+      restore: fail,
+      onChanged: none,
+      onEditor: none,
+      onLog: none,
+    };
+  })(),
   serial: {
     list: async () => [],
     open: async () => ({ open: false, error: 'The Serial Monitor needs a computer with the board on a USB cable.' }),

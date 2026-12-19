@@ -166,6 +166,12 @@ export const PlacedPartSchema = z.object({
     .optional(),
   /** The robot car's ultrasonic sensor (HC-SR04) on its front bumper: the board pins its TRIG and ECHO go to (5V and GND from the board). */
   sonar: z.object({ trig: z.string().max(4), echo: z.string().max(4) }).optional(),
+  /**
+   * The robot car's two IR distance sensors (Sharp GP2Y0A21 type) on the front corners of its bumper,
+   * looking ahead-left and ahead-right: the analog pins their outputs go to (5V and GND from the board).
+   * Their voltage rises as a wall comes closer.
+   */
+  irPair: z.object({ left: z.string().max(4), right: z.string().max(4) }).optional(),
   /** The robot car with four driven wheels (the 4WD kit): the left pair is Motor A, the right pair Motor B. */
   fourWheel: z.boolean().optional(),
   /** The robot car's parts fitted so far, in building order (see carSteps). Missing: the whole car, built. */
@@ -546,6 +552,13 @@ export function carSonarPins(layout: CircuitLayout): string[] {
   const s = layout.parts.find((p) => p.kind === 'chassis')?.sonar;
   return s ? [s.trig, s.echo].filter(Boolean) : [];
 }
+/** The robot car's IR distance sensor pins (left, right), if it has them. */
+export function carIrPins(layout: CircuitLayout): string[] {
+  const s = layout.parts.find((p) => p.kind === 'chassis')?.irPair;
+  return s ? [s.left, s.right].filter(Boolean) : [];
+}
+/** The simulated part id of the robot car's IR distance sensor on its `side`. */
+export const carIrId = (carId: string, side: 'left' | 'right'): string => `${carId}-ir-${side}`;
 /** The simulated part id of the ultrasonic sensor on the robot car `carId`. */
 export const carSonarId = (carId: string): string => `${carId}-sonar`;
 
@@ -1202,6 +1215,14 @@ export function analyseLayout(layout: CircuitLayout, board: BoardDefinition): La
         echo,
         gnd: 'GND',
       });
+  }
+  // The IR distance sensors on the car's bumper: an analog output between GND and 5V (a divider whose
+  // position the workbench sets from how far the wall is), wired inside the car.
+  for (const side of ['left', 'right'] as const) {
+    const pin = car?.irPair?.[side];
+    const node = pin ? nodeOfPinField(board, pin) : undefined;
+    if (car && node)
+      parts.push({ kind: 'potentiometer', id: carIrId(car.id, side), label: `IR distance sensor (${side}) on the car`, high: '5V', wiper: node, low: 'GND', ohms: 10000 });
   }
   // Kits on the table, on the nets their pins are wired into (a pin wired to nothing is its own net).
   const kitNode = (id: string) => nodeOf.get(id) ?? id;

@@ -30,14 +30,16 @@ void setup() {
 
 void loop() {
   if (false) {
-    tariroMotor('A', true, 45);
-    tariroMotor('B', true, 45);
+    tariroMotor('A', true, 35);
+    tariroMotor('B', true, 35);
   } else if (false) {
     tariroMotor('A', true, 40);
     tariroMotor('B', false, 40);
+    delay(300);
   } else {
     tariroMotor('A', false, 40);
     tariroMotor('B', true, 40);
+    delay(300);
   }
   delay(50);
 }

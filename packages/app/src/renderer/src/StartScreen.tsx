@@ -1,10 +1,11 @@
 import { useEffect, useRef } from 'react';
-import { Blocks, Code, Drone, FileCode2, FolderOpen, History, Palette, X, type IconType } from './ui/icons';
+import pcbIcon from './assets/pcb/pcb-designer.png';
+import { Blocks, CircuitBoard, Code, Drone, FileCode2, FolderOpen, History, Palette, X, type IconType } from './ui/icons';
 
 /** The environment to work in: each shows only its own modes. */
 export type StartChoice = 'blocks' | 'cpp' | 'python' | 'drone';
-/** What a card on the start page opens: an environment, or Blocks straight into Stage mode. */
-export type StartCard = StartChoice | 'stage';
+/** What a card on the start page opens: an environment, Blocks straight into Stage mode, or the PCB Designer. */
+export type StartCard = StartChoice | 'stage' | 'pcb';
 
 interface Card {
   id: StartCard;
@@ -13,6 +14,8 @@ interface Card {
   text: string;
   /** The card's tile colour (a hue of Tariro's palette). */
   tone: string;
+  /** A picture used as the whole tile, in place of the icon. */
+  image?: string;
 }
 
 const GROUPS: Array<{ title: string; cards: Card[] }> = [
@@ -32,7 +35,10 @@ const GROUPS: Array<{ title: string; cards: Card[] }> = [
   },
   {
     title: 'More',
-    cards: [{ id: 'drone', Icon: Drone, title: 'Drones', text: 'Program a drone with blocks; fly it in the simulator or a real Tello.', tone: 'amber' }],
+    cards: [
+      { id: 'drone', Icon: Drone, title: 'Drones', text: 'Program a drone with blocks; fly it in the simulator or a real Tello.', tone: 'amber' },
+      { id: 'pcb', Icon: CircuitBoard, image: pcbIcon, title: 'PCB Designer', text: 'Design circuit boards: schematic, layout, 3D and manufacturing files.', tone: 'green' },
+    ],
   },
 ];
 
@@ -78,10 +84,10 @@ export function StartScreen({ onChoose, onContinue, onOpen, fromHome = false }: 
             <section key={g.title} className="start-group" aria-label={g.title}>
               <h3>{g.title}</h3>
               <div className="start-cards">
-                {g.cards.map(({ id, Icon, title, text, tone }, i) => (
+                {g.cards.map(({ id, Icon, image, title, text, tone }, i) => (
                   <button key={id} ref={gi === 0 && i === 0 ? first : undefined} type="button" className={`start-card tone-${tone}`} onClick={() => onChoose(id)} data-testid={`start-${id}`}>
-                    <span className="start-tile" aria-hidden="true">
-                      <Icon className="icon" />
+                    <span className={`start-tile${image ? ' image' : ''}`} aria-hidden="true">
+                      {image ? <img src={image} alt="" /> : <Icon className="icon" />}
                     </span>
                     <span className="start-words">
                       <b>{title}</b>

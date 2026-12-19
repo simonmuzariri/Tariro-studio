@@ -1,0 +1,74 @@
+/** What crosses IPC for the PCB Designer (validated by main in both directions, see ipc.ts). */
+import { z } from 'zod';
+
+export const KicadStatusSchema = z.object({
+  /** kicad-cli was found and answered. */
+  found: z.boolean(),
+  version: z.string().nullable(),
+  /** Major version, e.g. 9. */
+  major: z.number().int().nullable(),
+  /** Where it was found: a path, "flatpak org.kicad.KiCad"… (for the user, never run as given). */
+  location: z.string().nullable(),
+  /** The KiCad editors can be opened from the app. */
+  editors: z.boolean(),
+  libraries: z.object({ symbols: z.string().nullable(), footprints: z.string().nullable(), models: z.string().nullable() }),
+  /** Where Tariro keeps PCB projects. */
+  root: z.string(),
+  problem: z.string().optional(),
+});
+export type KicadStatus = z.infer<typeof KicadStatusSchema>;
+
+/** Projects are named by id (a path relative to the projects folder, or "ext:<n>" for one opened elsewhere). */
+export const PcbProjectId = z.string().min(1).max(300).regex(/^(ext:\d{1,6}|[A-Za-z0-9 _.()-]+(\/[A-Za-z0-9 _.()-]+)?)$/);
+
+export const PcbProjectInfoSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  folder: z.string(),
+  /** Where it is, for the user to see. */
+  path: z.string(),
+  modifiedAt: z.string(),
+  hasSchematic: z.boolean(),
+  hasBoard: z.boolean(),
+  external: z.boolean(),
+});
+export type PcbProjectInfo = z.infer<typeof PcbProjectInfoSchema>;
+
+export const PcbTemplateSchema = z.enum(['blank', 'esp32-starter', 'led-indicator', 'temperature-monitor', 'mosfet-driver']);
+export type PcbTemplate = z.infer<typeof PcbTemplateSchema>;
+
+export const PcbEditorSchema = z.enum(['project', 'schematic', 'pcb', 'symbols', 'footprints', 'viewer3d']);
+export type PcbEditor = z.infer<typeof PcbEditorSchema>;
+
+export const PcbExportKindSchema = z.enum(['fabrication', 'gerbers', 'drill', 'bom', 'pos', 'pdf', 'svg', 'step', 'project-zip']);
+export type PcbExportKind = z.infer<typeof PcbExportKindSchema>;
+
+const ViolationSchema = z.object({
+  type: z.string(),
+  severity: z.enum(['error', 'warning', 'info', 'exclusion']),
+  description: z.string(),
+  items: z.array(z.object({ description: z.string(), x: z.number().optional(), y: z.number().optional() })),
+  explanation: z.string(),
+});
+export const CheckReportSchema = z.object({
+  kind: z.enum(['erc', 'drc']),
+  violations: z.array(ViolationSchema),
+  errors: z.number().int(),
+  warnings: z.number().int(),
+  unconnected: z.number().int(),
+  parity: z.number().int(),
+});
+export const NetlistSchema = z.object({
+  components: z.array(z.object({ ref: z.string(), value: z.string(), footprint: z.string(), libId: z.string(), description: z.string() })),
+  nets: z.array(z.object({ name: z.string(), nodes: z.array(z.object({ ref: z.string(), pin: z.string(), pinfunction: z.string(), pintype: z.string() })) })),
+});
+export const ReviewFindingSchema = z.object({ severity: z.enum(['error', 'warning', 'info']), rule: z.string(), message: z.string(), refs: z.array(z.string()) });
+
+export const LibraryEntrySchema = z.object({ lib: z.string(), name: z.string(), description: z.string() });
+export type LibraryEntry = z.infer<typeof LibraryEntrySchema>;
+
+export const PcbSnapshotSchema = z.object({ at: z.string(), files: z.array(z.string()) });
+export type PcbSnapshot = z.infer<typeof PcbSnapshotSchema>;
+
+export const PcbFileSchema = z.object({ name: z.string(), size: z.number(), modifiedAt: z.string() });
+export type PcbFile = z.infer<typeof PcbFileSchema>;

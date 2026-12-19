@@ -32,6 +32,7 @@ import { useLive } from './hardware/useLive';
 import { registry } from './registry';
 import { deriveCircuit, mlContext } from '@tariro-studio/extensions';
 import logo from './assets/logo.png';
+import pcbIcon from './assets/pcb/pcb-designer.png';
 import { SimulatorPane } from './sim/SimulatorPane';
 import { useSimulation } from './sim/useSimulation';
 
@@ -47,6 +48,7 @@ const Playground = lazy(() => import('./ai/Playground'));
 const DataModelPanel = lazy(() => import('./ai/DataModelPanel'));
 const RlPanel = lazy(() => import('./ai/RlPanel'));
 const TariroVision = lazy(() => import('./vision/TariroVision'));
+const PcbDesigner = lazy(() => import('./pcb/PcbDesigner'));
 import type { RightView } from './ui/PaneTabs';
 import { Splitter } from './ui/Splitter';
 import { TooltipLayer } from './ui/Tooltip';
@@ -176,6 +178,8 @@ export function App() {
   const [showRl, setShowRl] = useState(false);
   /** Tariro Vision (OpenCV on the camera's picture). */
   const [showVision, setShowVision] = useState(false);
+  /** The PCB Designer (KiCad projects). */
+  const [showPcb, setShowPcb] = useState(false);
   /** The gesture or sound trainer (4f), when open. */
   const [trainer, setTrainer] = useState<'gesture' | 'sound' | 'playground' | null>(null);
   const cam = useCamera();
@@ -281,6 +285,8 @@ export function App() {
   const chooseStart = (card: StartCard) => {
     setShowStart(false);
     setHomeOpen(false);
+    // The PCB Designer opens over whatever environment was in use.
+    if (card === 'pcb') return setShowPcb(true);
     // Stage is Blocks, straight into Stage mode.
     const choice: StartChoice = card === 'stage' ? 'blocks' : card;
     setEnv(choice);
@@ -646,6 +652,10 @@ export function App() {
           <ScanEye className="icon" aria-hidden="true" />
           Vision
         </button>
+        <button type="button" className={`btn plain bench-toggle${showPcb ? ' on' : ''}`} aria-pressed={showPcb} onClick={() => setShowPcb(true)} data-tip="PCB Designer: schematics, board layout, 3D and manufacturing files" data-testid="pcb-toggle">
+          <img className="icon app-icon" src={pcbIcon} alt="" aria-hidden="true" />
+          PCB
+        </button>
         {mode === 'upload' && !codeMode && (
           <button type="button" className={`btn plain bench-toggle${showMl ? ' on' : ''}`} aria-pressed={showMl} onClick={() => setShowMl(true)} data-tip="Machine learning: teach a model from your sensors' readings" data-testid="ml-toggle">
             <Brain className="icon" aria-hidden="true" />
@@ -1008,6 +1018,11 @@ export function App() {
       {showVision && (
         <Suspense fallback={null}>
           <TariroVision dataset={project.dataset} onDatasetChange={proj.setDataset} onTrained={proj.setAi} onClose={() => setShowVision(false)} />
+        </Suspense>
+      )}
+      {showPcb && (
+        <Suspense fallback={null}>
+          <PcbDesigner theme={theme} onClose={() => setShowPcb(false)} />
         </Suspense>
       )}
       {showRl && (

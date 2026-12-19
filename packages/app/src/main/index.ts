@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, Menu, session, shell } from 'electron';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { BOARDS, fileNameFor, PRODUCT, tariroFirmata, validateEvent, type EventChannel, type EventPayload, type HandlerMap } from '@tariro-studio/core';
 import { registerIpc } from './ipc-router.js';
 import { APP_ORIGIN, registerAppSchemePrivileges, serveRendererFrom } from './app-protocol.js';
@@ -14,6 +14,8 @@ import { LiveService } from './services/live.js';
 import { REAL_TELLO, TelloService } from './services/tello.js';
 import { CamLink } from './services/camlink.js';
 import { FakeTello } from './services/fake-tello.js';
+import { KicadService } from './services/kicad.js';
+import { PcbError, PcbProjectService } from './services/pcb-projects.js';
 
 const devServerUrl = !app.isPackaged ? process.env['ELECTRON_RENDERER_URL'] : undefined;
 
@@ -127,6 +129,19 @@ async function createToolchain(): Promise<ToolchainService> {
 }
 
 let projects: ProjectService;
+/** The PCB Designer: KiCad found on this computer, and the PCB projects it works on. */
+const kicad = new KicadService({ editor: (e) => emit('pcb:editor', e) });
+let pcb: PcbProjectService;
+/** Errors from the PCB Designer as results the renderer shows; unexpected ones are logged too. */
+async function pcbTry<T>(f: () => T | Promise<T>): Promise<T | { error: string }> {
+  try {
+    return await f();
+  } catch (err) {
+    if (!(err instanceof PcbError)) console.error('[pcb]', err);
+    return failure(err);
+  }
+}
+const KICAD_PRO_FILTER = [{ name: 'PCB project', extensions: ['kicad_pro'] }];
 /** Unsaved changes in the renderer (it tells us); the window asks before closing. */
 let dirty = false;
 let allowClose = false;
@@ -449,6 +464,114 @@ const handlers: HandlerMap = {
       transform: tariroFirmata,
     });
   },
+  'pcb:status': (refresh) => {
+    const status = kicad.status(pcb.root, refresh);
+    // Start reading the symbol libraries now, so the first library search is quick.
+    void kicad.libraries()?.allSymbols();
+    return status;
+  },
+  'pcb:list': () => pcb.list(),
+  'pcb:recent': () => pcb.recent(),
+  'pcb:create': ({ name, folder, template }) => pcbTry(() => pcb.create(name, folder, template)),
+  'pcb:create-from-design': (design, folder) => pcbTry(() => pcb.createFromDesign(design, folder)),
+  'pcb:create-folder': (name) => pcbTry(() => ({ folder: pcb.createFolder(name) })),
+  'pcb:move': (id, folder) => pcbTry(() => pcb.move(id, folder)),
+  'pcb:trash': (id) =>
+    pcbTry(async () => {
+      const dir = pcb.folderForTrash(id);
+      if (dir) await shell.trashItem(dir);
+      return { ok: true as const };
+    }),
+  'pcb:import': async (folder) => {
+    const win = focusedWindow();
+    const opts = { title: 'Import a PCB project (it is copied into Tariro PCB)', filters: KICAD_PRO_FILTER, properties: ['openFile' as const] };
+    const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+    const file = r.filePaths[0];
+    if (r.canceled || !file) return null;
+    return pcbTry(() => pcb.importProject(file, folder));
+  },
+  'pcb:open-dialog': async () => {
+    const win = focusedWindow();
+    const opts = { title: 'Open a PCB project', filters: KICAD_PRO_FILTER, properties: ['openFile' as const] };
+    const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+    const file = r.filePaths[0];
+    if (r.canceled || !file) return null;
+    return pcbTry(() => pcb.openExternal(file));
+  },
+  'pcb:open': (id) => pcbTry(() => pcb.open(id)),
+  'pcb:files': (id) => pcbTry(() => pcb.files(id)),
+  'pcb:open-editor': async (id, editor) => {
+    const r = await pcbTry(() => pcb.resolve(id));
+    if ('error' in r) return { ok: false, message: r.error };
+    const file = editor === 'schematic' ? r.sch : editor === 'pcb' || editor === 'viewer3d' ? r.pcb : r.pro;
+    if (!existsSync(file)) return { ok: false, message: editor === 'pcb' ? 'There is no board yet: open the schematic and use "Update PCB from Schematic" (F8) in the PCB editor.' : 'That file does not exist yet.' };
+    return kicad.openEditor(id, editor, file);
+  },
+  'pcb:preview': (id, kind) => pcbTry(async () => ({ svgs: await pcb.preview(id, kind) })),
+  'pcb:model3d': (id) => pcbTry(async () => ({ glb: await pcb.model3d(id) })),
+  'pcb:render': (id, side) => pcbTry(async () => ({ png: await pcb.render(id, side) })),
+  'pcb:check': (id, kind) => pcbTry(() => pcb.check(id, kind)),
+  'pcb:netlist': (id) => pcbTry(() => pcb.netlist(id)),
+  'pcb:export': async (id, kind) => {
+    if (kind !== 'project-zip') return pcbTry(() => pcb.exportFiles(id, kind));
+    // The whole project, to open in KiCad anywhere: saved where the user chooses.
+    const zip = await pcbTry(() => pcb.projectZip(id));
+    if ('error' in zip) return zip;
+    const win = focusedWindow();
+    const opts = { title: 'Export the PCB project', defaultPath: join(app.getPath('documents'), zip.name), filters: [{ name: 'Zip archive', extensions: ['zip'] }] };
+    const r = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts);
+    if (r.canceled || !r.filePath) return null;
+    return pcbTry(() => {
+      const path = projects.writeBytes(r.filePath!, zip.bytes);
+      return { dir: dirname(path), files: [path], warnings: [] };
+    });
+  },
+  'pcb:reveal': async (id, what) => {
+    const r = await pcbTry(() => (what === 'fabrication' ? pcb.fabricationDir(id) : pcb.resolve(id).pro));
+    if (typeof r !== 'string') return false;
+    if (what === 'fabrication') {
+      if (!existsSync(r)) return false;
+      return (await shell.openPath(r)) === '';
+    }
+    shell.showItemInFolder(r);
+    return true;
+  },
+  'pcb:lib-search': (kind, library, query) =>
+    pcbTry(async () => {
+      const libs = kicad.libraries();
+      if (!libs) return { libraries: [], entries: [], truncated: false };
+      const q = query.trim().toLowerCase();
+      const libraries = kind === 'symbol' ? libs.symbolLibraries() : libs.footprintLibraries();
+      let entries = kind === 'symbol' ? (library || q ? (await libs.allSymbols()).filter((e) => !library || e.lib === library) : []) : library ? libs.footprints(library) : [];
+      if (q) entries = entries.filter((e) => `${e.lib}:${e.name} ${e.description}`.toLowerCase().includes(q));
+      return { libraries, entries: entries.slice(0, 300), truncated: entries.length > 300 };
+    }),
+  'pcb:lib-preview': (kind, library, name) =>
+    pcbTry(async () => {
+      const libs = kicad.libraries();
+      const source = kind === 'symbol' ? libs?.symbolFile(library) : libs?.footprintDir(library);
+      if (!source) throw new PcbError('That library was not found.');
+      if (!/^[^\\/]{1,200}$/.test(name) || name.includes('\0')) throw new PcbError('Not a part name.');
+      const out = join(app.getPath('userData'), 'pcb', 'cache', 'library-preview');
+      rmSync(out, { recursive: true, force: true });
+      mkdirSync(out, { recursive: true });
+      const res = await kicad.cli(kind === 'symbol' ? ['sym', 'export', 'svg', '--symbol', name, '--output', out, source] : ['fp', 'export', 'svg', '--footprint', name, '--output', out, source], { timeoutMs: 60_000 });
+      const svg = readdirSync(out).find((f) => f.endsWith('.svg'));
+      if (!svg) throw new PcbError(`It could not be drawn${res.stderr ? `: ${res.stderr.trim().split('\n').pop()}` : '.'}`);
+      return { svg: readFileSync(join(out, svg), 'utf8') };
+    }),
+  'pcb:snapshots': (id) => {
+    try {
+      return pcb.snapshots(id);
+    } catch {
+      return [];
+    }
+  },
+  'pcb:restore': (id, at) =>
+    pcbTry(() => {
+      pcb.restore(id, at);
+      return { ok: true as const };
+    }),
   'serial:list': () => serial.refresh(),
   'serial:open': (path, baud) => serial.open(path, baud),
   'serial:close': () => serial.close(),
@@ -557,6 +680,12 @@ app.whenReady().then(() => {
   toolchainReady = createToolchain();
   projects = new ProjectService(app.getPath('userData'));
   projects.startSession();
+  // Development/test only: TARIRO_PCB_ROOT puts the PCB projects folder elsewhere (never in packaged builds).
+  const pcbDocs = !app.isPackaged && process.env['TARIRO_PCB_ROOT'] ? process.env['TARIRO_PCB_ROOT'] : app.getPath('documents');
+  pcb = new PcbProjectService(pcbDocs, app.getPath('userData'), kicad, {
+    changed: (e) => emit('pcb:changed', e),
+    log: (line) => emit('pcb:log', { line: line.slice(0, 2000) }),
+  });
   // The app has its own menus and shortcuts; Electron's default menu would also bind Ctrl+R to
   // "reload", which is our Verify. macOS keeps the system menu for copy/paste and quit.
   if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
@@ -578,6 +707,7 @@ app.on('before-quit', () => {
   void tello.disconnect();
   camlink.stop();
   fakeTello?.stop();
+  pcb?.close();
 });
 
 app.on('window-all-closed', () => {

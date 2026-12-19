@@ -40,7 +40,7 @@ export function wiringGuide(layout: CircuitLayout, board: BoardDefinition): Wiri
   const steps: GuideStep[] = [];
   for (const p of clean.parts) {
     if (p.kind === 'chassis') {
-      steps.push({ title: 'Robot car', how: `Fix ${board.name} on the car's deck. The left motor is Motor A, the right one Motor B.${p.encoders ? ` Wheel encoders: left to pin ${p.encoders.left || '—'}, right to pin ${p.encoders.right || '—'} (with 5V and GND from the board).` : ''}${p.sonar ? ` Ultrasonic sensor on the front bumper: TRIG to pin ${p.sonar.trig || '—'}, ECHO to pin ${p.sonar.echo || '—'}, VCC to 5V and GND to GND.` : ''}` });
+      steps.push({ title: 'Robot car', how: `Fix ${board.name} on the car's deck. The left motor is Motor A, the right one Motor B.${p.encoders ? ` Wheel encoders: left to pin ${p.encoders.left || '—'}, right to pin ${p.encoders.right || '—'} (with 5V and GND from the board).` : ''}${p.sonar ? ` Ultrasonic sensor on the front bumper: TRIG to pin ${p.sonar.trig || '—'}, ECHO to pin ${p.sonar.echo || '—'}, VCC to 5V and GND to GND.` : ''}${p.irPair ? ` IR distance sensors on the bumper's front corners, angled out: the left one's output to ${p.irPair.left || '—'}, the right one's to ${p.irPair.right || '—'}, each with 5V and GND.` : ''}` });
       continue;
     }
     const holes = legHoles(p) ?? [];

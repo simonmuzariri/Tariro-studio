@@ -1,0 +1,684 @@
+/**
+ * PCB Designer projects: plain KiCad project folders under Documents/Tariro PCB (or opened where
+ * they are), and the work done on them with kicad-cli (previews, checks, exports).
+ *
+ * The renderer names a project by id only. An id is a folder path relative to the projects folder
+ * (checked to stay inside it), or "ext:<n>" for a project the user opened elsewhere through a file
+ * dialog. Every file read, written or passed to KiCad is one of that project's own files.
+ */
+import { createHash } from 'node:crypto';
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, watch, type FSWatcher } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { zipSync } from 'fflate';
+import {
+  generateKicadProject,
+  parseCheckReport,
+  parseNetlist,
+  reviewDesign,
+  templateDesign,
+  type CheckReport,
+  type CircuitDesign,
+  type Netlist,
+  type PcbExportKind,
+  type PcbFile,
+  type PcbProjectInfo,
+  type PcbSnapshot,
+  type PcbTemplate,
+  type ReviewFinding,
+} from '@tariro-studio/core';
+import type { KicadService } from './kicad.js';
+
+const MAX_RECENT = 10;
+const MAX_SNAPSHOTS = 25;
+/** Import limits: a KiCad project folder bigger than this is not a project. */
+const IMPORT_MAX_FILES = 3000;
+const IMPORT_MAX_BYTES = 400 * 1024 * 1024;
+const KICAD_FILE = /\.(kicad_pro|kicad_sch|kicad_pcb|kicad_prl|kicad_sym|kicad_mod|kicad_dru|kicad_wks)$|^(sym-lib-table|fp-lib-table)$/;
+/** The files a snapshot keeps (the design itself; libraries and outputs are not snapshotted). */
+const SNAPSHOT_FILE = /\.(kicad_pro|kicad_sch|kicad_pcb)$|^(sym-lib-table|fp-lib-table)$/;
+
+export class PcbError extends Error {}
+
+interface Resolved {
+  id: string;
+  dir: string;
+  base: string;
+  pro: string;
+  sch: string;
+  pcb: string;
+  external: boolean;
+}
+
+export interface PcbProjectEvents {
+  changed(e: { id: string; file: string }): void;
+  log(line: string): void;
+}
+
+/** A folder or project name the user typed, made safe as a single folder name. */
+export function safeName(name: string): string {
+  const s = name
+    .normalize('NFKD')
+    .replace(/[^A-Za-z0-9 _.()-]+/g, '-')
+    .replace(/^[\s.-]+|[\s.-]+$/g, '')
+    .slice(0, 60);
+  if (!s || s === '.' || s === '..') throw new PcbError('Choose a name with letters or numbers in it.');
+  return s;
+}
+
+export class PcbProjectService {
+  readonly root: string;
+  private readonly stateDir: string;
+  private readonly externalFile: string;
+  private readonly recentFile: string;
+  private readonly watchers = new Map<string, FSWatcher>();
+  private readonly pendingChange = new Map<string, ReturnType<typeof setTimeout>>();
+
+  constructor(
+    documentsDir: string,
+    userData: string,
+    private readonly kicad: KicadService,
+    private readonly events: PcbProjectEvents,
+  ) {
+    this.root = join(documentsDir, 'Tariro PCB');
+    this.stateDir = join(userData, 'pcb');
+    this.externalFile = join(this.stateDir, 'external.json');
+    this.recentFile = join(this.stateDir, 'recent.json');
+    mkdirSync(this.stateDir, { recursive: true });
+  }
+
+  private ensureRoot() {
+    mkdirSync(this.root, { recursive: true });
+  }
+
+  // ── ids and paths ──
+
+  private externals(): string[] {
+    try {
+      const v = JSON.parse(readFileSync(this.externalFile, 'utf8')) as unknown;
+      return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** Register a project folder opened through a dialog; its id stays the same across starts. */
+  registerExternal(dir: string): string {
+    const list = this.externals();
+    const abs = resolve(dir);
+    let i = list.indexOf(abs);
+    if (i < 0) {
+      list.push(abs);
+      i = list.length - 1;
+      writeFileSync(this.externalFile, JSON.stringify(list));
+    }
+    return `ext:${i}`;
+  }
+
+  /** The project folder for an id; throws if the id escapes the projects folder or has no KiCad project. */
+  resolve(id: string): Resolved {
+    let dir: string;
+    let external = false;
+    if (id.startsWith('ext:')) {
+      const p = this.externals()[Number(id.slice(4))];
+      if (!p) throw new PcbError('That project is no longer in the list. Open it again.');
+      dir = p;
+      external = true;
+    } else {
+      dir = resolve(this.root, id);
+      const back = relative(this.root, dir);
+      if (!back || back.startsWith('..') || isAbsolute(back) || back.split(/[\\/]/).length > 2) throw new PcbError('Not a project in the projects folder.');
+    }
+    if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new PcbError('The project folder was moved or deleted.');
+    const pro = readdirSync(dir).find((f) => f.endsWith('.kicad_pro'));
+    if (!pro) throw new PcbError('This folder has no PCB project (.kicad_pro) in it.');
+    const base = pro.slice(0, -'.kicad_pro'.length);
+    return { id, dir, base, pro: join(dir, pro), sch: join(dir, `${base}.kicad_sch`), pcb: join(dir, `${base}.kicad_pcb`), external };
+  }
+
+  info(r: Resolved): PcbProjectInfo {
+    const mtime = Math.max(...[r.pro, r.sch, r.pcb].filter((f) => existsSync(f)).map((f) => statSync(f).mtimeMs));
+    return {
+      id: r.id,
+      // The folder's name is the one the user gave; the KiCad files use a file-safe form of it.
+      name: basename(r.dir),
+      folder: r.external ? '' : dirname(r.id) === '.' ? '' : dirname(r.id),
+      path: r.dir,
+      modifiedAt: new Date(mtime).toISOString(),
+      hasSchematic: existsSync(r.sch),
+      hasBoard: existsSync(r.pcb),
+      external: r.external,
+    };
+  }
+
+  // ── listing ──
+
+  list(): { root: string; folders: string[]; projects: PcbProjectInfo[] } {
+    this.ensureRoot();
+    const folders: string[] = [];
+    const projects: PcbProjectInfo[] = [];
+    const tryAdd = (id: string) => {
+      try {
+        projects.push(this.info(this.resolve(id)));
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    for (const e of readdirSync(this.root, { withFileTypes: true })) {
+      if (!e.isDirectory() || e.name.startsWith('.')) continue;
+      if (tryAdd(e.name)) continue;
+      folders.push(e.name);
+      for (const sub of readdirSync(join(this.root, e.name), { withFileTypes: true })) if (sub.isDirectory() && !sub.name.startsWith('.')) tryAdd(`${e.name}/${sub.name}`);
+    }
+    this.externals().forEach((_, i) => tryAdd(`ext:${i}`));
+    projects.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt));
+    return { root: this.root, folders: folders.sort(), projects };
+  }
+
+  recent(): PcbProjectInfo[] {
+    let ids: string[] = [];
+    try {
+      ids = (JSON.parse(readFileSync(this.recentFile, 'utf8')) as unknown[]).filter((x): x is string => typeof x === 'string');
+    } catch {
+      /* none yet */
+    }
+    const out: PcbProjectInfo[] = [];
+    for (const id of ids) {
+      try {
+        out.push(this.info(this.resolve(id)));
+      } catch {
+        /* moved or deleted */
+      }
+    }
+    return out;
+  }
+
+  touch(id: string): void {
+    const ids = [id, ...this.recent().map((p) => p.id).filter((x) => x !== id)].slice(0, MAX_RECENT);
+    writeFileSync(this.recentFile, JSON.stringify(ids));
+  }
+
+  open(id: string): PcbProjectInfo {
+    const r = this.resolve(id);
+    this.touch(id);
+    this.watch(r);
+    return this.info(r);
+  }
+
+  // ── creating ──
+
+  createFolder(name: string): string {
+    this.ensureRoot();
+    const n = safeName(name);
+    const dir = join(this.root, n);
+    if (existsSync(dir)) throw new PcbError(`A folder or project called "${n}" already exists.`);
+    mkdirSync(dir);
+    return n;
+  }
+
+  private folderDir(folder: string): { dir: string; prefix: string } {
+    this.ensureRoot();
+    if (!folder) return { dir: this.root, prefix: '' };
+    const f = safeName(folder);
+    const dir = join(this.root, f);
+    if (!existsSync(dir)) mkdirSync(dir);
+    else if (readdirSync(dir).some((x) => x.endsWith('.kicad_pro'))) throw new PcbError(`"${f}" is a project, not a folder.`);
+    return { dir, prefix: `${f}/` };
+  }
+
+  /** Write a design as a new KiCad project folder. */
+  createFromDesign(design: CircuitDesign, folder: string): { project: PcbProjectInfo; generated: string[] } {
+    const { dir: parent, prefix } = this.folderDir(folder);
+    const dirName = safeName(design.name);
+    const dir = join(parent, dirName);
+    if (existsSync(dir)) throw new PcbError(`A project called "${dirName}" already exists in ${folder || 'the projects folder'}. Choose another name.`);
+    const libs = this.kicad.libraries();
+    const out = generateKicadProject(design, libs ?? undefined);
+    // Written into a temporary folder first, then renamed: a half-written project never appears.
+    const tmp = `${dir}.creating`;
+    rmSync(tmp, { recursive: true, force: true });
+    for (const [name, text] of Object.entries(out.files)) {
+      const file = join(tmp, name);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, text);
+    }
+    renameSync(tmp, dir);
+    const id = `${prefix}${dirName}`;
+    const generated = out.generated.map((g) => `${g.ref}: ${[g.symbol && 'symbol', g.footprint && 'footprint'].filter(Boolean).join(' and ')} generated (not found in the component libraries)`);
+    return { project: this.open(id), generated };
+  }
+
+  create(name: string, folder: string, template: PcbTemplate): { project: PcbProjectInfo; generated: string[] } {
+    return this.createFromDesign(templateDesign(template, safeName(name)), folder);
+  }
+
+  /** Copy a KiCad project folder (the one holding `proFile`) into the projects folder, after checking it. */
+  importProject(proFile: string, folder: string): PcbProjectInfo {
+    if (!proFile.endsWith('.kicad_pro')) throw new PcbError('Choose a PCB project file (.kicad_pro).');
+    const src = dirname(resolve(proFile));
+    validateProjectFolder(src);
+    const { dir: parent, prefix } = this.folderDir(folder);
+    if (resolve(src).startsWith(resolve(this.root))) throw new PcbError('That project is already in the projects folder.');
+    let name = safeName(basename(proFile, '.kicad_pro'));
+    while (existsSync(join(parent, name))) name = `${name} (imported)`.slice(0, 60);
+    const dest = join(parent, name);
+    // Only regular files and folders; links are skipped so nothing outside the project is copied.
+    cpSync(src, dest, { recursive: true, dereference: false, filter: (p) => !lstatSync(p).isSymbolicLink() && !/[\\/](\.git|\.history)([\\/]|$)/.test(p) });
+    return this.open(`${prefix}${name}`);
+  }
+
+  /** Open a project where it is: registered so it shows in the list. */
+  openExternal(proFile: string): PcbProjectInfo {
+    if (!proFile.endsWith('.kicad_pro')) throw new PcbError('Choose a PCB project file (.kicad_pro).');
+    const dir = dirname(resolve(proFile));
+    validateProjectFolder(dir);
+    if (resolve(dir).startsWith(`${resolve(this.root)}`)) {
+      const rel = relative(this.root, dir).split(/[\\/]/).join('/');
+      return this.open(rel);
+    }
+    return this.open(this.registerExternal(dir));
+  }
+
+  move(id: string, folder: string): PcbProjectInfo {
+    const r = this.resolve(id);
+    if (r.external) throw new PcbError('Projects opened from elsewhere stay where they are. Import a copy to organise it here.');
+    if (this.kicad.editing(id)) throw new PcbError('Close the project in the editor first.');
+    const { dir: parent, prefix } = this.folderDir(folder);
+    const name = basename(r.dir);
+    const dest = join(parent, name);
+    if (resolve(dest) === resolve(r.dir)) return this.info(r);
+    if (existsSync(dest)) throw new PcbError(`There is already a project called "${name}" there.`);
+    this.unwatch(id);
+    renameSync(r.dir, dest);
+    return this.open(`${prefix}${name}`);
+  }
+
+  /** The folder to move to the trash (the caller uses the OS trash so it can be restored). */
+  folderForTrash(id: string): string {
+    const r = this.resolve(id);
+    if (this.kicad.editing(id)) throw new PcbError('Close the project in the editor first.');
+    this.unwatch(id);
+    if (r.external) {
+      // Opened from elsewhere: only taken off the list, never deleted.
+      const list = this.externals();
+      list[Number(id.slice(4))] = '';
+      writeFileSync(this.externalFile, JSON.stringify(list));
+      return '';
+    }
+    return r.dir;
+  }
+
+  files(id: string): PcbFile[] {
+    const r = this.resolve(id);
+    return readdirSync(r.dir, { withFileTypes: true })
+      .filter((e) => e.isFile())
+      .map((e) => {
+        const s = statSync(join(r.dir, e.name));
+        return { name: e.name, size: s.size, modifiedAt: s.mtime.toISOString() };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  // ── watching, snapshots and recovery ──
+
+  private snapshotDir(r: Resolved): string {
+    return join(this.stateDir, 'snapshots', createHash('sha1').update(r.dir).digest('hex').slice(0, 16));
+  }
+
+  /** Keep a copy of the design files (called when they change; identical copies are skipped). */
+  snapshot(r: Resolved): void {
+    const files = readdirSync(r.dir).filter((f) => SNAPSHOT_FILE.test(f));
+    if (!files.length) return;
+    const dir = this.snapshotDir(r);
+    mkdirSync(dir, { recursive: true });
+    const hash = createHash('sha1');
+    for (const f of files) hash.update(f).update(readFileSync(join(r.dir, f)));
+    const digest = hash.digest('hex');
+    const existing = readdirSync(dir).sort();
+    const last = existing[existing.length - 1];
+    if (last && existsSync(join(dir, last, '.digest')) && readFileSync(join(dir, last, '.digest'), 'utf8') === digest) return;
+    const at = new Date().toISOString().replace(/[:.]/g, '-');
+    const snap = join(dir, at);
+    mkdirSync(snap);
+    for (const f of files) cpSync(join(r.dir, f), join(snap, f));
+    writeFileSync(join(snap, '.digest'), digest);
+    for (const old of existing.slice(0, Math.max(0, existing.length + 1 - MAX_SNAPSHOTS))) rmSync(join(dir, old), { recursive: true, force: true });
+  }
+
+  snapshots(id: string): PcbSnapshot[] {
+    const dir = this.snapshotDir(this.resolve(id));
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir)
+      .sort()
+      .reverse()
+      .map((at) => ({ at, files: readdirSync(join(dir, at)).filter((f) => f !== '.digest') }));
+  }
+
+  /** Put a snapshot's files back (the current files are snapshotted first, so this can be undone). */
+  restore(id: string, at: string): void {
+    const r = this.resolve(id);
+    if (this.kicad.editing(id)) throw new PcbError('Close the project in the editor first, so it does not overwrite the restored files.');
+    if (!/^[0-9TZ-]{10,40}$/.test(at)) throw new PcbError('Unknown snapshot.');
+    const snap = join(this.snapshotDir(r), at);
+    if (!existsSync(snap)) throw new PcbError('That snapshot no longer exists.');
+    this.snapshot(r);
+    for (const f of readdirSync(snap)) if (SNAPSHOT_FILE.test(f)) cpSync(join(snap, f), join(r.dir, f));
+  }
+
+  private watch(r: Resolved): void {
+    if (this.watchers.has(r.id)) return;
+    try {
+      const w = watch(r.dir, { persistent: false }, (_e, file) => {
+        const name = typeof file === 'string' ? file : '';
+        if (!SNAPSHOT_FILE.test(name)) return;
+        clearTimeout(this.pendingChange.get(r.id));
+        this.pendingChange.set(
+          r.id,
+          setTimeout(() => {
+            try {
+              this.snapshot(r);
+            } catch {
+              /* a snapshot never blocks anything */
+            }
+            this.events.changed({ id: r.id, file: name });
+          }, 800),
+        );
+      });
+      this.watchers.set(r.id, w);
+      this.snapshot(r);
+    } catch {
+      /* no live refresh for this project */
+    }
+  }
+
+  private unwatch(id: string) {
+    this.watchers.get(id)?.close();
+    this.watchers.delete(id);
+  }
+
+  close(): void {
+    for (const w of this.watchers.values()) w.close();
+    this.watchers.clear();
+  }
+
+  // ── KiCad operations ──
+
+  private cacheDir(r: Resolved, what: string): string {
+    const d = join(this.stateDir, 'cache', createHash('sha1').update(r.dir).digest('hex').slice(0, 16), what);
+    rmSync(d, { recursive: true, force: true });
+    mkdirSync(d, { recursive: true });
+    return d;
+  }
+
+  private async run(args: string[], what: string, timeoutMs = 180_000): Promise<void> {
+    this.events.log(`kicad-cli ${args.filter((a) => !isAbsolute(a)).join(' ')}`);
+    let res: Awaited<ReturnType<KicadService['cli']>>;
+    try {
+      res = await this.kicad.cli(args, { timeoutMs, onLine: (l) => this.events.log(l) });
+    } catch (err) {
+      throw new PcbError((err as Error).message);
+    }
+    if (res.timedOut) throw new PcbError(`The PCB engine took too long to ${what}.`);
+    if (res.code !== 0 && res.code !== 5) {
+      const msg = `${res.stderr}\n${res.stdout}`.trim().split('\n').filter(Boolean).slice(-4).join(' ');
+      throw new PcbError(`The PCB engine could not ${what}${msg ? `: ${msg}` : '.'}`);
+    }
+  }
+
+  private need(r: Resolved, kind: 'sch' | 'pcb'): string {
+    const f = kind === 'sch' ? r.sch : r.pcb;
+    if (!existsSync(f)) throw new PcbError(kind === 'sch' ? 'This project has no schematic yet.' : 'This project has no board (.kicad_pcb) yet. Create it in the PCB editor with "Update PCB from Schematic".');
+    return f;
+  }
+
+  async preview(id: string, kind: 'schematic' | 'board-front' | 'board-back'): Promise<string[]> {
+    const r = this.resolve(id);
+    const out = this.cacheDir(r, `preview-${kind}`);
+    if (kind === 'schematic') {
+      await this.run(['sch', 'export', 'svg', '--output', out, this.need(r, 'sch')], 'draw the schematic');
+    } else {
+      const front = kind === 'board-front';
+      const copper = copperLayers(this.need(r, 'pcb'));
+      const layers = front ? ['F.Cu', 'F.Mask', 'F.SilkS', 'Edge.Cuts', ...copper.filter((l) => l.startsWith('In'))] : ['B.Cu', 'B.Mask', 'B.SilkS', 'Edge.Cuts'];
+      const file = join(out, 'board.svg');
+      const args = ['pcb', 'export', 'svg', '--output', file, '--layers', layers.join(','), '--exclude-drawing-sheet', '--page-size-mode', '2'];
+      if (!front) args.push('--mirror');
+      if ((this.kicad.locate()?.major ?? 8) >= 9) args.push('--mode-single');
+      await this.run([...args, r.pcb], 'draw the board');
+    }
+    const svgs = readdirSync(out)
+      .filter((f) => f.endsWith('.svg'))
+      .sort()
+      .map((f) => readFileSync(join(out, f), 'utf8'));
+    if (!svgs.length) throw new PcbError('The PCB engine did not produce a drawing.');
+    return svgs;
+  }
+
+  async model3d(id: string): Promise<Uint8Array> {
+    const r = this.resolve(id);
+    const out = this.cacheDir(r, 'model3d');
+    const file = join(out, 'board.glb');
+    await this.run(['pcb', 'export', 'glb', '--output', file, '--subst-models', '--include-tracks', '--include-pads', '--include-zones', '--include-silkscreen', '--include-soldermask', '--force', this.need(r, 'pcb')], 'export the 3D model', 300_000);
+    if (!existsSync(file)) throw new PcbError('The PCB engine did not produce a 3D model.');
+    return new Uint8Array(readFileSync(file));
+  }
+
+  async render(id: string, side: 'top' | 'bottom' | 'front' | 'back' | 'left' | 'right'): Promise<Uint8Array> {
+    const r = this.resolve(id);
+    const k = this.kicad.locate();
+    if ((k?.major ?? 0) < 9) throw new PcbError('Ray-traced pictures need PCB engine version 9 or later; the interactive 3D view still works.');
+    const out = this.cacheDir(r, `render-${side}`);
+    const file = join(out, 'render.png');
+    await this.run(['pcb', 'render', '--output', file, '--side', side, '--width', '1600', '--height', '1000', '--quality', 'basic', '--floor', '--background', 'opaque', this.need(r, 'pcb')], 'render the board', 300_000);
+    return new Uint8Array(readFileSync(file));
+  }
+
+  async check(id: string, kind: 'erc' | 'drc'): Promise<CheckReport> {
+    const r = this.resolve(id);
+    const out = this.cacheDir(r, kind);
+    const file = join(out, `${kind}.json`);
+    if (kind === 'erc') await this.run(['sch', 'erc', '--format', 'json', '--severity-all', '--units', 'mm', '--output', file, this.need(r, 'sch')], 'run the electrical rules check');
+    else {
+      const args = ['pcb', 'drc', '--format', 'json', '--severity-all', '--units', 'mm', '--output', file];
+      if (existsSync(r.sch)) args.push('--schematic-parity');
+      if ((this.kicad.locate()?.major ?? 8) >= 9) args.push('--refill-zones');
+      await this.run([...args, this.need(r, 'pcb')], 'run the design rules check');
+    }
+    if (!existsSync(file)) throw new PcbError('The PCB engine did not write a report.');
+    return parseCheckReport(kind, readFileSync(file, 'utf8'));
+  }
+
+  async netlist(id: string): Promise<{ netlist: Netlist; review: ReviewFinding[] }> {
+    const r = this.resolve(id);
+    const out = this.cacheDir(r, 'netlist');
+    const file = join(out, 'netlist.net');
+    await this.run(['sch', 'export', 'netlist', '--format', 'kicadsexpr', '--output', file, this.need(r, 'sch')], 'read the schematic');
+    const netlist = parseNetlist(readFileSync(file, 'utf8'));
+    return { netlist, review: reviewDesign(netlist) };
+  }
+
+  /**
+   * A copy of the board with its copper pours filled (KiCad 9+ refills during DRC and can save), so
+   * exports include the ground plane even if the user never pressed "Fill all zones".
+   */
+  private async filledBoard(r: Resolved): Promise<{ file: string; warning?: string }> {
+    const pcb = this.need(r, 'pcb');
+    if ((this.kicad.locate()?.major ?? 8) < 9) return { file: pcb, warning: 'This PCB engine version exports zones as last filled: press B in the PCB editor and save before exporting.' };
+    const out = this.cacheDir(r, 'filled');
+    const copy = join(out, basename(pcb));
+    cpSync(pcb, copy);
+    if (existsSync(r.pro)) cpSync(r.pro, join(out, basename(r.pro)));
+    for (const f of ['fp-lib-table', 'sym-lib-table']) if (existsSync(join(r.dir, f))) cpSync(join(r.dir, f), join(out, f));
+    await this.run(['pcb', 'drc', '--refill-zones', '--save-board', '--output', join(out, 'drc.rpt'), copy], 'fill the copper zones');
+    return { file: copy };
+  }
+
+  /** Make manufacturing or exchange files in the project's fabrication folder. */
+  async exportFiles(id: string, kind: Exclude<PcbExportKind, 'project-zip'>): Promise<{ dir: string; files: string[]; warnings: string[] }> {
+    const r = this.resolve(id);
+    const fab = join(r.dir, 'fabrication');
+    const warnings: string[] = [];
+    const made: string[] = [];
+    const sub = (name: string) => {
+      const d = join(fab, name);
+      rmSync(d, { recursive: true, force: true });
+      mkdirSync(d, { recursive: true });
+      return d;
+    };
+    const listNew = (d: string) => made.push(...readdirSync(d).map((f) => join(d, f)));
+
+    const gerbers = async (dir: string) => {
+      const board = await this.filledBoard(r);
+      if (board.warning) warnings.push(board.warning);
+      const copper = copperLayers(board.file);
+      const layers = [...copper, 'F.Paste', 'B.Paste', 'F.SilkS', 'B.SilkS', 'F.Mask', 'B.Mask', 'Edge.Cuts'];
+      await this.run(['pcb', 'export', 'gerbers', '--output', `${dir}/`, '--layers', layers.join(','), '--subtract-soldermask', '--no-protel-ext', board.file], 'export the Gerber files');
+      await this.run(['pcb', 'export', 'drill', '--output', `${dir}/`, '--format', 'excellon', '--excellon-separate-th', '--generate-map', '--map-format', 'gerberx2', '--drill-origin', 'absolute', '--excellon-units', 'mm', board.file], 'export the drill files');
+    };
+
+    switch (kind) {
+      case 'fabrication': {
+        const report = await this.check(id, 'drc');
+        if (report.errors) warnings.push(`DRC found ${report.errors} error${report.errors === 1 ? '' : 's'}${report.unconnected ? ` (${report.unconnected} unrouted connection${report.unconnected === 1 ? '' : 's'})` : ''}. A manufacturer will make the board as drawn: fix them first.`);
+        const d = sub('gerbers');
+        await gerbers(d);
+        const zip: Record<string, Uint8Array> = {};
+        for (const f of readdirSync(d)) zip[f] = new Uint8Array(readFileSync(join(d, f)));
+        const zipFile = join(fab, `${r.base}-gerbers.zip`);
+        writeFileSync(zipFile, zipSync(zip, { level: 6 }));
+        made.push(zipFile);
+        listNew(d);
+        if (existsSync(r.sch)) {
+          const bom = join(fab, `${r.base}-bom.csv`);
+          await this.run(['sch', 'export', 'bom', '--output', bom, '--fields', 'Reference,Value,Footprint,${QUANTITY},${DNP}', '--labels', 'Refs,Value,Footprint,Qty,DNP', '--group-by', 'Value,Footprint', '--exclude-dnp', this.need(r, 'sch')], 'export the bill of materials');
+          made.push(bom);
+        }
+        const pos = join(fab, `${r.base}-positions.csv`);
+        await this.run(['pcb', 'export', 'pos', '--output', pos, '--format', 'csv', '--units', 'mm', '--side', 'both', '--use-drill-file-origin', this.need(r, 'pcb')], 'export the pick-and-place file');
+        made.push(pos);
+        break;
+      }
+      case 'gerbers': {
+        const d = sub('gerbers');
+        await gerbers(d);
+        listNew(d);
+        break;
+      }
+      case 'drill': {
+        const d = sub('drill');
+        await this.run(['pcb', 'export', 'drill', '--output', `${d}/`, '--format', 'excellon', '--excellon-separate-th', '--generate-map', '--map-format', 'pdf', '--excellon-units', 'mm', this.need(r, 'pcb')], 'export the drill files');
+        listNew(d);
+        break;
+      }
+      case 'bom': {
+        mkdirSync(fab, { recursive: true });
+        const bom = join(fab, `${r.base}-bom.csv`);
+        await this.run(['sch', 'export', 'bom', '--output', bom, '--fields', 'Reference,Value,Footprint,${QUANTITY},${DNP}', '--labels', 'Refs,Value,Footprint,Qty,DNP', '--group-by', 'Value,Footprint', this.need(r, 'sch')], 'export the bill of materials');
+        made.push(bom);
+        break;
+      }
+      case 'pos': {
+        mkdirSync(fab, { recursive: true });
+        const pos = join(fab, `${r.base}-positions.csv`);
+        await this.run(['pcb', 'export', 'pos', '--output', pos, '--format', 'csv', '--units', 'mm', '--side', 'both', this.need(r, 'pcb')], 'export the pick-and-place file');
+        made.push(pos);
+        break;
+      }
+      case 'pdf': {
+        mkdirSync(fab, { recursive: true });
+        const pdf = join(fab, `${r.base}-schematic.pdf`);
+        await this.run(['sch', 'export', 'pdf', '--output', pdf, this.need(r, 'sch')], 'export the schematic PDF');
+        made.push(pdf);
+        break;
+      }
+      case 'svg': {
+        const d = sub('svg');
+        if (existsSync(r.sch)) await this.run(['sch', 'export', 'svg', '--output', d, r.sch], 'export the schematic SVG');
+        if (existsSync(r.pcb)) {
+          const args = ['pcb', 'export', 'svg', '--output', join(d, `${r.base}-board.svg`), '--layers', [...copperLayers(r.pcb), 'F.SilkS', 'Edge.Cuts'].join(','), '--exclude-drawing-sheet', '--page-size-mode', '2'];
+          if ((this.kicad.locate()?.major ?? 8) >= 9) args.push('--mode-single');
+          await this.run([...args, r.pcb], 'export the board SVG');
+        }
+        listNew(d);
+        break;
+      }
+      case 'step': {
+        mkdirSync(fab, { recursive: true });
+        const step = join(fab, `${r.base}.step`);
+        await this.run(['pcb', 'export', 'step', '--output', step, '--subst-models', '--force', this.need(r, 'pcb')], 'export the STEP model', 600_000);
+        made.push(step);
+        break;
+      }
+    }
+    return { dir: fab, files: made.map((f) => relative(r.dir, f)), warnings };
+  }
+
+  /** The whole project as a zip (KiCad files and its libraries; no generated outputs). */
+  projectZip(id: string): { name: string; bytes: Uint8Array } {
+    const r = this.resolve(id);
+    const entries: Record<string, Uint8Array> = {};
+    let total = 0;
+    const walk = (d: string, rel: string) => {
+      for (const e of readdirSync(d, { withFileTypes: true })) {
+        if (e.isSymbolicLink()) continue;
+        const p = join(d, e.name);
+        const relName = rel ? `${rel}/${e.name}` : e.name;
+        if (e.isDirectory()) {
+          if (e.name === 'fabrication' || e.name.endsWith('-backups') || e.name.startsWith('.')) continue;
+          walk(p, relName);
+        } else if (e.isFile()) {
+          total += statSync(p).size;
+          if (total > IMPORT_MAX_BYTES) throw new PcbError('The project is too big to zip.');
+          entries[`${r.base}/${relName}`] = new Uint8Array(readFileSync(p));
+        }
+      }
+    };
+    walk(r.dir, '');
+    return { name: `${r.base}.zip`, bytes: zipSync(entries, { level: 6 }) };
+  }
+
+  fabricationDir(id: string): string {
+    return join(this.resolve(id).dir, 'fabrication');
+  }
+}
+
+/** The copper layers a board file declares, in stack order. */
+export function copperLayers(pcbFile: string): string[] {
+  const head = readFileSync(pcbFile, 'utf8').slice(0, 20_000);
+  const layers = [...head.matchAll(/\(\d+ "((?:F|B|In\d+)\.Cu)" (?:signal|power|mixed|jumper)/g)].map((m) => m[1]!);
+  return layers.length ? layers : ['F.Cu', 'B.Cu'];
+}
+
+/** Refuse folders that are not KiCad projects or are suspiciously large, and malformed KiCad files. */
+export function validateProjectFolder(dir: string): void {
+  let files = 0;
+  let bytes = 0;
+  const walk = (d: string, depth: number) => {
+    if (depth > 6) return;
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      if (e.isSymbolicLink() || e.name === '.git') continue;
+      const p = join(d, e.name);
+      if (e.isDirectory()) walk(p, depth + 1);
+      else if (e.isFile()) {
+        files++;
+        bytes += statSync(p).size;
+        if (files > IMPORT_MAX_FILES || bytes > IMPORT_MAX_BYTES) throw new PcbError('That folder is too large to be a PCB project (over 3000 files or 400 MB). Choose the project\'s own folder.');
+      }
+    }
+  };
+  walk(dir, 0);
+  const top = readdirSync(dir);
+  const pro = top.filter((f) => f.endsWith('.kicad_pro'));
+  if (pro.length !== 1) throw new PcbError(pro.length ? 'That folder has more than one PCB project in it.' : 'That folder has no PCB project.');
+  try {
+    JSON.parse(readFileSync(join(dir, pro[0]!), 'utf8'));
+  } catch {
+    throw new PcbError('The .kicad_pro file is damaged (not valid JSON).');
+  }
+  for (const f of top) {
+    if (!KICAD_FILE.test(f) || f.endsWith('.kicad_pro')) continue;
+    const start = readFileSync(join(dir, f), 'utf8').slice(0, 200).trimStart();
+    const expected = f.endsWith('.kicad_sch') ? '(kicad_sch' : f.endsWith('.kicad_pcb') ? '(kicad_pcb' : f.endsWith('.kicad_sym') ? '(kicad_symbol_lib' : null;
+    if (expected && !start.startsWith(expected)) throw new PcbError(`${f} is not a PCB project file this can read (it may be from a very old version).`);
+  }
+}
