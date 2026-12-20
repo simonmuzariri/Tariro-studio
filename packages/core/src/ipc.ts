@@ -12,6 +12,8 @@ import { ProjectSchema, type Project } from './project.js';
 import { DroneCommandSchema, DroneLinkStateSchema, type DroneCommand } from './drone/tello.js';
 import { CircuitDesignSchema, type CircuitDesign } from './pcb/design.js';
 import type { CheckReport, Netlist, ReviewFinding } from './pcb/checks.js';
+import { BoardInfoSchema, DesignRulesSchema, ManufacturingCapabilitiesSchema, ReadinessReportSchema, type BoardInfo, type DesignRules, type ManufacturingCapabilities, type ReadinessReport } from './pcb/manufacturing.js';
+import { AutorouteNetsSchema, AutorouteOptionsSchema, AutorouteResultSchema, AutorouterStatusSchema, type AutorouteOptions, type AutorouteResult, type AutorouterStatus } from './pcb/ipc-types.js';
 import {
   CheckReportSchema,
   KicadStatusSchema,
@@ -349,6 +351,22 @@ export const ipcContract = {
   /** Copies of the project's KiCad files kept each time they change (newest first). */
   'pcb:snapshots': { args: z.tuple([PcbProjectId]), result: z.array(PcbSnapshotSchema) },
   'pcb:restore': { args: z.tuple([PcbProjectId, z.string().max(40)]), result: OrFailure(z.object({ ok: z.literal(true) })) },
+  /** The board's size, layers, smallest track and hole, pads, vias and holes, measured by the PCB engine. */
+  'pcb:board-info': { args: z.tuple([PcbProjectId]), result: OrFailure(BoardInfoSchema) },
+  /** The board's design rules (minimums and the Default net class) from the project file. */
+  'pcb:rules': { args: z.tuple([PcbProjectId]), result: OrFailure(DesignRulesSchema) },
+  'pcb:set-rules': { args: z.tuple([PcbProjectId, DesignRulesSchema]), result: OrFailure(z.object({ ok: z.literal(true) })) },
+  /** Whether the autorouter (Freerouting, Java and the PCB engine's Python) can run here. */
+  'pcb:autorouter': { args: z.tuple([z.boolean()]), result: AutorouterStatusSchema },
+  'pcb:autoroute-nets': { args: z.tuple([PcbProjectId]), result: OrFailure(AutorouteNetsSchema) },
+  /** Route a copy of the board; the result waits (by token) for the user to apply or discard it. */
+  'pcb:autoroute': { args: z.tuple([PcbProjectId, AutorouteOptionsSchema]), result: OrFailure(AutorouteResultSchema) },
+  'pcb:autoroute-apply': { args: z.tuple([z.string().regex(/^[0-9a-f]{16}$/)]), result: OrFailure(z.object({ ok: z.literal(true) })) },
+  'pcb:autoroute-discard': { args: z.tuple([z.string().regex(/^[0-9a-f]{16}$/)]), result: z.boolean() },
+  /** The manufacturing wizard: checks, files, the package and its readiness report. */
+  'pcb:manufacturing': { args: z.tuple([PcbProjectId, ManufacturingCapabilitiesSchema.nullable()]), result: OrFailure(ReadinessReportSchema) },
+  /** The manufacturing package the wizard made, to attach to an order. */
+  'pcb:package': { args: z.tuple([PcbProjectId]), result: OrFailure(z.object({ name: z.string(), bytes: Bytes, ready: z.boolean() })) },
 } as const;
 
 /** Main → renderer push events. */
@@ -561,6 +579,16 @@ export interface StudioBridge {
     libPreview(kind: 'symbol' | 'footprint', library: string, name: string): Promise<{ svg: string } | { error: string }>;
     snapshots(id: string): Promise<PcbSnapshot[]>;
     restore(id: string, at: string): Promise<{ ok: true } | { error: string }>;
+    boardInfo(id: string): Promise<BoardInfo | { error: string }>;
+    rules(id: string): Promise<DesignRules | { error: string }>;
+    setRules(id: string, rules: DesignRules): Promise<{ ok: true } | { error: string }>;
+    autorouter(refresh: boolean): Promise<AutorouterStatus>;
+    autorouteNets(id: string): Promise<{ nets: Array<{ name: string; pads: number; pour: boolean; routed: boolean }> } | { error: string }>;
+    autoroute(id: string, options: AutorouteOptions): Promise<AutorouteResult | { error: string }>;
+    autorouteApply(token: string): Promise<{ ok: true } | { error: string }>;
+    autorouteDiscard(token: string): Promise<boolean>;
+    manufacturing(id: string, capabilities: ManufacturingCapabilities | null): Promise<ReadinessReport | { error: string }>;
+    packageFile(id: string): Promise<{ name: string; bytes: Uint8Array; ready: boolean } | { error: string }>;
     onChanged(cb: Listener<'pcb:changed'>): Unsubscribe;
     onEditor(cb: Listener<'pcb:editor'>): Unsubscribe;
     onLog(cb: Listener<'pcb:log'>): Unsubscribe;

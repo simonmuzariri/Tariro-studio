@@ -74,3 +74,4 @@ export * from './pcb/checks.js';
 export * from './pcb/assistant.js';
 export * from './pcb/ipc-types.js';
 export * from './pcb/templates.js';
+export * from './pcb/manufacturing.js';

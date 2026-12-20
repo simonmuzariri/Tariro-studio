@@ -165,6 +165,6 @@ describe.skipIf(!installed || installed.major < 8)('with KiCad', () => {
       const glb = await svc.model3d(project.id);
       expect(new TextDecoder().decode(glb.slice(0, 4))).toBe('glTF');
     },
-    600_000,
+    1_200_000,
   );
 });

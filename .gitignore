@@ -17,3 +17,6 @@ resources/toolchain.json
 
 # Local Claude Code settings and test logins (this computer only)
 .claude/
+
+# Freerouting (autorouter, GPL-3) is fetched by scripts/fetch-freerouting.mjs, not committed
+resources/freerouting/

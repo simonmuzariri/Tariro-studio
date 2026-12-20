@@ -94,6 +94,8 @@ export interface CheckReport {
   unconnected: number;
   /** DRC: schematic and board disagree. */
   parity: number;
+  /** Errors from the rules themselves (not unrouted connections or schematic differences). */
+  ruleErrors: number;
 }
 
 const ExplainMap: Record<string, string> = {
@@ -190,6 +192,7 @@ export function parseCheckReport(kind: 'erc' | 'drc', json: string): CheckReport
     warnings: all.filter((v) => v.severity === 'warning').length,
     unconnected: unconnected.length,
     parity: parity.length,
+    ruleErrors: violations.filter((v) => v.severity === 'error').length,
   };
 }
 

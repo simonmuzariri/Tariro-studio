@@ -129,3 +129,50 @@ test('PCB: KiCad library search draws a symbol', async () => {
   await expect(page.locator('.pcb-libpreview img')).toBeVisible({ timeout: 60_000 });
   await shot('10-library');
 });
+
+// Not passing yet (20 December 2026): during the full run KiCad's PCB editor window opened by itself,
+// the computer ran short of memory and DRC took over 5 minutes. See docs/SESSION_REFERENCE.md §16.
+test.fixme('PCB: autorouter, board facts and rules, and the manufacturing wizard', async () => {
+  test.setTimeout(1_500_000);
+  const routerDir = join(appDir, '..', '..', 'resources', 'freerouting');
+  test.skip(!existsSync(routerDir) || !readdirSync(routerDir).some((f) => f.endsWith('.jar')), 'The autorouter is not installed (node scripts/fetch-freerouting.mjs)');
+  await page.getByTestId('pcb-new-name').fill('Route me');
+  await page.getByTestId('pcb-template-temperature-monitor').click();
+  await expect(page.getByTestId('pcb-drawing').locator('img')).toBeVisible({ timeout: 90_000 });
+
+  // A generated board is unrouted: the wizard refuses to call it ready.
+  await page.getByTestId('pcb-tab-export').click();
+  await page.getByTestId('pcb-wizard-run').click();
+  await expect(page.getByTestId('pcb-ready-no')).toBeVisible({ timeout: 900_000 });
+  await expect(page.getByTestId('pcb-readiness')).toContainText('not routed');
+  await shot('11-wizard-not-ready');
+
+  // The autorouter routes a copy, reports, and applies only when asked.
+  await page.getByTestId('pcb-tab-board').click();
+  await page.getByTestId('pcb-open-autorouter').click();
+  await page.getByTestId('pcb-autoroute-run').click();
+  await page.waitForTimeout(5000);
+  await shot('12a-routing');
+  await expect(page.getByTestId('pcb-autoroute-result')).toBeVisible({ timeout: 900_000 });
+  await expect(page.getByTestId('pcb-autoroute-result')).toContainText('Every connection routed');
+  await shot('12-autorouted');
+  await page.getByTestId('pcb-autoroute-apply').click();
+  await expect(page.getByTestId('pcb-autorouter')).toContainText('The routes are on the board');
+
+  // Board facts and rules.
+  await page.getByTestId('pcb-tab-rules').click();
+  await expect(page.getByTestId('pcb-board-facts')).toContainText('Copper layers', { timeout: 180_000 });
+  await page.getByTestId('pcb-rule-minTrackMm').fill('0.15');
+  await page.getByTestId('pcb-rules-save').click();
+  await expect(page.getByTestId('pcb-rules')).toContainText('Rules saved');
+  await shot('13-rules');
+
+  // Routed: every connection passes now.
+  await page.getByTestId('pcb-tab-export').click();
+  await page.getByTestId('pcb-wizard-run').click();
+  await expect(page.getByTestId('pcb-readiness')).toContainText('Every connection is routed', { timeout: 900_000 });
+  await shot('14-wizard-after-routing');
+  const fab = join(root, 'Tariro PCB', 'Route me', 'fabrication');
+  expect(readdirSync(fab).some((f) => /-manufacturing(-NOT-READY)?\.zip$/.test(f))).toBe(true);
+  await expect(page.getByTestId('pcb-panel')).not.toContainText('KiCad');
+});

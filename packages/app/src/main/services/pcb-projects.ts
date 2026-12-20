@@ -39,7 +39,7 @@ const SNAPSHOT_FILE = /\.(kicad_pro|kicad_sch|kicad_pcb)$|^(sym-lib-table|fp-lib
 
 export class PcbError extends Error {}
 
-interface Resolved {
+export interface Resolved {
   id: string;
   dir: string;
   base: string;
@@ -403,14 +403,15 @@ export class PcbProjectService {
 
   // ── KiCad operations ──
 
-  private cacheDir(r: Resolved, what: string): string {
+  /** A fresh cache folder for one kind of output (internal to the PCB services). */
+  cacheDir(r: Resolved, what: string): string {
     const d = join(this.stateDir, 'cache', createHash('sha1').update(r.dir).digest('hex').slice(0, 16), what);
     rmSync(d, { recursive: true, force: true });
     mkdirSync(d, { recursive: true });
     return d;
   }
 
-  private async run(args: string[], what: string, timeoutMs = 180_000): Promise<void> {
+  async run(args: string[], what: string, timeoutMs = 180_000): Promise<void> {
     this.events.log(`kicad-cli ${args.filter((a) => !isAbsolute(a)).join(' ')}`);
     let res: Awaited<ReturnType<KicadService['cli']>>;
     try {
@@ -425,7 +426,7 @@ export class PcbProjectService {
     }
   }
 
-  private need(r: Resolved, kind: 'sch' | 'pcb'): string {
+  need(r: Resolved, kind: 'sch' | 'pcb'): string {
     const f = kind === 'sch' ? r.sch : r.pcb;
     if (!existsSync(f)) throw new PcbError(kind === 'sch' ? 'This project has no schematic yet.' : 'This project has no board (.kicad_pcb) yet. Create it in the PCB editor with "Update PCB from Schematic".');
     return f;
@@ -458,7 +459,10 @@ export class PcbProjectService {
     const r = this.resolve(id);
     const out = this.cacheDir(r, 'model3d');
     const file = join(out, 'board.glb');
-    await this.run(['pcb', 'export', 'glb', '--output', file, '--subst-models', '--include-tracks', '--include-pads', '--include-zones', '--include-silkscreen', '--include-soldermask', '--force', this.need(r, 'pcb')], 'export the 3D model', 300_000);
+    const args = ['pcb', 'export', 'glb', '--output', file, '--subst-models', '--include-tracks', '--include-pads', '--include-zones', '--include-silkscreen', '--include-soldermask', '--force'];
+    // KiCad 9+: inner layers (seen through the board edge) and real holes through the board body.
+    if ((this.kicad.locate()?.major ?? 8) >= 9) args.push('--include-inner-copper', '--cut-vias-in-body');
+    await this.run([...args, this.need(r, 'pcb')], 'export the 3D model', 300_000);
     if (!existsSync(file)) throw new PcbError('The PCB engine did not produce a 3D model.');
     return new Uint8Array(readFileSync(file));
   }
@@ -482,7 +486,8 @@ export class PcbProjectService {
       const args = ['pcb', 'drc', '--format', 'json', '--severity-all', '--units', 'mm', '--output', file];
       if (existsSync(r.sch)) args.push('--schematic-parity');
       if ((this.kicad.locate()?.major ?? 8) >= 9) args.push('--refill-zones');
-      await this.run([...args, this.need(r, 'pcb')], 'run the design rules check');
+      // Refilling pours and checking parity takes minutes on a big board or a slow computer.
+      await this.run([...args, this.need(r, 'pcb')], 'run the design rules check', 420_000);
     }
     if (!existsSync(file)) throw new PcbError('The PCB engine did not write a report.');
     return parseCheckReport(kind, readFileSync(file, 'utf8'));

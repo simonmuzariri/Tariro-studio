@@ -57,6 +57,7 @@ export const CheckReportSchema = z.object({
   warnings: z.number().int(),
   unconnected: z.number().int(),
   parity: z.number().int(),
+  ruleErrors: z.number().int(),
 });
 export const NetlistSchema = z.object({
   components: z.array(z.object({ ref: z.string(), value: z.string(), footprint: z.string(), libId: z.string(), description: z.string() })),
@@ -72,3 +73,40 @@ export type PcbSnapshot = z.infer<typeof PcbSnapshotSchema>;
 
 export const PcbFileSchema = z.object({ name: z.string(), size: z.number(), modifiedAt: z.string() });
 export type PcbFile = z.infer<typeof PcbFileSchema>;
+
+// ── autorouter (Freerouting through Specctra DSN/SES) ──
+
+export const AutorouterStatusSchema = z.object({
+  available: z.boolean(),
+  /** Why not, in plain words (no Java, no router, no PCB engine Python). */
+  problem: z.string().optional(),
+  version: z.string().nullable(),
+});
+export type AutorouterStatus = z.infer<typeof AutorouterStatusSchema>;
+
+export const AutorouteOptionsSchema = z.object({
+  /** Nets to route; empty = every net. */
+  nets: z.array(z.string().max(200)).max(5000),
+  /** Existing tracks and vias stay exactly where they are. */
+  keepExisting: z.boolean(),
+  /** Nets that have a copper pour (GND) are left to the pour. */
+  skipPourNets: z.boolean(),
+  /** Routing passes (more: better completion, slower). */
+  passes: z.number().int().min(1).max(200),
+  /** Run the optimiser after routing (shorter tracks, fewer vias). */
+  optimize: z.boolean(),
+});
+export type AutorouteOptions = z.infer<typeof AutorouteOptionsSchema>;
+
+export const AutorouteNetsSchema = z.object({ nets: z.array(z.object({ name: z.string(), pads: z.number().int(), pour: z.boolean(), routed: z.boolean() })) });
+
+export const AutorouteResultSchema = z.object({
+  /** Names the routed board waiting to be applied (or discarded). */
+  token: z.string(),
+  netsRouted: z.number().int(),
+  added: z.object({ tracks: z.number().int(), vias: z.number().int(), lengthMm: z.number() }),
+  after: z.object({ unconnected: z.number().int(), errors: z.number().int(), types: z.array(z.string()) }),
+  seconds: z.number(),
+  log: z.array(z.string()),
+});
+export type AutorouteResult = z.infer<typeof AutorouteResultSchema>;

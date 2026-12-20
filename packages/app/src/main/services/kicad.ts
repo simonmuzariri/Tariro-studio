@@ -26,6 +26,8 @@ export interface KicadInstall {
   cli: Launcher;
   /** The editors by name (kicad, eeschema, pcbnew…); absent when they cannot be found. */
   gui?: (program: string) => Launcher;
+  /** KiCad's own Python, with its pcbnew module (used for the autorouter's DSN/SES exchange). */
+  python?: Launcher;
   version: string;
   major: number;
   location: string;
@@ -134,6 +136,7 @@ export function findKicad(): KicadInstall | undefined {
     if (!version) continue;
     const major = Number(version.split('.')[0]);
     let gui: (program: string) => Launcher;
+    let python: Launcher | undefined;
     let share: string | undefined;
     let sandbox: string[] | undefined;
     let pathMap: Array<[string, string]> | undefined;
@@ -141,6 +144,7 @@ export function findKicad(): KicadInstall | undefined {
     const ext: { symbols?: string; footprints?: string; models?: string } = {};
     if (c.flatpak) {
       gui = (program) => ({ cmd: 'flatpak', pre: ['run', `--command=${program}`, FLATPAK_ID] });
+      python = { cmd: 'flatpak', pre: ['run', '--command=python3', FLATPAK_ID] };
       const loc = flatpakLocation();
       share = loc && join(loc, 'files/share/kicad');
       const extDir = (name: string, sub: string) => {
@@ -161,19 +165,25 @@ export function findKicad(): KicadInstall | undefined {
       ).filter((m): m is [string, string] => !!m[0]);
     } else if (c.base && isWin) {
       gui = (program) => ({ cmd: join(c.base!, 'bin', `${program}.exe`), pre: [] });
+      if (existsSync(join(c.base, 'bin', 'python.exe'))) python = { cmd: join(c.base, 'bin', 'python.exe'), pre: [] };
       share = join(c.base, 'share', 'kicad');
     } else if (c.base && process.platform === 'darwin') {
       // macOS: the editors are apps inside KiCad.app; `open -a` starts them with a file.
       gui = (program) => ({ cmd: 'open', pre: ['-n', '-a', program === 'kicad' ? c.base! : join('/Applications/KiCad', `${program === 'pcbnew' ? 'PCB Editor' : program === 'eeschema' ? 'Schematic Editor' : program}.app`), '--args'] });
       share = join(c.base, 'Contents/SharedSupport');
+      const py = join(c.base, 'Contents/Frameworks/Python.framework/Versions/Current/bin/python3');
+      if (existsSync(py)) python = { cmd: py, pre: [] };
     } else {
       const dir = c.cli.cmd.includes('/') ? join(c.cli.cmd, '..') : '';
       gui = (program) => ({ cmd: dir ? join(dir, program) : program, pre: [] });
       share = ['/usr/share/kicad', '/usr/local/share/kicad'].find((d) => existsSync(d));
+      // Distribution packages put pcbnew in the system Python.
+      python = { cmd: 'python3', pre: [] };
     }
     return {
       cli: c.cli,
       gui,
+      ...(python ? { python } : {}),
       ...(sandbox ? { sandbox } : {}),
       ...(pathMap ? { pathMap } : {}),
       version,
@@ -188,7 +198,7 @@ export function findKicad(): KicadInstall | undefined {
 }
 
 /** Run a program with a time limit; on timeout it and its children are stopped. */
-export function runProcess(l: Launcher, args: string[], opts: { timeoutMs: number; cwd?: string; onLine?: (line: string) => void }): Promise<RunResult> {
+export function runProcess(l: Launcher, args: string[], opts: { timeoutMs: number; cwd?: string; onLine?: (line: string) => void; stdoutLines?: boolean }): Promise<RunResult> {
   return new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
@@ -217,7 +227,9 @@ export function runProcess(l: Launcher, args: string[], opts: { timeoutMs: numbe
     }, opts.timeoutMs);
     const MAX = 8 * 1024 * 1024;
     child.stdout?.on('data', (b: Buffer) => {
-      if (stdout.length < MAX) stdout += b.toString('utf8');
+      const t = b.toString('utf8');
+      if (stdout.length < MAX) stdout += t;
+      if (opts.stdoutLines) for (const line of t.split(/\r?\n/)) if (line.trim()) opts.onLine?.(line.trim());
     });
     child.stderr?.on('data', (b: Buffer) => {
       const t = b.toString('utf8');
@@ -423,12 +435,8 @@ export class KicadService {
     };
   }
 
-  /** Run kicad-cli with arguments built by the caller from fixed operations. */
-  async cli(args: string[], opts: { timeoutMs?: number; cwd?: string; onLine?: (l: string) => void } = {}): Promise<RunResult> {
-    const k = this.locate();
-    if (!k) throw new Error('The PCB engine is not installed on this computer.');
-    if (k.major < 8) throw new Error(`This PCB engine (version ${k.version}) is too old: the PCB Designer needs version 8 or later.`);
-    // A sandboxed KiCad cannot see files outside the folders it was given: say so plainly.
+  /** Map host paths for a sandboxed KiCad and refuse files it cannot see. */
+  private sandboxArgs(k: KicadInstall, args: string[]): string[] {
     if (k.pathMap) {
       args = args.map((a) => {
         for (const [host, inside] of k.pathMap!) {
@@ -448,7 +456,44 @@ export class KicadService {
         if (!inside) throw new KicadAccessError(`The PCB engine can only use files in ${k.sandbox.join(', ')}. Move or import the project into your home folder (for example Documents).`);
       }
     }
-    return runProcess(k.cli, args, { timeoutMs: opts.timeoutMs ?? 180_000, ...(opts.cwd ? { cwd: opts.cwd } : {}), ...(opts.onLine ? { onLine: opts.onLine } : {}) });
+    return args;
+  }
+
+  private ready(): KicadInstall {
+    const k = this.locate();
+    if (!k) throw new Error('The PCB engine is not installed on this computer.');
+    if (k.major < 8) throw new Error(`This PCB engine (version ${k.version}) is too old: the PCB Designer needs version 8 or later.`);
+    return k;
+  }
+
+  /** Run kicad-cli with arguments built by the caller from fixed operations. */
+  async cli(args: string[], opts: { timeoutMs?: number; cwd?: string; onLine?: (l: string) => void } = {}): Promise<RunResult> {
+    const k = this.ready();
+    const a = this.sandboxArgs(k, args);
+    return this.oneAtATime(() => runProcess(k.cli, a, { timeoutMs: opts.timeoutMs ?? 180_000, ...(opts.cwd ? { cwd: opts.cwd } : {}), ...(opts.onLine ? { onLine: opts.onLine } : {}) }));
+  }
+
+  /**
+   * The engine's command-line programs run one at a time: two at once (a DRC while another refills
+   * pours, say) were seen to stall each other in the Flatpak for many minutes, and each takes over a
+   * gigabyte of memory on a big board. The time limit counts from when a run starts.
+   */
+  private queue: Promise<unknown> = Promise.resolve();
+  private oneAtATime<T>(run: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(run, run);
+    this.queue = next.catch(() => {});
+    return next;
+  }
+
+  /**
+   * Run a fixed Python program (written in this app, passed with -c) in KiCad's Python with path
+   * arguments. Never a script from the renderer or a project.
+   */
+  async python(program: string, args: string[], opts: { timeoutMs?: number; onLine?: (l: string) => void } = {}): Promise<RunResult> {
+    const k = this.ready();
+    if (!k.python) throw new Error('The PCB engine on this computer has no Python, which the autorouter needs.');
+    const a = ['-c', program, ...this.sandboxArgs(k, args)];
+    return this.oneAtATime(() => runProcess(k.python!, a, { timeoutMs: opts.timeoutMs ?? 180_000, ...(opts.onLine ? { onLine: opts.onLine } : {}) }));
   }
 
   /** Open a KiCad editor on a file. One per project and editor; a second request focuses nothing new. */

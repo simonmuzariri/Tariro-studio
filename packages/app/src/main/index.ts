@@ -16,6 +16,7 @@ import { CamLink } from './services/camlink.js';
 import { FakeTello } from './services/fake-tello.js';
 import { KicadService } from './services/kicad.js';
 import { PcbError, PcbProjectService } from './services/pcb-projects.js';
+import { PcbStudio } from './services/pcb-studio.js';
 
 const devServerUrl = !app.isPackaged ? process.env['ELECTRON_RENDERER_URL'] : undefined;
 
@@ -132,6 +133,7 @@ let projects: ProjectService;
 /** The PCB Designer: KiCad found on this computer, and the PCB projects it works on. */
 const kicad = new KicadService({ editor: (e) => emit('pcb:editor', e) });
 let pcb: PcbProjectService;
+let pcbStudio: PcbStudio;
 /** Errors from the PCB Designer as results the renderer shows; unexpected ones are logged too. */
 async function pcbTry<T>(f: () => T | Promise<T>): Promise<T | { error: string }> {
   try {
@@ -567,6 +569,16 @@ const handlers: HandlerMap = {
       return [];
     }
   },
+  'pcb:board-info': (id) => pcbTry(() => pcbStudio.boardInfo(id)),
+  'pcb:rules': (id) => pcbTry(() => pcbStudio.rules(id)),
+  'pcb:set-rules': (id, rules) => pcbTry(() => (pcbStudio.setRules(id, rules), { ok: true as const })),
+  'pcb:autorouter': (refresh) => pcbStudio.autorouterStatus(refresh),
+  'pcb:autoroute-nets': (id) => pcbTry(() => pcbStudio.autorouteNets(id)),
+  'pcb:autoroute': (id, options) => pcbTry(() => pcbStudio.autoroute(id, options)),
+  'pcb:autoroute-apply': (token) => pcbTry(() => (pcbStudio.applyRoute(token), { ok: true as const })),
+  'pcb:autoroute-discard': (token) => (pcbStudio.discardRoute(token), true),
+  'pcb:manufacturing': (id, caps) => pcbTry(() => pcbStudio.manufacturing(id, caps, (s) => emit('pcb:log', { line: `step: ${s}` }))),
+  'pcb:package': (id) => pcbTry(() => pcbStudio.packageBytes(id)),
   'pcb:restore': (id, at) =>
     pcbTry(() => {
       pcb.restore(id, at);
@@ -686,6 +698,7 @@ app.whenReady().then(() => {
     changed: (e) => emit('pcb:changed', e),
     log: (line) => emit('pcb:log', { line: line.slice(0, 2000) }),
   });
+  pcbStudio = new PcbStudio(pcb, kicad, { resources: resourcesDir, userData: app.getPath('userData') }, (line) => emit('pcb:log', { line: line.slice(0, 2000) }));
   // The app has its own menus and shortcuts; Electron's default menu would also bind Ctrl+R to
   // "reload", which is our Verify. macOS keeps the system menu for copy/paste and quit.
   if (process.platform !== 'darwin') Menu.setApplicationMenu(null);

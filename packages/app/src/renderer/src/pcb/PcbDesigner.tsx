@@ -7,7 +7,7 @@
  * with kicad-cli, and hosts the Electronics Assistant. Every preview here is KiCad's output for the
  * real files; nothing is a mock-up.
  */
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { zipSync, strToU8 } from 'fflate';
 import {
   answerQuestion,
@@ -29,21 +29,16 @@ import {
   type ReviewFinding,
 } from '@tariro-studio/core';
 import {
-  CircleAlert,
-  CircleCheck,
   CircuitBoard,
   Download,
   FilePlus,
-  FileOutput,
   FolderOpen,
   History,
-  Info,
-  LoaderCircle,
   Plus,
   RotateCcw,
   Search,
-  TriangleAlert,
   Upload,
+  Wand2 as Wand,
   X,
   ZoomIn,
   ZoomOut,
@@ -54,11 +49,13 @@ import PartGlyph from './PartGlyph';
 import pcbIcon from '../assets/pcb/pcb-designer.png';
 import schematicIcon from '../assets/pcb/schematic.png';
 import assistantIcon from '../assets/pcb/assistant.png';
+import { Busy, isError, Note } from './ui';
+import { AutoroutePanel, ManufacturingWizard, RulesTab } from './StudioTools';
 import './pcb.css';
 
 const Board3D = lazy(() => import('./Board3D'));
 
-type Tab = 'overview' | 'schematic' | 'board' | '3d' | 'checks' | 'export' | 'assistant';
+type Tab = 'overview' | 'schematic' | 'board' | '3d' | 'rules' | 'checks' | 'export' | 'assistant';
 /** What the side panel shows (the rail on the far left switches it). */
 type Side = 'projects' | 'parts' | 'history';
 
@@ -71,6 +68,7 @@ const TABS: Array<[Tab, string]> = [
   ['schematic', 'Schematic'],
   ['board', 'PCB layout'],
   ['3d', '3D view'],
+  ['rules', 'Rules'],
   ['checks', 'Checks'],
   ['export', 'Export'],
   ['assistant', 'Assistant'],
@@ -78,7 +76,6 @@ const TABS: Array<[Tab, string]> = [
 /** Views that draw a board or schematic: they sit on the work surface. */
 const CANVAS_TABS: Tab[] = ['schematic', 'board', '3d'];
 
-const isError = <T extends object>(r: T | { error: string }): r is { error: string } => 'error' in r;
 const svgUrl = (svg: string) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -139,24 +136,6 @@ function DrawingView({ svg, label }: { svg: string; label: string }) {
   );
 }
 
-function Busy({ text }: { text: string }) {
-  return (
-    <p className="pcb-busy" role="status">
-      <LoaderCircle className="icon sm spin" aria-hidden="true" />
-      {text}
-    </p>
-  );
-}
-
-function Note({ kind, children }: { kind: 'error' | 'warn' | 'info' | 'ok'; children: ReactNode }) {
-  const I = kind === 'error' ? CircleAlert : kind === 'warn' ? TriangleAlert : kind === 'ok' ? CircleCheck : Info;
-  return (
-    <div className={`pcb-note ${kind}`} role={kind === 'error' ? 'alert' : undefined}>
-      <I className="icon sm" aria-hidden="true" />
-      <div>{children}</div>
-    </div>
-  );
-}
 
 export default function PcbDesigner({ onClose, theme }: { onClose: () => void; theme: 'light' | 'dark' }) {
   const [status, setStatus] = useState<KicadStatus | null>(null);
@@ -170,6 +149,8 @@ export default function PcbDesigner({ onClose, theme }: { onClose: () => void; t
   /** Bumped when KiCad saves the open project's files, so the previews redraw. */
   const [revision, setRevision] = useState(0);
   const [log, setLog] = useState<string[]>([]);
+  /** The autorouter panel beside the board drawing. */
+  const [routing, setRouting] = useState(false);
   const kicadReady = !!status?.found && !status.problem;
 
   const refreshList = useCallback(async () => {
@@ -368,10 +349,22 @@ export default function PcbDesigner({ onClose, theme }: { onClose: () => void; t
                   />
                 ))}
               {tab === 'schematic' && current && <SchematicTab project={current} revision={revision} kicadReady={kicadReady} onEdit={() => void openEditor('schematic')} editing={editors.has(`${current.id}:schematic`)} />}
-              {tab === 'board' && current && <BoardTab project={current} revision={revision} kicadReady={kicadReady} onEdit={() => void openEditor('pcb')} editing={editors.has(`${current.id}:pcb`)} />}
+              {tab === 'board' && current && <BoardTab project={current} revision={revision} kicadReady={kicadReady} onEdit={() => void openEditor('pcb')} editing={editors.has(`${current.id}:pcb`)} log={log} routing={routing} onRouting={setRouting} onApplied={() => setRevision((x) => x + 1)} />}
               {tab === '3d' && current && <ThreeDTab project={current} revision={revision} kicadReady={kicadReady} dark={theme === 'dark'} />}
+              {tab === 'rules' && current && <RulesTab project={current} revision={revision} kicadReady={kicadReady} editing={editors.has(`${current.id}:pcb`)} onEdit={() => void openEditor('pcb')} />}
               {tab === 'checks' && current && <ChecksTab project={current} kicadReady={kicadReady} />}
-              {tab === 'export' && current && <ExportTab project={current} kicadReady={kicadReady} log={log} />}
+              {tab === 'export' && current && (
+                <ExportTab
+                  project={current}
+                  kicadReady={kicadReady}
+                  log={log}
+                  editing={editors.has(`${current.id}:pcb`)}
+                  onGo={(t) => {
+                    if (t === 'board') setRouting(true);
+                    setTab(t);
+                  }}
+                />
+              )}
               {tab === 'assistant' && <AssistantTab project={current} kicadReady={kicadReady} desktop={!!status?.root} folders={list.folders} onCreated={(p) => opened(p, 'schematic')} onMessage={setMessage} />}
             </div>
           </div>
@@ -821,7 +814,8 @@ function SchematicTab({ project, revision, kicadReady, onEdit, editing }: { proj
   );
 }
 
-function BoardTab({ project, revision, kicadReady, onEdit, editing }: { project: PcbProjectInfo; revision: number; kicadReady: boolean; onEdit(): void; editing: boolean }) {
+function BoardTab(props: { project: PcbProjectInfo; revision: number; kicadReady: boolean; onEdit(): void; editing: boolean; log: string[]; routing: boolean; onRouting(on: boolean): void; onApplied(): void }) {
+  const { project, revision, kicadReady, onEdit, editing, routing } = props;
   const [side, setSide] = useState<'board-front' | 'board-back'>('board-front');
   const preview = usePreview(project, side, revision, kicadReady && project.hasBoard);
   return (
@@ -839,9 +833,16 @@ function BoardTab({ project, revision, kicadReady, onEdit, editing }: { project:
             Bottom
           </button>
         </div>
+        <button type="button" className={`btn small${routing ? ' on' : ''}`} aria-pressed={routing} onClick={() => props.onRouting(!routing)} disabled={!kicadReady || !project.hasBoard} data-testid="pcb-open-autorouter">
+          <Wand className="icon sm" aria-hidden="true" />
+          Autoroute
+        </button>
         <span className="muted">Redrawn each time you save in the editor</span>
       </div>
-      {!kicadReady ? <Note kind="warn">Install the PCB engine to see and edit the board.</Note> : !project.hasBoard ? <Note kind="info">No board yet. Open the schematic editor, then in the PCB editor choose Tools → Update PCB from Schematic (F8) and save.</Note> : preview === null ? <Busy text="Drawing the board…" /> : isError(preview) ? <Note kind="error">{preview.error}</Note> : <DrawingView svg={preview.svgs[0]!} label={side === 'board-front' ? 'Board, top' : 'Board, bottom'} />}
+      <div className={`pcb-board-work${routing ? ' with-tool' : ''}`}>
+        {!kicadReady ? <Note kind="warn">Install the PCB engine to see and edit the board.</Note> : !project.hasBoard ? <Note kind="info">No board yet. Open the schematic editor, then in the PCB editor choose Tools → Update PCB from Schematic (F8) and save.</Note> : preview === null ? <Busy text="Drawing the board…" /> : isError(preview) ? <Note kind="error">{preview.error}</Note> : <DrawingView svg={preview.svgs[0]!} label={side === 'board-front' ? 'Board, top' : 'Board, bottom'} />}
+        {routing && kicadReady && project.hasBoard && <AutoroutePanel project={project} editing={editing} log={props.log} onClose={() => props.onRouting(false)} onApplied={props.onApplied} />}
+      </div>
       <p className="pcb-hint">
         In the PCB editor: <kbd>M</kbd> moves and <kbd>R</kbd> rotates a part, <kbd>X</kbd> routes a track, <kbd>V</kbd> adds a via while routing, <kbd>B</kbd> refills the ground plane. Board size, copper layers, track widths and clearances are in File → Board Setup. Mounting holes are footprints from the MountingHole library.
       </p>
@@ -852,6 +853,8 @@ function BoardTab({ project, revision, kicadReady, onEdit, editing }: { project:
 function ThreeDTab({ project, revision, kicadReady, dark }: { project: PcbProjectInfo; revision: number; kicadReady: boolean; dark: boolean }) {
   const model = useLoaded(kicadReady && project.hasBoard ? `${project.id}|${revision}` : null, () => window.studio.pcb.model3d(project.id));
   const [view, setView] = useState<'top' | 'bottom' | 'iso'>('iso');
+  const [showParts, setShowParts] = useState(true);
+  const options3d = useMemo(() => ({ parts: showParts }), [showParts]);
   const [render, setRender] = useState<{ url: string } | { error: string } | 'busy' | null>(null);
   useEffect(() => () => void (render && typeof render === 'object' && 'url' in render && URL.revokeObjectURL(render.url)), [render]);
   const ray = async (side: 'top' | 'bottom') => {
@@ -869,13 +872,16 @@ function ThreeDTab({ project, revision, kicadReady, dark }: { project: PcbProjec
             </button>
           ))}
         </div>
+        <label className="pcb-check">
+          <input type="checkbox" checked={showParts} onChange={(e) => setShowParts(e.target.checked)} data-testid="pcb-3d-parts" /> Parts
+        </label>
         <button type="button" className="btn small" onClick={() => void ray('top')} disabled={!kicadReady || render === 'busy'}>
           Ray-traced picture (top)
         </button>
         <button type="button" className="btn small" onClick={() => void ray('bottom')} disabled={!kicadReady || render === 'busy'}>
           (bottom)
         </button>
-        <span className="muted">Drag to rotate, scroll to zoom, right-drag to pan.</span>
+        <span className="muted">Drag to rotate, scroll to zoom, right-drag to pan, click a part to name it.</span>
       </div>
       {!kicadReady ? (
         <Note kind="warn">Install the PCB engine to see the board in 3D.</Note>
@@ -887,7 +893,7 @@ function ThreeDTab({ project, revision, kicadReady, dark }: { project: PcbProjec
         <Note kind="error">{model.error}</Note>
       ) : (
         <Suspense fallback={<Busy text="Loading the 3D view…" />}>
-          <Board3D glb={model.glb} view={view} dark={dark} />
+          <Board3D glb={model.glb} view={view} dark={dark} options={options3d} />
         </Suspense>
       )}
       {render === 'busy' && <Busy text="Ray-tracing the board…" />}
@@ -1150,7 +1156,7 @@ function ChecksTab({ project, kicadReady }: { project: PcbProjectInfo; kicadRead
 // ───────────────────────── export ─────────────────────────
 
 const EXPORTS: Array<{ kind: PcbExportKind; name: string; description: string }> = [
-  { kind: 'fabrication', name: 'Fabrication package', description: 'Checks the board with DRC, then writes zipped Gerbers and drill files ready to upload to a PCB maker, plus the BOM and pick-and-place file' },
+  { kind: 'fabrication', name: 'Gerber zip, BOM and positions', description: 'The Gerber and drill files zipped, with the BOM and pick-and-place file (DRC problems are listed as warnings; use the package above for the full checks)' },
   { kind: 'gerbers', name: 'Gerber + drill files', description: 'Copper, mask, paste, silkscreen and outline layers, with the ground pour filled' },
   { kind: 'drill', name: 'Excellon drill files', description: 'Plated and non-plated holes, with a drill map (PDF)' },
   { kind: 'bom', name: 'Bill of materials (CSV)', description: 'Parts grouped by value and footprint, with quantities' },
@@ -1161,7 +1167,7 @@ const EXPORTS: Array<{ kind: PcbExportKind; name: string; description: string }>
   { kind: 'project-zip', name: 'Project (.zip)', description: 'The whole project, to open on another computer or share' },
 ];
 
-function ExportTab({ project, kicadReady, log }: { project: PcbProjectInfo; kicadReady: boolean; log: string[] }) {
+function ExportTab({ project, kicadReady, log, editing, onGo }: { project: PcbProjectInfo; kicadReady: boolean; log: string[]; editing: boolean; onGo(t: 'checks' | 'board' | 'rules'): void }) {
   const [busy, setBusy] = useState<PcbExportKind | null>(null);
   const [result, setResult] = useState<{ kind: PcbExportKind; dir: string; files: string[]; warnings: string[] } | { error: string } | null>(null);
   const run = async (kind: PcbExportKind) => {
@@ -1176,21 +1182,12 @@ function ExportTab({ project, kicadReady, log }: { project: PcbProjectInfo; kica
       {!kicadReady && <Note kind="warn">Install the PCB engine to make manufacturing files.</Note>}
       {(() => {
         const disabled = (kind: PcbExportKind) => !kicadReady || !!busy || ((kind === 'bom' || kind === 'pdf') && !project.hasSchematic) || (['fabrication', 'gerbers', 'drill', 'pos', 'step'].includes(kind) && !project.hasBoard);
-        const fab = EXPORTS[0]!;
         return (
           <>
-            <section className="pcb-fab">
-              <div>
-                <h3>{fab.name}</h3>
-                <p>{fab.description}</p>
-              </div>
-              <button type="button" className="btn primary" disabled={disabled('fabrication')} onClick={() => void run('fabrication')} data-testid="pcb-export-fabrication">
-                <FileOutput className="icon sm" aria-hidden="true" />
-                {busy === 'fabrication' ? 'Making files' : 'Make fabrication files'}
-              </button>
-            </section>
+            <ManufacturingWizard project={project} kicadReady={kicadReady} editing={editing} log={log} onGo={onGo} />
+            <h3 className="pcb-section-head">Single files</h3>
             <ul className="pcb-export-list">
-              {EXPORTS.slice(1).map((e) => (
+              {EXPORTS.map((e) => (
                 <li key={e.kind}>
                   <div>
                     <strong>{e.name}</strong>

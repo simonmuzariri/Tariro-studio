@@ -12,7 +12,10 @@ The PCB Designer (toolbar button **PCB**) adds electronics design to Tariro Stud
 | Schematic editor | KiCad's own Schematic Editor (eeschema), started and tracked by the app; live SVG preview drawn by `kicad-cli sch export svg`; component list and properties from the real netlist | `kicad.ts` `openEditor`, Schematic tab |
 | PCB layout editor | KiCad's own PCB Editor (pcbnew); top/bottom previews from `kicad-cli pcb export svg` | Board tab |
 | Component library | Searchable KiCad symbol and footprint libraries (all of them), with KiCad-drawn previews (`kicad-cli sym/fp export svg`); the assistant's 19-part starter catalogue | `LibraryIndex`, Components tab |
-| 3D viewer | `kicad-cli pcb export glb` (with the parts' 3D models) shown with three.js and orbit controls; KiCad 9+ ray-traced pictures (`pcb render`) | `Board3D.tsx`, 3D tab |
+| 3D viewer | `kicad-cli pcb export glb` (parts' 3D models, inner copper, holes cut through the body) shown with three.js: image-based lighting, filmic tone mapping, a soft shadow, opaque satin solder mask with the covered copper showing as raised traces, metal pads and leads, dielectric part bodies (glTF's "metal by default" corrected); Parts on/off; click a part to name it; draws only when the view changes. KiCad 9+ ray-traced pictures (`pcb render`) | `Board3D.tsx`, 3D tab |
+| Autorouter | Freerouting (GPL-3, Java 21+) as a separate program. A copy of the board goes out as Specctra DSN through KiCad's own Python (`pcbnew.ExportSpecctraDSN`), is routed, and comes back (`ImportSpecctraSES`); only the new tracks and vias are added to the original board, so nothing the user drew moves (existing wiring is also marked protected in the DSN). Options: nets, leave pour nets (GND) to the pour, passes, optimiser. DRC runs on the result; the user applies it (a snapshot is taken first) or discards it | `services/freerouting.ts`, `services/pcb-studio.ts`; PCB layout tab → Autoroute (`StudioTools.tsx` `AutoroutePanel`) |
+| Board facts and rules | `kicad-cli pcb export stats` (size, layers, thickness, thinnest track, smallest hole, pads, vias, holes); minimum rules and the Default net class read from and written to `.kicad_pro` (refused while an editor has the project open) | `core/pcb/manufacturing.ts`, `pcb-studio.ts`; Rules tab (`RulesTab`) |
+| Manufacturing wizard | Measure → DRC → Gerbers and drill → BOM, positions, IPC-D-356 → package (`<name>-manufacturing.zip`, or `-NOT-READY.zip`) with `READINESS-REPORT.txt`. Ready only when every required check passes: outline, DRC rule errors, unrouted, schematic parity, layer count, holes, files present (and the manufacturer's limits when known) | `assessReadiness`, `PcbStudio.manufacturing`; Export tab, top (`ManufacturingWizard`) |
 | Checks | KiCad ERC and DRC (JSON reports, each violation type explained in plain words), plus the assistant's design review of the netlist | `core/pcb/checks.ts`, Checks tab |
 | Manufacturing | Gerbers (with copper pours refilled first), Excellon drill + map, zipped Gerber package, BOM CSV, pick-and-place CSV, schematic PDF, SVG, STEP, whole-project zip | `exportFiles`, Export tab |
 | AI Electronics Assistant | Natural language → a real KiCad project built from reference circuits; answers about parts, nets, ERC/DRC results and manufacturing | `core/pcb/assistant.ts`, AI Assistant tab |
@@ -91,8 +94,8 @@ generated into the project's own `tariro.kicad_sym` / `tariro.pretty` with `sym-
 net label (power nets: KiCad power symbols); unused pins get no-connect flags; nets with power
 inputs but no driver get `PWR_FLAG`. The board has its outline, footprints packed inside it with
 nets assigned and linked to their symbols (no "Update PCB" needed), M3 mounting holes and a GND
-pour. **Tracks are not routed**: KiCad has no autorouter; route in the PCB editor (or with the
-external Freerouting tool). DRC shows the remaining connections until then.
+pour. **Tracks are not routed** by the generator: route in the PCB editor or with the autorouter
+(Freerouting, above). DRC shows the remaining connections until then.
 
 The assistant designs only from known reference circuits (ESP32-DevKitC, SSD1306 OLED, DS18B20
 with 4.7k pull-up, BME280 module, LEDs with resistors, button, transistor-driven buzzer with
@@ -108,12 +111,19 @@ offline; it does not call a language model.
 * **KiCad libraries** — CC-BY-SA 4.0 with an exception that designs (and the library elements
   copied into them) using the libraries may be used and licensed freely. Copying symbols and
   footprints into user projects is that intended use.
+* **Freerouting** (autorouter) — GPL-3.0. Run as a separate program like KiCad; not linked. It is not
+  committed (`scripts/fetch-freerouting.mjs` fetches the pinned 2.6.0 jar with its SHA-256) and not yet
+  put in the installers: bundling it means shipping its licence text and a source offer with them.
+  Without it the autorouter says how to install it.
 * No new npm dependencies: three.js (MIT, already used) for 3D, fflate (MIT, already used) for zips.
 
 ## Tests
 
 * `packages/core/test/pcb.test.ts` — parser, catalogue, design resolution, generation (layout,
   nets, links, determinism), library flattening, netlist review, report parsing, assistant.
+* `packages/core/test/pcb-manufacturing.test.ts` — board statistics, the readiness gate (never ready
+  with a failed or missing check), design rules read/write/contradictions, capabilities and orders.
+* `packages/app/test/freerouting.test.ts` — DSN wiring protection, reading the Python program's answer.
 * `packages/app/test/pcb-projects.test.ts` — project ids and path safety, folders, import
   validation, external projects, snapshots/restore, zips; and, when KiCad is installed, the full
   loop on a generated assistant design: ERC with no errors, DRC with only unrouted connections and

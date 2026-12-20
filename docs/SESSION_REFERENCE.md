@@ -44,7 +44,12 @@ To pick up from here, start a new session with: "Read docs/SESSION_REFERENCE.md 
 - **Downloads and installs** (npm packages, fonts, tools) need the user's yes first.
 - **The machine is small:** 7.8 GB RAM and little free disk space. Run long jobs detached
   (for example `systemd-run --user`), because a session ending can kill child processes. The
-  Electron e2e suite takes about 18 to 20 minutes.
+  Electron e2e suite takes about 18 to 20 minutes. Sessions ended often on 20 December: run any
+  job over a few minutes with `systemd-run --user --unit=NAME ... bash -c '... > LOG 2>&1'` and
+  read the log afterwards. Logs in the session scratchpad (`/tmp/...`) are lost on a restart.
+- **KiCad jobs:** never run two `kicad-cli` jobs at once (the app now queues them), and close any
+  KiCad editor windows left open: one stray PCB editor used 1.4 GB and made a DRC take over 5
+  minutes instead of under 1.
 
 ## 3. How to build, run and test
 
@@ -136,6 +141,7 @@ Java 25 is not used.
 
 | Commit | What |
 |---|---|
+| (20 Dec, PCB Design Studio) | **PCB Design Studio, first round (20 December 2026):** the audit and gap report, the autorouter (Freerouting), board facts and design rules, the manufacturing wizard with a readiness gate, a better 3D board view, and the core rules for Omorfo PCB orders and design requests. See section 16. |
 | (20 Dec, PCB Designer) | **PCB Designer (16 to 20 December 2026):** circuit-board design inside Tariro Studio with KiCad as the hidden engine: projects, schematic and PCB editing, live previews, 3D, ERC/DRC, manufacturing exports, the Electronics Assistant, an EDA-style layout and the user's own icons. See section 15. |
 | (20 Dec, PCB Designer) | **Robot car IR distance sensors:** two Sharp-type IR sensors on the car's bumper corners (`irPair` on the chassis, `carIrPins`, `carIrId`), simulated as analog dividers the workbench sets from the wall distance; the ML wall-avoiding car example uses them. Test: `core/test/car-ir.test.ts`. |
 | (15 Dec, breadboard plugging) | **Real instruments, cars built by hand, rebuilt basic parts (15 December 2026):** one Boards section with pictures, the buzzer's sound, a bench supply and multimeter that work like real ones, robot cars built part by part and moved by hand, the eight drawn-in-code parts rebuilt with the parts skill. See section 12. |
@@ -288,8 +294,8 @@ whether to label or hide them.
    behaviours for the boards, drivers, relays and OLED, and breadboard plugging for the
    3-pin modules.
 
-10. **PCB Designer** (section 15): try the Linux build by hand (the packaged app was only
-    smoke-tested); no autorouter (route by hand or add Freerouting); KiCad's IPC API not used yet;
+10. **PCB Designer** (sections 15 and 16): try the Linux build by hand (the packaged app was only
+    smoke-tested); the autorouter needs Freerouting and Java, neither in the installers; KiCad's IPC API not used yet;
     the engine is not bundled with the installer (users install KiCad themselves; if it is ever
     bundled, the GPL needs its licence text and a source offer shipped with it); the editing
     windows still show KiCad's name; no Windows or macOS test; the browser and Android builds
@@ -302,6 +308,7 @@ whether to label or hide them.
 - **Commercial readiness:** `docs/COMMERCIAL_READINESS_AUDIT.md`.
 - **Tariro Online design:** `docs/ONLINE_V1_DESIGN.md`.
 - **Sign-in setup:** `docs/SIGN_IN_SETUP.md`.
+- **PCB Design Studio gap analysis and progress:** `docs/PCB_STUDIO_GAP_ANALYSIS.md`.
 - **PCB Designer:** `docs/PCB_DESIGNER.md` (architecture, finding KiCad, security, licences, tests;
   internal, so it names KiCad). Screenshots: `docs/evidence/pcb-designer/`.
 - **App design and progress:** `docs/IDE_DESIGN.md`, `docs/DEVELOPMENT_PROGRESS.md`,
@@ -557,3 +564,64 @@ the editor layout from EasyEDA (`https://easyeda.com/editor`).
   `TARIRO_PCB_ROOT` keeps test projects out of `~/Documents`). Whole repo: 1181 unit tests pass
   (1 skipped), lint and typecheck pass.
 - **Still open:** see item 10 in section 9.
+
+## 16. PCB Design Studio, first round (20 December 2026)
+
+What the user asked for: the "Professional PCB Design Studio" directive (schematic, layout, routing,
+DRC, stackup, libraries, 3D, manufacturing, Omorfo Tech Labs PCB orders and design services, in
+phases, with an audit first), then a better 3D board view, then the screens for the new tools.
+Decisions: the company is spelled **Omorfo Tech Labs** (the directive said "Omofo"); Omorfo's
+manufacturing capabilities are entered later by staff (nothing invented; orders stay closed until
+then); Freerouting may be downloaded (it turned out to be 66 MB, not the 20 MB first said).
+
+- **Audit:** `docs/PCB_STUDIO_GAP_ANALYSIS.md`. KiCad's own editors, which the app already opens,
+  give most of the directive's sections 1 to 7 (schematic tools, push-and-shove routing, differential
+  pairs, length tuning, stackup, DRC rules, libraries, 3D). The real gaps were the autorouter, a
+  manufacturing gate, rules and board facts in the app, jumping to a check's location, orders and
+  design services. Its section 5 tracks progress.
+- **Autorouter** (`main/services/freerouting.ts`, `main/services/pcb-studio.ts`): Freerouting 2.6.0
+  (GPL-3, Java 21+) as a separate program. A copy of the board goes to Specctra DSN through KiCad's
+  own Python (`pcbnew.ExportSpecctraDSN`, run as `flatpak run --command=python3 org.kicad.KiCad`),
+  is routed headless, comes back with `ImportSpecctraSES`, and only the new tracks and vias are added
+  to the original board, so nothing the user drew moves. Then DRC; the user applies it (snapshot
+  first, refused while the PCB editor is open) or discards it. Screen: **PCB layout → Autoroute**
+  (every net or chosen nets, keep my tracks, leave pour nets such as GND to the pour, passes, tidy).
+  By hand on a generated ESP32 board: 8 nets in about 7 s, 0 unrouted, 0 DRC errors. In the app:
+  "Every connection routed" on the same board (about 5 minutes on this PC, mostly the DRC).
+- **Board facts and rules:** new **Rules** tab. Facts from `kicad-cli pcb export stats` (size,
+  thickness, layers, thinnest track, closest tracks, smallest hole, holes, pads, vias, parts).
+  Minimum rules and the Default net class read from and written to `.kicad_pro`, with
+  contradictions shown as you type; saving is refused while the PCB editor is open.
+- **Manufacturing wizard** (top of the **Export** tab; `assessReadiness` in
+  `core/pcb/manufacturing.ts`, `PcbStudio.manufacturing`): measure → DRC → Gerbers and drill → BOM,
+  positions, IPC-D-356 → `<name>-manufacturing.zip` (or `-NOT-READY.zip`) with
+  `READINESS-REPORT.txt`. "Ready" only when every required check passes (outline, DRC rule errors,
+  unrouted, schematic parity, layer count, holes, files present, and Omorfo's limits once known).
+  When DRC cannot run it says why. Each failed check has a button to where it is fixed.
+- **3D view** (`pcb/Board3D.tsx`): image-based lighting, filmic tone mapping, soft shadow, an opaque
+  satin solder mask with the covered copper drawn as raised traces, metal pads and leads, part bodies
+  made plastic (KiCad's glTF leaves metalness out, which glTF reads as metal), a Parts toggle,
+  click a part to see its reference, redraws only when the view changes. The export now includes
+  inner copper and cuts holes through the board. Before/after: `docs/evidence/pcb-designer/3d-*.png`.
+- **Orders and design services:** only the shared rules are built (`core/pcb/manufacturing.ts`:
+  capability list starting empty, order specification and validation, order and design-request
+  statuses and transitions). The server tables and routes, the customer screens and the staff
+  dashboards are **not** built. Orders and design requests are for adult accounts only.
+- **Engine runs:** `KicadService` now runs `kicad-cli` and KiCad's Python one at a time (two at once
+  stalled each other in the Flatpak for many minutes). The DRC time limit is 7 minutes.
+- **Freerouting:** `resources/freerouting/freerouting-2.6.0.jar` (not committed, gitignored);
+  `node scripts/fetch-freerouting.mjs` fetches it and checks its SHA-256. Not in the installers yet:
+  that needs its GPL-3 licence text and a source offer shipped with it.
+- **Tests:** `core/test/pcb-manufacturing.test.ts` (11) and `app/test/freerouting.test.ts` (2) are
+  new; with `core/test/pcb.test.ts`, 43 pass. `app/test/pcb-projects.test.ts` passes (10; its KiCad
+  test now has 20 minutes). Typecheck and lint pass.
+- **The new e2e test** (`app/e2e/pcb.spec.ts`, "autorouter, board facts and rules, and the
+  manufacturing wizard") **does not pass yet** and is marked `test.fixme`. Its first half works (the
+  wizard says "Not ready" on an unrouted board). In the full run KiCad's PCB editor window opened by
+  itself about 2 minutes in, took 1.4 GB, the PC swapped, and DRC then took over 5 minutes. A
+  cut-down run of the same first steps did not open the editor, so the cause is still unknown. Next:
+  run the full test detached with a check for `pcbnew` after every step.
+- **Still open:** the e2e test above; orders and design services (server, app, staff dashboards);
+  jumping to a check's location on the drawings; ODB++ and IPC-2581 exports; importing other EDA
+  formats (`kicad-cli pcb import`); Freerouting in the installers; the full e2e suite and new
+  installers were not run; nothing tried in the packaged app.
