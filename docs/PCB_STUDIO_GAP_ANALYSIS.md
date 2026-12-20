@@ -80,4 +80,8 @@ Ordered by importance.
 | G3 Design rules | **Done.** New **Rules** tab: minimums and the Default net class in mm, contradictions shown as you type, save refused while the PCB editor is open. |
 | G4 Board facts | **Done.** Rules tab, "The board": size, thickness, layers, thinnest track, closest tracks, smallest hole, holes, pads, vias, parts, track segments. |
 | 3D quality | **Done.** See `docs/evidence/pcb-designer/3d-before.png` and `3d-after*.png`. |
-| G5 Check navigation, G6 Orders, G7 Design service, G8 other EDA imports | Not started. G9: IPC-D-356 is in the wizard's package; ODB++ and IPC-2581 not offered yet. |
+| Schematic editing in the app (21 December 2026) | **Done.** The Schematic tab is now an editor with the schematic tools (parts, power ports, wires, buses, bus entries, junctions, no-connects, labels, text, lines; move, rotate, flip, copy, paste, delete, undo; properties, annotation). It edits the `.kicad_sch` directly; KiCad's editor stays available as "Full editor". |
+| G5 Check navigation | **Schematic: done** (ERC markers on the editor's sheet; clicking a finding selects the item and zooms to it). Board drawing markers not done. |
+| G8 other EDA imports | **Done** for boards (Start page → Board from another tool: Altium, Eagle, PADS, CADSTAR, P-CAD, Fabmaster). Schematics from other tools are not imported (no CLI for it). |
+| G9 exports | **Done.** IPC-D-356 in the wizard's package; ODB++ and IPC-2581 in the Export tab. |
+| G6 Orders, G7 Design service | Not started. |

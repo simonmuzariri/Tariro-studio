@@ -1,12 +1,16 @@
 /**
  * The PCB Designer in the real app with the real KiCad (skipped when KiCad is not installed):
  * create a project from a template, see KiCad's drawings, run ERC/DRC, export fabrication files,
- * and have the assistant design a board.
+ * have the assistant design a board, and draw a schematic with the in-app editor's own tools.
+ *
+ * All in one file on purpose: the tests in a file run one after another, and two PCB engine jobs at
+ * once (two app instances) stall each other in the Flatpak.
  */
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { buildView, connectivity, parseSchematic, sheetContext } from '@tariro-studio/core';
 import { findKicad } from '../src/main/services/kicad';
 
 const appDir = join(import.meta.dirname, '..');
@@ -50,6 +54,30 @@ const shot = async (name: string) => {
   if (shots) await page.getByTestId('pcb-panel').screenshot({ path: join(shots, `${name}.png`) });
 };
 
+type Hook = {
+  screenOf(p: { x: number; y: number }): { x: number; y: number } | null;
+  pin(ref: string, n: string): { x: number; y: number } | null;
+  refs(): string[];
+  symbol(ref: string): { at: { x: number; y: number }; angle: number; mirror: string | null; value: string } | null;
+  counts(): Record<string, number>;
+  text(): string | null;
+};
+const hook = <T,>(f: (h: Hook) => T) => page.evaluate(`(${f.toString()})(window.__tariroSchematic)`) as Promise<T>;
+/** A sheet point (mm) on screen. */
+async function at(x: number, y: number) {
+  const p = await page.evaluate(([x, y]) => (globalThis as unknown as { __tariroSchematic: Hook }).__tariroSchematic.screenOf({ x, y }), [x, y] as const);
+  return p!;
+}
+async function pinOnScreen(ref: string, n: string) {
+  const p = await page.evaluate(([ref, n]) => {
+    const h = (globalThis as unknown as { __tariroSchematic: Hook }).__tariroSchematic;
+    const q = h.pin(ref, n);
+    return q ? h.screenOf(q) : null;
+  }, [ref, n] as const);
+  expect(p, `${ref} pin ${n}`).not.toBeNull();
+  return p!;
+}
+
 test('PCB: template project, KiCad previews, checks and fabrication files', async () => {
   await expect(page.getByTestId('pcb-engine')).toContainText('PCB engine ready');
   // The engine is never named in the interface.
@@ -58,10 +86,11 @@ test('PCB: template project, KiCad previews, checks and fabrication files', asyn
   await page.getByTestId('pcb-new-name').fill('Temp monitor');
   await page.getByTestId('pcb-template-temperature-monitor').click();
   // The schematic as KiCad draws it, and its components from the netlist.
-  await expect(page.getByTestId('pcb-drawing').locator('img')).toBeVisible({ timeout: 90_000 });
-  await expect(page.locator('.pcb-components')).toContainText('U1');
-  await page.locator('.pcb-components button', { hasText: 'U2' }).click();
-  await expect(page.getByTestId('pcb-properties')).toContainText('DS18B20');
+  // The schematic opens in the editor, with its parts and their properties.
+  await expect(page.getByTestId('sch-canvas')).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByTestId('sch-parts-list')).toContainText('U1');
+  await page.getByTestId('sch-parts-list').locator('button', { hasText: 'U2' }).click();
+  await expect(page.getByTestId('sch-properties')).toContainText('DS18B20');
   await shot('2-schematic');
 
   await page.getByTestId('pcb-tab-board').click();
@@ -103,7 +132,7 @@ test('PCB: the assistant designs the example board as a KiCad project', async ()
   await expect(page.getByTestId('pcb-proposal')).toContainText('DS18B20');
   await shot('7-assistant');
   await page.getByTestId('pcb-create-design').click();
-  await expect(page.getByTestId('pcb-drawing').locator('img')).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByTestId('sch-canvas')).toBeVisible({ timeout: 90_000 });
   // The projects list lives in the Projects panel (the rail on the left switches panels).
   if (!(await page.getByTestId('pcb-explorer').isVisible())) await page.getByTestId('pcb-rail-projects').click();
   await expect(page.getByTestId('pcb-explorer')).toContainText('ESP32-based temperature monitoring system');
@@ -138,7 +167,7 @@ test.fixme('PCB: autorouter, board facts and rules, and the manufacturing wizard
   test.skip(!existsSync(routerDir) || !readdirSync(routerDir).some((f) => f.endsWith('.jar')), 'The autorouter is not installed (node scripts/fetch-freerouting.mjs)');
   await page.getByTestId('pcb-new-name').fill('Route me');
   await page.getByTestId('pcb-template-temperature-monitor').click();
-  await expect(page.getByTestId('pcb-drawing').locator('img')).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByTestId('sch-canvas')).toBeVisible({ timeout: 90_000 });
 
   // A generated board is unrouted: the wizard refuses to call it ready.
   await page.getByTestId('pcb-tab-export').click();
@@ -175,4 +204,123 @@ test.fixme('PCB: autorouter, board facts and rules, and the manufacturing wizard
   const fab = join(root, 'Tariro PCB', 'Route me', 'fabrication');
   expect(readdirSync(fab).some((f) => /-manufacturing(-NOT-READY)?\.zip$/.test(f))).toBe(true);
   await expect(page.getByTestId('pcb-panel')).not.toContainText('KiCad');
+});
+
+test('PCB: schematic editor: draw, wire, label, move, undo, save and check', async () => {
+  // A blank project opens on its (empty) schematic.
+  await page.getByTestId('pcb-new-name').fill('Editor test');
+  await page.getByTestId('pcb-template-blank').click();
+  await expect(page.getByTestId('sch-canvas')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId('pcb-panel')).not.toContainText('KiCad');
+  // Every schematic tool is there.
+  for (const t of ['select', 'part', 'power', 'wire', 'bus', 'busentry', 'junction', 'noconnect', 'label', 'global', 'hier', 'text', 'line']) await expect(page.getByTestId(`sch-tool-${t}`)).toBeVisible();
+  await shot('sch-1-empty');
+
+  // Parts: a resistor and an LED from the starter set.
+  await page.getByTestId('sch-tool-part').click();
+  await expect(page.getByTestId('sch-part-picker')).toBeVisible();
+  await page.getByTestId('sch-starter-resistor').click();
+  await expect(page.getByTestId('sch-options')).toContainText('Placing');
+  let p = await at(101.6, 76.2);
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.click(p.x, p.y);
+  await page.getByTestId('sch-starter-led').click();
+  p = await at(139.7, 76.2);
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.click(p.x, p.y);
+  // The blank board comes with its four mounting holes (H1–H4).
+  await expect.poll(() => hook((h) => h.refs().filter((r) => !r.startsWith('H')))).toEqual(['R1', 'D1']);
+  await shot('sch-2-parts');
+
+  // A wire dragged out of R1's pin 2 to D1's pin 1 (the anode, on the left).
+  await page.keyboard.press('Escape');
+  const a = await pinOnScreen('R1', '2');
+  const b = await pinOnScreen('D1', '2');
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  await page.mouse.move((a.x + b.x) / 2, a.y + 40, { steps: 6 });
+  await page.mouse.move(b.x, b.y, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(() => hook((h) => h.counts().wire ?? 0)).toBeGreaterThan(0);
+
+  // Ground on D1's cathode, +5V on R1's pin 1.
+  await page.keyboard.press('p');
+  await page.getByTestId('sch-power-GND').click();
+  const k = await pinOnScreen('D1', '1');
+  await page.mouse.move(k.x, k.y);
+  await page.mouse.click(k.x, k.y);
+  await page.getByTestId('sch-power-+5V').click();
+  const r1 = await pinOnScreen('R1', '1');
+  await page.mouse.move(r1.x, r1.y);
+  await page.mouse.click(r1.x, r1.y);
+  await page.keyboard.press('Escape');
+
+  // A label on the wire between them.
+  await page.keyboard.press('l');
+  await page.getByTestId('sch-label-text').fill('LED_A');
+  await page.keyboard.press('Escape');
+  const wireMid = await pinOnScreen('R1', '2');
+  await page.mouse.move(wireMid.x, wireMid.y);
+  await page.mouse.click(wireMid.x, wireMid.y);
+  await page.keyboard.press('Escape');
+  await shot('sch-3-wired');
+
+  // Every pin is connected now.
+  await expect(page.getByTestId('sch-open-pins')).toContainText('Every pin is connected');
+
+  // Select R1, see its properties and pins, turn it, then undo.
+  const body = await at(101.6, 76.2);
+  await page.mouse.click(body.x, body.y);
+  await expect(page.getByTestId('sch-properties')).toContainText('Reference');
+  await expect(page.getByTestId('sch-prop-ref')).toHaveValue('R1');
+  await expect(page.getByTestId('sch-pins')).toContainText('LED_A');
+  await page.keyboard.press('r');
+  await expect.poll(() => hook((h) => h.symbol('R1')?.angle)).toBe(90);
+  await page.keyboard.press('Control+z');
+  await expect.poll(() => hook((h) => h.symbol('R1')?.angle)).toBe(0);
+  await page.keyboard.press('Control+y');
+  await expect.poll(() => hook((h) => h.symbol('R1')?.angle)).toBe(90);
+  await page.keyboard.press('Control+z');
+  await expect.poll(() => hook((h) => h.symbol('R1')?.angle)).toBe(0);
+  await page.mouse.click(body.x, body.y);
+  // Change the value in the properties.
+  await page.getByTestId('sch-prop-value').fill('330');
+  await page.getByTestId('sch-prop-value').press('Enter');
+  await expect.poll(() => hook((h) => h.symbol('R1')?.value)).toBe('330');
+  await shot('sch-4-selected');
+
+  // Move the LED by dragging it: its wire stretches and stays connected.
+  await page.keyboard.press('Escape');
+  const led = await at(139.7, 76.2);
+  await page.mouse.move(led.x, led.y);
+  await page.mouse.down();
+  const to = await at(139.7, 96.52);
+  await page.mouse.move(to.x, to.y, { steps: 10 });
+  await page.mouse.up();
+  await expect.poll(() => hook((h) => h.symbol('D1')?.at.y)).toBe(96.52);
+  // The moved part stays selected; its pins show their nets.
+  await expect(page.getByTestId('sch-pins')).toContainText('LED_A');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('sch-open-pins')).toContainText('Every pin is connected');
+
+  // Save, and read the file the way any other tool would.
+  await page.keyboard.press('Control+s');
+  await expect(page.getByTestId('sch-save')).toContainText('Saved');
+  const dir = join(root, 'Tariro PCB', 'Editor test');
+  const file = readdirSync(dir).find((f) => f.endsWith('.kicad_sch'))!;
+  const saved = parseSchematic(readFileSync(join(dir, file), 'utf8'));
+  const view = buildView(saved, sheetContext(saved, 'Editor-test'));
+  const nets = connectivity(view).nets;
+  expect(nets.find((n) => n.name === 'LED_A')!.pins.map((q) => `${q.ref}.${q.number}`).sort()).toEqual(['D1.2', 'R1.2']);
+  expect(nets.find((n) => n.name === 'GND')!.pins.map((q) => `${q.ref}.${q.number}`)).toEqual(['D1.1']);
+  expect(nets.find((n) => n.name === '+5V')!.pins.map((q) => `${q.ref}.${q.number}`)).toEqual(['R1.1']);
+  await shot('sch-5-saved');
+
+  // The real electrical rules check, with its results beside the sheet.
+  if (kicad) {
+    await page.getByTestId('sch-erc').click();
+    await expect(page.getByTestId('sch-erc-results')).toBeVisible({ timeout: 120_000 });
+    await expect(page.getByTestId('sch-erc-results')).toContainText('Check:');
+    await shot('sch-6-checked');
+  }
 });

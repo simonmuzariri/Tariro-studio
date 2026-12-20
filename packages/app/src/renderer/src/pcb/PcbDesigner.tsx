@@ -51,6 +51,7 @@ import schematicIcon from '../assets/pcb/schematic.png';
 import assistantIcon from '../assets/pcb/assistant.png';
 import { Busy, isError, Note } from './ui';
 import { AutoroutePanel, ManufacturingWizard, RulesTab } from './StudioTools';
+import SchematicEditor, { type PlaceRequest } from './SchematicEditor';
 import './pcb.css';
 
 const Board3D = lazy(() => import('./Board3D'));
@@ -151,6 +152,8 @@ export default function PcbDesigner({ onClose, theme }: { onClose: () => void; t
   const [log, setLog] = useState<string[]>([]);
   /** The autorouter panel beside the board drawing. */
   const [routing, setRouting] = useState(false);
+  /** A part chosen in the Parts panel, for the schematic editor to place. */
+  const [placeRequest, setPlaceRequest] = useState<PlaceRequest | null>(null);
   const kicadReady = !!status?.found && !status.problem;
 
   const refreshList = useCallback(async () => {
@@ -188,7 +191,7 @@ export default function PcbDesigner({ onClose, theme }: { onClose: () => void; t
   }, [current]);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !e.defaultPrevented && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
@@ -217,6 +220,13 @@ export default function PcbDesigner({ onClose, theme }: { onClose: () => void; t
     if (!r) return;
     if (isError(r)) return setMessage({ kind: 'error', text: r.error });
     opened(r);
+  };
+  const importBoard = async () => {
+    const r = await window.studio.pcb.importBoard('');
+    if (!r) return;
+    if (isError(r)) return setMessage({ kind: 'error', text: r.error });
+    setMessage({ kind: 'ok', text: `${r.notes.join(' ')} Only the board comes from another tool: draw its schematic here if you want checks against one.` });
+    opened(r.project, 'board');
   };
   const importProject = async () => {
     const r = await window.studio.pcb.import('');
@@ -278,7 +288,19 @@ export default function PcbDesigner({ onClose, theme }: { onClose: () => void; t
                   onMessage={setMessage}
                 />
               )}
-              {side === 'parts' && <PartsPanel status={status} />}
+              {side === 'parts' && (
+                <PartsPanel
+                  status={status}
+                  onPlace={
+                    current
+                      ? (r) => {
+                          setTab('schematic');
+                          setPlaceRequest(r);
+                        }
+                      : undefined
+                  }
+                />
+              )}
               {side === 'history' && <HistoryPanel project={current} revision={revision} onMessage={setMessage} onRestored={() => setRevision((x) => x + 1)} />}
             </aside>
           )}
@@ -340,6 +362,7 @@ export default function PcbDesigner({ onClose, theme }: { onClose: () => void; t
                     onOpen={(id) => void openProject(id)}
                     onOpenElsewhere={() => void openElsewhere()}
                     onImport={() => void importProject()}
+                    onImportBoard={() => void importBoard()}
                     onAssistant={() => setTab('assistant')}
                     onCreated={(p, generated) => {
                       opened(p, 'schematic');
@@ -348,7 +371,18 @@ export default function PcbDesigner({ onClose, theme }: { onClose: () => void; t
                     onMessage={setMessage}
                   />
                 ))}
-              {tab === 'schematic' && current && <SchematicTab project={current} revision={revision} kicadReady={kicadReady} onEdit={() => void openEditor('schematic')} editing={editors.has(`${current.id}:schematic`)} />}
+              {tab === 'schematic' && current && (
+                <SchematicEditor
+                  key={current.id}
+                  project={current}
+                  revision={revision}
+                  kicadReady={kicadReady}
+                  editing={editors.has(`${current.id}:schematic`)}
+                  onOpenFullEditor={() => void openEditor('schematic')}
+                  placeRequest={placeRequest}
+                  onPlaceTaken={() => setPlaceRequest(null)}
+                />
+              )}
               {tab === 'board' && current && <BoardTab project={current} revision={revision} kicadReady={kicadReady} onEdit={() => void openEditor('pcb')} editing={editors.has(`${current.id}:pcb`)} log={log} routing={routing} onRouting={setRouting} onApplied={() => setRevision((x) => x + 1)} />}
               {tab === '3d' && current && <ThreeDTab project={current} revision={revision} kicadReady={kicadReady} dark={theme === 'dark'} />}
               {tab === 'rules' && current && <RulesTab project={current} revision={revision} kicadReady={kicadReady} editing={editors.has(`${current.id}:pcb`)} onEdit={() => void openEditor('pcb')} />}
@@ -524,6 +558,7 @@ function Dashboard(props: {
   onOpen(id: string): void;
   onOpenElsewhere(): void;
   onImport(): void;
+  onImportBoard(): void;
   onAssistant(): void;
   onCreated(p: PcbProjectInfo, generated: string[]): void;
   onMessage(m: { kind: 'error'; text: string }): void;
@@ -568,6 +603,15 @@ function Dashboard(props: {
               <span>
                 <strong>Import a project</strong>
                 <span>Copy a project into your Tariro PCB folder</span>
+              </span>
+            </button>
+            <button type="button" className="pcb-quick-item" onClick={props.onImportBoard} data-testid="pcb-import-board">
+              <span className="pcb-quick-icon">
+                <CircuitBoard className="icon" aria-hidden="true" />
+              </span>
+              <span>
+                <strong>Board from another tool</strong>
+                <span>Altium, Eagle, PADS, CADSTAR, P-CAD or Fabmaster</span>
               </span>
             </button>
           </>
@@ -731,89 +775,6 @@ function usePreview(project: PcbProjectInfo, kind: 'schematic' | 'board-front' |
   return useLoaded(enabled ? `${project.id}|${kind}|${revision}` : null, () => window.studio.pcb.preview(project.id, kind));
 }
 
-function SchematicTab({ project, revision, kicadReady, onEdit, editing }: { project: PcbProjectInfo; revision: number; kicadReady: boolean; onEdit(): void; editing: boolean }) {
-  const preview = usePreview(project, 'schematic', revision, kicadReady && project.hasSchematic);
-  const [page, setPage] = useState(0);
-  const [net, setNet] = useState<{ netlist: Netlist; review: ReviewFinding[] } | { error: string } | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
-  useEffect(() => {
-    if (!kicadReady || !project.hasSchematic) return;
-    void window.studio.pcb.netlist(project.id).then(setNet);
-  }, [project.id, revision, kicadReady, project.hasSchematic]);
-  const netlist = net && !isError(net) ? net.netlist : null;
-  const comp = netlist?.components.find((c) => c.ref === selected);
-  return (
-    <div className="pcb-split">
-      <div className="pcb-stage">
-        <div className="pcb-toolbar">
-          <button type="button" className="btn primary small" onClick={onEdit} disabled={!kicadReady} data-testid="pcb-open-eeschema">
-            <img className="pcb-app-icon" src={schematicIcon} alt="" aria-hidden="true" />
-            {editing ? 'Schematic editor is open' : 'Edit schematic'}
-          </button>
-          {preview && !isError(preview) && preview.svgs.length > 1 && (
-            <select value={page} onChange={(e) => setPage(Number(e.target.value))} aria-label="Sheet">
-              {preview.svgs.map((_, i) => (
-                <option key={i} value={i}>
-                  Sheet {i + 1}
-                </option>
-              ))}
-            </select>
-          )}
-          <span className="muted">Redrawn each time you save in the editor</span>
-        </div>
-        {!kicadReady ? <Note kind="warn">Install the PCB engine to see and edit the schematic.</Note> : !project.hasSchematic ? <Note kind="info">This project has no schematic file yet.</Note> : preview === null ? <Busy text="Drawing the schematic…" /> : isError(preview) ? <Note kind="error">{preview.error}</Note> : <DrawingView svg={preview.svgs[Math.min(page, preview.svgs.length - 1)]!} label="Schematic" />}
-      </div>
-      <aside className="pcb-inspector" aria-label="Components">
-        <h4>Components</h4>
-        {netlist ? (
-          <ul className="pcb-components">
-            {netlist.components.map((c) => (
-              <li key={c.ref}>
-                <button type="button" className={selected === c.ref ? 'on' : ''} onClick={() => setSelected(c.ref)}>
-                  <strong>{c.ref}</strong> {c.value}
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : net && isError(net) ? (
-          <p className="muted">{net.error}</p>
-        ) : (
-          <p className="muted">…</p>
-        )}
-        {comp && netlist && (
-          <div className="pcb-props" data-testid="pcb-properties">
-            <h4>Properties</h4>
-            <dl>
-              <dt>Reference</dt>
-              <dd>{comp.ref}</dd>
-              <dt>Value</dt>
-              <dd>{comp.value}</dd>
-              <dt>Symbol</dt>
-              <dd>{comp.libId}</dd>
-              <dt>Footprint</dt>
-              <dd>{comp.footprint || '—'}</dd>
-            </dl>
-            <h4>Pins</h4>
-            <ul className="pcb-pins">
-              {netlist.nets.flatMap((n) =>
-                n.nodes
-                  .filter((d) => d.ref === comp.ref)
-                  .map((d) => (
-                    <li key={`${d.pin}-${n.name}`}>
-                      {d.pin}
-                      {d.pinfunction ? ` ${d.pinfunction}` : ''} → <code>{n.name}</code>
-                    </li>
-                  )),
-              )}
-            </ul>
-            <p className="pcb-hint">Change properties in the schematic editor (double-click the symbol, or E).</p>
-          </div>
-        )}
-      </aside>
-    </div>
-  );
-}
-
 function BoardTab(props: { project: PcbProjectInfo; revision: number; kicadReady: boolean; onEdit(): void; editing: boolean; log: string[]; routing: boolean; onRouting(on: boolean): void; onApplied(): void }) {
   const { project, revision, kicadReady, onEdit, editing, routing } = props;
   const [side, setSide] = useState<'board-front' | 'board-back'>('board-front');
@@ -905,7 +866,7 @@ function ThreeDTab({ project, revision, kicadReady, dark }: { project: PcbProjec
 // ───────────────────────── library ─────────────────────────
 
 /** The side panel's parts: the starter parts by category, and search across the component libraries. */
-function PartsPanel({ status }: { status: KicadStatus | null }) {
+function PartsPanel({ status, onPlace }: { status: KicadStatus | null; onPlace?: (r: PlaceRequest) => void }) {
   const [mode, setMode] = useState<'starter' | 'libraries'>('starter');
   const [chosen, setChosen] = useState<string | null>(null);
   const [kind, setKind] = useState<'symbol' | 'footprint'>('symbol');
@@ -980,6 +941,11 @@ function PartsPanel({ status }: { status: KicadStatus | null }) {
                 <dt>Footprint</dt>
                 <dd>{part.footprint ?? 'Tariro (generated)'}</dd>
               </dl>
+              {onPlace && !part.mechanical && (
+                <button type="button" className="btn primary small" onClick={() => onPlace({ kind: 'starter', partId: part.id })} data-testid="pcb-part-place">
+                  Place on the schematic
+                </button>
+              )}
             </div>
           )}
         </>
@@ -1051,9 +1017,15 @@ function PartsPanel({ status }: { status: KicadStatus | null }) {
                 {picked.lib}:{picked.name}
               </h4>
               {preview === 'busy' ? <Busy text="Drawing…" /> : preview && isError(preview) ? <Note kind="error">{preview.error}</Note> : preview ? <img src={svgUrl(preview.svg)} alt={picked.name} /> : null}
-              <p className="pcb-hint">
-                In the {kind === 'symbol' ? 'schematic editor press A (Add Symbol)' : 'PCB editor press A (Add Footprint)'} and search for <code>{picked.name}</code>
-              </p>
+              {kind === 'symbol' && onPlace ? (
+                <button type="button" className="btn primary small" onClick={() => onPlace({ kind: 'library', lib: picked.lib, name: picked.name })} data-testid="pcb-lib-place">
+                  Place on the schematic
+                </button>
+              ) : (
+                <p className="pcb-hint">
+                  In the {kind === 'symbol' ? 'schematic editor press A (Add Symbol)' : 'PCB editor press A (Add Footprint)'} and search for <code>{picked.name}</code>
+                </p>
+              )}
               <button type="button" className="btn small" onClick={() => void navigator.clipboard.writeText(`${picked.lib}:${picked.name}`)}>
                 Copy name
               </button>
@@ -1164,6 +1136,8 @@ const EXPORTS: Array<{ kind: PcbExportKind; name: string; description: string }>
   { kind: 'pdf', name: 'Schematic PDF', description: 'The schematic for printing or review' },
   { kind: 'svg', name: 'SVG drawings', description: 'Schematic sheets and the board as vector drawings' },
   { kind: 'step', name: '3D STEP model', description: 'The assembled board for mechanical CAD (enclosures)' },
+  { kind: 'odb', name: 'ODB++ (zip)', description: 'Every layer, drill, netlist and part in one archive, for manufacturers that take ODB++ instead of Gerbers' },
+  { kind: 'ipc2581', name: 'IPC-2581 (XML)', description: 'The open all-in-one format: layers, stackup, netlist and parts list in one file' },
   { kind: 'project-zip', name: 'Project (.zip)', description: 'The whole project, to open on another computer or share' },
 ];
 
@@ -1181,7 +1155,7 @@ function ExportTab({ project, kicadReady, log, editing, onGo }: { project: PcbPr
     <div className="pcb-export">
       {!kicadReady && <Note kind="warn">Install the PCB engine to make manufacturing files.</Note>}
       {(() => {
-        const disabled = (kind: PcbExportKind) => !kicadReady || !!busy || ((kind === 'bom' || kind === 'pdf') && !project.hasSchematic) || (['fabrication', 'gerbers', 'drill', 'pos', 'step'].includes(kind) && !project.hasBoard);
+        const disabled = (kind: PcbExportKind) => !kicadReady || !!busy || ((kind === 'bom' || kind === 'pdf') && !project.hasSchematic) || (['fabrication', 'gerbers', 'drill', 'pos', 'step', 'odb', 'ipc2581'].includes(kind) && !project.hasBoard);
         return (
           <>
             <ManufacturingWizard project={project} kicadReady={kicadReady} editing={editing} log={log} onGo={onGo} />

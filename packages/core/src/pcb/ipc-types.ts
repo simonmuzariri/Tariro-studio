@@ -40,15 +40,16 @@ export type PcbTemplate = z.infer<typeof PcbTemplateSchema>;
 export const PcbEditorSchema = z.enum(['project', 'schematic', 'pcb', 'symbols', 'footprints', 'viewer3d']);
 export type PcbEditor = z.infer<typeof PcbEditorSchema>;
 
-export const PcbExportKindSchema = z.enum(['fabrication', 'gerbers', 'drill', 'bom', 'pos', 'pdf', 'svg', 'step', 'project-zip']);
+export const PcbExportKindSchema = z.enum(['fabrication', 'gerbers', 'drill', 'bom', 'pos', 'pdf', 'svg', 'step', 'odb', 'ipc2581', 'project-zip']);
 export type PcbExportKind = z.infer<typeof PcbExportKindSchema>;
 
 const ViolationSchema = z.object({
   type: z.string(),
   severity: z.enum(['error', 'warning', 'info', 'exclusion']),
   description: z.string(),
-  items: z.array(z.object({ description: z.string(), x: z.number().optional(), y: z.number().optional() })),
+  items: z.array(z.object({ description: z.string(), x: z.number().optional(), y: z.number().optional(), uuid: z.string().optional() })),
   explanation: z.string(),
+  sheet: z.string().optional(),
 });
 export const CheckReportSchema = z.object({
   kind: z.enum(['erc', 'drc']),

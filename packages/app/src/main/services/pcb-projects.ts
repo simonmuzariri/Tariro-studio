@@ -6,12 +6,26 @@
  * (checked to stay inside it), or "ext:<n>" for a project the user opened elsewhere through a file
  * dialog. Every file read, written or passed to KiCad is one of that project's own files.
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, watch, type FSWatcher } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { zipSync } from 'fflate';
 import {
+  generatedFootprint,
+  generatedSymbol,
   generateKicadProject,
+  head,
+  projectFileBase,
+  projectJson,
+  isList,
+  KICAD_SYM_VERSION,
+  L,
+  parseSExpr,
+  PCB_CATALOGUE,
+  PROJECT_LIB,
+  str,
+  symbolDefText,
+  writeSExpr,
   parseCheckReport,
   parseNetlist,
   reviewDesign,
@@ -36,6 +50,9 @@ const IMPORT_MAX_BYTES = 400 * 1024 * 1024;
 const KICAD_FILE = /\.(kicad_pro|kicad_sch|kicad_pcb|kicad_prl|kicad_sym|kicad_mod|kicad_dru|kicad_wks)$|^(sym-lib-table|fp-lib-table)$/;
 /** The files a snapshot keeps (the design itself; libraries and outputs are not snapshotted). */
 const SNAPSHOT_FILE = /\.(kicad_pro|kicad_sch|kicad_pcb)$|^(sym-lib-table|fp-lib-table)$/;
+/** The largest schematic sheet the editor reads or writes. */
+const SHEET_MAX_BYTES = 40 * 1024 * 1024;
+const SHEET_NAME = /^[A-Za-z0-9 _.()+-]+(\/[A-Za-z0-9 _.()+-]+)*\.kicad_sch$/;
 
 export class PcbError extends Error {}
 
@@ -267,6 +284,57 @@ export class PcbProjectService {
     return this.open(`${prefix}${name}`);
   }
 
+  /**
+   * A board from another design tool turned into a new project (the PCB engine's importer: Altium,
+   * Eagle, PADS, CADSTAR, P-CAD, Fabmaster). Only the board comes across; the original file is
+   * kept beside it. The engine reads a copy in the app's own folder, so files anywhere can be used.
+   */
+  async importBoard(file: string, folder: string): Promise<{ project: PcbProjectInfo; notes: string[] }> {
+    const ext = file.slice(file.lastIndexOf('.') + 1).toLowerCase();
+    const formats: Record<string, string> = { pcbdoc: 'altium', brd: 'eagle', asc: 'pads', cpa: 'cadstar', pcb: 'pcad', txt: 'fabmaster', fab: 'fabmaster' };
+    const format = formats[ext];
+    if (!format) throw new PcbError('Choose a board file from Altium (.PcbDoc), Eagle (.brd), PADS (.asc), CADSTAR (.cpa), P-CAD (.pcb) or Fabmaster (.txt, .fab).');
+    const st = statSync(file);
+    if (!st.isFile() || st.size > 200 * 1024 * 1024) throw new PcbError('That file is not a board file this can bring in.');
+    const { dir: parent, prefix } = this.folderDir(folder);
+    let name = safeName(basename(file).replace(/\.[^.]+$/, ''));
+    while (existsSync(join(parent, name))) name = `${name} (imported)`.slice(0, 60);
+    const base = projectFileBase(name);
+    const work = this.cacheDirFor('import-board');
+    const src = join(work, `source.${ext}`);
+    cpSync(file, src);
+    const out = join(work, `${base}.kicad_pcb`);
+    const report = join(work, 'report.json');
+    await this.run(['pcb', 'import', '--format', format, '--output', out, '--report-format', 'json', '--report-file', report, src], 'bring in the board', 300_000);
+    if (!existsSync(out)) throw new PcbError('The PCB engine could not read that board.');
+    const notes: string[] = [];
+    try {
+      const rep = JSON.parse(readFileSync(report, 'utf8')) as { errors?: unknown[]; warnings?: unknown[]; statistics?: Record<string, number> };
+      const st = rep.statistics ?? {};
+      notes.push(`Brought in ${st['footprints'] ?? 0} parts, ${st['tracks'] ?? 0} tracks, ${st['vias'] ?? 0} vias and ${st['zones'] ?? 0} copper zones.`);
+      const text = (m: unknown) => (typeof m === 'string' ? m : m && typeof m === 'object' && 'message' in m ? String((m as { message: unknown }).message) : JSON.stringify(m));
+      for (const m of [...(rep.errors ?? []), ...(rep.warnings ?? [])].slice(0, 20)) notes.push(text(m));
+    } catch {
+      /* no report: nothing to add */
+    }
+    const tmp = join(parent, `${name}.creating`);
+    rmSync(tmp, { recursive: true, force: true });
+    mkdirSync(tmp, { recursive: true });
+    cpSync(out, join(tmp, `${base}.kicad_pcb`));
+    writeFileSync(join(tmp, `${base}.kicad_pro`), projectJson(base));
+    cpSync(file, join(tmp, `original-${basename(file)}`));
+    renameSync(tmp, join(parent, name));
+    return { project: this.open(`${prefix}${name}`), notes };
+  }
+
+  /** A fresh working folder of the app's own (not tied to one project). */
+  private cacheDirFor(what: string): string {
+    const d = join(this.stateDir, 'cache', what);
+    rmSync(d, { recursive: true, force: true });
+    mkdirSync(d, { recursive: true });
+    return d;
+  }
+
   /** Open a project where it is: registered so it shows in the list. */
   openExternal(proFile: string): PcbProjectInfo {
     if (!proFile.endsWith('.kicad_pro')) throw new PcbError('Choose a PCB project file (.kicad_pro).');
@@ -399,6 +467,120 @@ export class PcbProjectService {
   close(): void {
     for (const w of this.watchers.values()) w.close();
     this.watchers.clear();
+  }
+
+  // ── the schematic editor ──
+
+  /** A schematic file of the project: '' is the root sheet, others are named relative to the project folder. */
+  private sheetFile(r: Resolved, file: string): string {
+    if (!file) return r.sch;
+    if (!SHEET_NAME.test(file) || file.split('/').some((p) => p === '..' || p === '.')) throw new PcbError('That is not a schematic sheet of this project.');
+    const abs = resolve(r.dir, file);
+    const back = relative(r.dir, abs);
+    if (!back || back.startsWith('..') || isAbsolute(back)) throw new PcbError('That is not a schematic sheet of this project.');
+    return abs;
+  }
+
+  /** A sheet's text for the editor. */
+  readSchematic(id: string, file: string): { file: string; text: string; project: string } {
+    const r = this.resolve(id);
+    const f = this.sheetFile(r, file);
+    if (!existsSync(f) && !file) {
+      // No schematic yet: an empty sheet to draw on (written when it is first saved).
+      const text = `(kicad_sch\n\t(version 20231120)\n\t(generator "tariro_studio")\n\t(generator_version "1.0")\n\t(uuid "${randomUUID()}")\n\t(paper "A4")\n\t(title_block (title "${basename(r.dir).replace(/["\\]/g, '')}"))\n\t(lib_symbols)\n\t(sheet_instances (path "/" (page "1")))\n)\n`;
+      return { file: `${r.base}.kicad_sch`, text, project: r.base };
+    }
+    if (!existsSync(f)) throw new PcbError(`The sheet file "${file}" is missing from the project folder.`);
+    if (statSync(f).size > SHEET_MAX_BYTES) throw new PcbError('This schematic sheet is too large to edit here. Open it in the full schematic editor.');
+    return { file: relative(r.dir, f).split(sep).join('/'), text: readFileSync(f, 'utf8'), project: r.base };
+  }
+
+  /**
+   * Save a sheet from the editor. Refused while the full schematic editor has the project open
+   * (each would overwrite the other's work). The text must read as a schematic; the previous
+   * version is kept as a snapshot, and the file is replaced in one step so it is never half written.
+   */
+  writeSchematic(id: string, file: string, text: string): void {
+    const r = this.resolve(id);
+    if (this.kicad.editingWith(id, 'schematic')) throw new PcbError('The schematic is open in the full schematic editor. Save and close it there first, so one does not overwrite the other.');
+    const f = this.sheetFile(r, file);
+    if (text.length > SHEET_MAX_BYTES) throw new PcbError('The schematic is too large to save.');
+    let root: unknown;
+    try {
+      [root] = parseSExpr(text);
+    } catch (err) {
+      throw new PcbError(`The schematic could not be saved: ${(err as Error).message}`);
+    }
+    if (!isList(root as never) || head(root as never) !== 'kicad_sch') throw new PcbError('The schematic could not be saved: it is not a schematic.');
+    try {
+      this.snapshot(r);
+    } catch {
+      /* a snapshot never blocks saving */
+    }
+    const tmp = `${f}.tariro-saving`;
+    writeFileSync(tmp, text);
+    renameSync(tmp, f);
+  }
+
+  /**
+   * A starter part for the editor: its symbol (the component library's when it is there, or one
+   * Tariro draws, kept in the project's own library) and the footprint it should use (generated
+   * into the project's own library when the footprint library does not have it).
+   */
+  starterPart(id: string, partId: string): { libId: string; symbol: string; footprint: string; generated: boolean } {
+    const r = this.resolve(id);
+    const part = PCB_CATALOGUE.find((p) => p.id === partId);
+    if (!part) throw new PcbError('Unknown part.');
+    const libs = this.kicad.libraries();
+    let libId = part.symbol ?? '';
+    let def = part.symbol ? libs?.symbol(...(part.symbol.split(':', 2) as [string, string])) : undefined;
+    let generated = false;
+    if (!def) {
+      def = generatedSymbol(part, part.id);
+      libId = `${PROJECT_LIB}:${part.id}`;
+      generated = true;
+      this.addProjectSymbol(r, def);
+    }
+    let footprint = part.footprint ?? '';
+    if (!footprint || !libs?.footprint(...(footprint.split(':', 2) as [string, string]))) {
+      footprint = `${PROJECT_LIB}:${part.id}`;
+      generated = true;
+      const dir = join(r.dir, `${PROJECT_LIB}.pretty`);
+      mkdirSync(dir, { recursive: true });
+      const file = join(dir, `${part.id}.kicad_mod`);
+      if (!existsSync(file)) writeFileSync(file, `${writeSExpr(generatedFootprint(part, part.id))}\n`);
+      this.addLibTableEntry(r, 'fp-lib-table', `\${KIPRJMOD}/${PROJECT_LIB}.pretty`, 'Footprints generated by Tariro Studio');
+    }
+    return { libId, symbol: symbolDefText(def), footprint, generated };
+  }
+
+  private addProjectSymbol(r: Resolved, def: ReturnType<typeof generatedSymbol>): void {
+    const file = join(r.dir, `${PROJECT_LIB}.kicad_sym`);
+    const name = (def[1] as { atom: string }).atom;
+    let lib: ReturnType<typeof generatedSymbol>;
+    if (existsSync(file)) {
+      const [root] = parseSExpr(readFileSync(file, 'utf8'));
+      if (!isList(root) || head(root) !== 'kicad_symbol_lib') throw new PcbError(`The project's own symbol library (${PROJECT_LIB}.kicad_sym) is damaged.`);
+      if (root.some((e) => isList(e) && head(e) === 'symbol' && (e[1] as { atom: string }).atom === name)) return;
+      lib = [...root, def];
+    } else lib = L('kicad_symbol_lib', L('version', KICAD_SYM_VERSION), L('generator', str('tariro_studio')), def);
+    writeFileSync(file, `${writeSExpr(lib)}\n`);
+    this.addLibTableEntry(r, 'sym-lib-table', `\${KIPRJMOD}/${PROJECT_LIB}.kicad_sym`, 'Parts generated by Tariro Studio');
+  }
+
+  /** Make sure the project's library table lists Tariro's own library. */
+  private addLibTableEntry(r: Resolved, table: 'sym-lib-table' | 'fp-lib-table', uri: string, descr: string): void {
+    const file = join(r.dir, table);
+    const line = `\t(lib (name "${PROJECT_LIB}")(type "KiCad")(uri "${uri}")(options "")(descr "${descr}"))`;
+    if (!existsSync(file)) {
+      writeFileSync(file, `(${table === 'sym-lib-table' ? 'sym_lib_table' : 'fp_lib_table'}\n\t(version 7)\n${line}\n)\n`);
+      return;
+    }
+    const text = readFileSync(file, 'utf8');
+    if (new RegExp(`\\(name\\s+"?${PROJECT_LIB}"?\\)`).test(text)) return;
+    const end = text.lastIndexOf(')');
+    if (end < 0) throw new PcbError(`The project's ${table} is damaged.`);
+    writeFileSync(file, `${text.slice(0, end).replace(/\s*$/, '')}\n${line}\n)\n`);
   }
 
   // ── KiCad operations ──
@@ -605,6 +787,26 @@ export class PcbProjectService {
           await this.run([...args, r.pcb], 'export the board SVG');
         }
         listNew(d);
+        break;
+      }
+      case 'odb': {
+        // ODB++: one zip that many assembly houses take instead of Gerbers.
+        mkdirSync(fab, { recursive: true });
+        const board = await this.filledBoard(r);
+        if (board.warning) warnings.push(board.warning);
+        const odb = join(fab, `${r.base}-odb.zip`);
+        await this.run(['pcb', 'export', 'odb', '--output', odb, '--compression', 'zip', '--units', 'mm', board.file], 'export ODB++', 300_000);
+        made.push(odb);
+        break;
+      }
+      case 'ipc2581': {
+        // IPC-2581 (revision C): board, stackup, netlist and parts list in one XML file.
+        mkdirSync(fab, { recursive: true });
+        const board = await this.filledBoard(r);
+        if (board.warning) warnings.push(board.warning);
+        const xml = join(fab, `${r.base}-ipc2581.xml`);
+        await this.run(['pcb', 'export', 'ipc2581', '--output', xml, '--version', 'C', '--units', 'mm', board.file], 'export IPC-2581', 300_000);
+        made.push(xml);
         break;
       }
       case 'step': {

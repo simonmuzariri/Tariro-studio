@@ -75,6 +75,8 @@ export interface CheckItem {
   description: string;
   x?: number;
   y?: number;
+  /** The item's id in the design file (a symbol, wire, label, footprint, track…). */
+  uuid?: string;
 }
 export interface Violation {
   /** KiCad's violation type, e.g. "pin_not_connected", "clearance". */
@@ -84,6 +86,8 @@ export interface Violation {
   items: CheckItem[];
   /** What it means and what to do, in plain words. */
   explanation: string;
+  /** ERC: the sheet it is on, as KiCad's uuid path ("/<root uuid>[/<sheet uuid>…]"). */
+  sheet?: string;
 }
 export interface CheckReport {
   kind: 'erc' | 'drc';
@@ -162,28 +166,29 @@ interface RawViolation {
   type?: string;
   severity?: string;
   description?: string;
-  items?: Array<{ description?: string; pos?: { x?: number; y?: number } }>;
+  items?: Array<{ description?: string; pos?: { x?: number; y?: number }; uuid?: string }>;
 }
 
 /** Parse the JSON report from `kicad-cli sch erc --format json` or `kicad-cli pcb drc --format json`. */
 export function parseCheckReport(kind: 'erc' | 'drc', json: string): CheckReport {
-  const raw = JSON.parse(json) as { sheets?: Array<{ violations?: RawViolation[] }>; violations?: RawViolation[]; unconnected_items?: RawViolation[]; schematic_parity?: RawViolation[] };
-  const toViolation = (v: RawViolation): Violation => {
+  const raw = JSON.parse(json) as { sheets?: Array<{ uuid_path?: string; violations?: RawViolation[] }>; violations?: RawViolation[]; unconnected_items?: RawViolation[]; schematic_parity?: RawViolation[] };
+  const toViolation = (v: RawViolation, sheet?: string): Violation => {
     const type = v.type ?? 'unknown';
     const severity = (['error', 'warning', 'info', 'exclusion'] as const).find((s) => s === v.severity) ?? 'warning';
     return {
       type,
       severity,
       description: v.description ?? type,
-      items: (v.items ?? []).map((i) => ({ description: i.description ?? '', ...(i.pos?.x !== undefined ? { x: i.pos.x } : {}), ...(i.pos?.y !== undefined ? { y: i.pos.y } : {}) })),
+      items: (v.items ?? []).map((i) => ({ description: i.description ?? '', ...(i.pos?.x !== undefined ? { x: i.pos.x } : {}), ...(i.pos?.y !== undefined ? { y: i.pos.y } : {}), ...(typeof i.uuid === 'string' ? { uuid: i.uuid } : {}) })),
       explanation: explainViolation(type),
+      ...(sheet ? { sheet } : {}),
     };
   };
   const violations: Violation[] = [];
-  if (kind === 'erc') for (const s of raw.sheets ?? []) violations.push(...(s.violations ?? []).map(toViolation));
-  else violations.push(...(raw.violations ?? []).map(toViolation));
-  const unconnected = (raw.unconnected_items ?? []).map(toViolation);
-  const parity = (raw.schematic_parity ?? []).map(toViolation);
+  if (kind === 'erc') for (const s of raw.sheets ?? []) violations.push(...(s.violations ?? []).map((v) => toViolation(v, s.uuid_path)));
+  else violations.push(...(raw.violations ?? []).map((v) => toViolation(v)));
+  const unconnected = (raw.unconnected_items ?? []).map((v) => toViolation(v));
+  const parity = (raw.schematic_parity ?? []).map((v) => toViolation(v));
   const all = [...violations, ...unconnected, ...parity];
   return {
     kind,

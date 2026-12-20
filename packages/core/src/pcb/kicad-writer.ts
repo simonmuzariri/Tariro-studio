@@ -396,7 +396,8 @@ export function generateKicadProject(input: unknown, libs: KicadLibraries = NO_L
   };
 }
 
-function projectJson(base: string): string {
+/** A project file (.kicad_pro) with Tariro's starting rules. */
+export function projectJson(base: string): string {
   return `${JSON.stringify(
     {
       board: { design_settings: { defaults: {}, rules: { min_clearance: 0.2, min_track_width: 0.2, min_via_diameter: 0.6, min_through_hole_diameter: 0.3 } } },

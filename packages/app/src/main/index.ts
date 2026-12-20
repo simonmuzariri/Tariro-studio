@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, Menu, session, shell } from 'electron';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { BOARDS, fileNameFor, PRODUCT, tariroFirmata, validateEvent, type EventChannel, type EventPayload, type HandlerMap } from '@tariro-studio/core';
+import { BOARDS, fileNameFor, PRODUCT, symbolDefText, tariroFirmata, validateEvent, type EventChannel, type EventPayload, type HandlerMap } from '@tariro-studio/core';
 import { registerIpc } from './ipc-router.js';
 import { APP_ORIGIN, registerAppSchemePrivileges, serveRendererFrom } from './app-protocol.js';
 import { ToolchainService } from './services/toolchain.js';
@@ -492,6 +492,26 @@ const handlers: HandlerMap = {
     if (r.canceled || !file) return null;
     return pcbTry(() => pcb.importProject(file, folder));
   },
+  'pcb:import-board': async (folder) => {
+    const win = focusedWindow();
+    const opts = {
+      title: 'Bring in a board from another design tool',
+      filters: [
+        { name: 'Boards from other tools', extensions: ['PcbDoc', 'pcbdoc', 'brd', 'asc', 'cpa', 'pcb', 'txt', 'fab'] },
+        { name: 'Altium (.PcbDoc)', extensions: ['PcbDoc', 'pcbdoc'] },
+        { name: 'Eagle (.brd)', extensions: ['brd'] },
+        { name: 'PADS ASCII (.asc)', extensions: ['asc'] },
+        { name: 'CADSTAR (.cpa)', extensions: ['cpa'] },
+        { name: 'P-CAD ASCII (.pcb)', extensions: ['pcb'] },
+        { name: 'Fabmaster (.txt, .fab)', extensions: ['txt', 'fab'] },
+      ],
+      properties: ['openFile' as const],
+    };
+    const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+    const file = r.filePaths[0];
+    if (r.canceled || !file) return null;
+    return pcbTry(() => pcb.importBoard(file, folder));
+  },
   'pcb:open-dialog': async () => {
     const win = focusedWindow();
     const opts = { title: 'Open a PCB project', filters: KICAD_PRO_FILTER, properties: ['openFile' as const] };
@@ -544,7 +564,7 @@ const handlers: HandlerMap = {
       if (!libs) return { libraries: [], entries: [], truncated: false };
       const q = query.trim().toLowerCase();
       const libraries = kind === 'symbol' ? libs.symbolLibraries() : libs.footprintLibraries();
-      let entries = kind === 'symbol' ? (library || q ? (await libs.allSymbols()).filter((e) => !library || e.lib === library) : []) : library ? libs.footprints(library) : [];
+      let entries = kind === 'symbol' ? (library || q ? (await libs.allSymbols()).filter((e) => !library || e.lib === library) : []) : library ? libs.footprints(library) : q ? libs.allFootprints() : [];
       if (q) entries = entries.filter((e) => `${e.lib}:${e.name} ${e.description}`.toLowerCase().includes(q));
       return { libraries, entries: entries.slice(0, 300), truncated: entries.length > 300 };
     }),
@@ -562,6 +582,15 @@ const handlers: HandlerMap = {
       if (!svg) throw new PcbError(`It could not be drawn${res.stderr ? `: ${res.stderr.trim().split('\n').pop()}` : '.'}`);
       return { svg: readFileSync(join(out, svg), 'utf8') };
     }),
+  'pcb:schematic-read': (id, file) => pcbTry(() => pcb.readSchematic(id, file)),
+  'pcb:schematic-write': (id, file, text) => pcbTry(() => (pcb.writeSchematic(id, file, text), { ok: true as const })),
+  'pcb:lib-symbol': (library, name) =>
+    pcbTry(() => {
+      const def = kicad.libraries()?.symbol(library, name);
+      if (!def) throw new PcbError(`The symbol ${library}:${name} was not found in the component libraries.`);
+      return { text: symbolDefText(def) };
+    }),
+  'pcb:starter-part': (id, partId) => pcbTry(() => pcb.starterPart(id, partId)),
   'pcb:snapshots': (id) => {
     try {
       return pcb.snapshots(id);

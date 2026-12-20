@@ -328,6 +328,8 @@ export const ipcContract = {
   'pcb:trash': { args: z.tuple([PcbProjectId]), result: OrFailure(z.object({ ok: z.literal(true) })) },
   /** Copy a KiCad project the user picks into the projects folder. Null = cancelled. */
   'pcb:import': { args: z.tuple([z.string().max(80)]), result: OrFailure(PcbProjectInfoSchema).nullable() },
+  /** A board from another design tool (Altium, Eagle, PADS, CADSTAR, P-CAD, Fabmaster), turned into a new project. Null when the dialog is cancelled. */
+  'pcb:import-board': { args: z.tuple([z.string().max(80)]), result: OrFailure(z.object({ project: PcbProjectInfoSchema, notes: z.array(z.string()) })).nullable() },
   /** Open a KiCad project where it is (not copied). Null = cancelled. */
   'pcb:open-dialog': { args: z.tuple([]), result: OrFailure(PcbProjectInfoSchema).nullable() },
   'pcb:open': { args: z.tuple([PcbProjectId]), result: OrFailure(PcbProjectInfoSchema) },
@@ -347,6 +349,14 @@ export const ipcContract = {
   /** Show the project (or its fabrication folder) in the file manager. */
   'pcb:reveal': { args: z.tuple([PcbProjectId, z.enum(['project', 'fabrication'])]), result: z.boolean() },
   'pcb:lib-search': { args: z.tuple([z.enum(['symbol', 'footprint']), z.string().max(80), z.string().max(120)]), result: OrFailure(z.object({ libraries: z.array(z.string()), entries: z.array(LibraryEntrySchema), truncated: z.boolean() })) },
+  /** The schematic editor: read one sheet ('' = the root sheet) of a project. */
+  'pcb:schematic-read': { args: z.tuple([PcbProjectId, z.string().max(300)]), result: OrFailure(z.object({ file: z.string(), text: z.string().max(40 * 1024 * 1024), project: z.string() })) },
+  /** Save a sheet from the schematic editor (refused while the full schematic editor is open). */
+  'pcb:schematic-write': { args: z.tuple([PcbProjectId, z.string().max(300), z.string().max(40 * 1024 * 1024)]), result: OrFailure(z.object({ ok: z.literal(true) })) },
+  /** A symbol definition from the component libraries, as S-expression text. */
+  'pcb:lib-symbol': { args: z.tuple([z.string().min(1).max(120), z.string().min(1).max(200)]), result: OrFailure(z.object({ text: z.string().max(4 * 1024 * 1024) })) },
+  /** A starter part for the schematic editor (its symbol, and the footprint it should use). */
+  'pcb:starter-part': { args: z.tuple([PcbProjectId, z.string().min(1).max(60)]), result: OrFailure(z.object({ libId: z.string(), symbol: z.string(), footprint: z.string(), generated: z.boolean() })) },
   'pcb:lib-preview': { args: z.tuple([z.enum(['symbol', 'footprint']), z.string().min(1).max(120), z.string().min(1).max(200)]), result: OrFailure(z.object({ svg: z.string().max(8 * 1024 * 1024) })) },
   /** Copies of the project's KiCad files kept each time they change (newest first). */
   'pcb:snapshots': { args: z.tuple([PcbProjectId]), result: z.array(PcbSnapshotSchema) },
@@ -564,6 +574,7 @@ export interface StudioBridge {
     move(id: string, folder: string): Promise<PcbProjectInfo | { error: string }>;
     trash(id: string): Promise<{ ok: true } | { error: string }>;
     import(folder: string): Promise<PcbProjectInfo | { error: string } | null>;
+    importBoard(folder: string): Promise<{ project: PcbProjectInfo; notes: string[] } | { error: string } | null>;
     openDialog(): Promise<PcbProjectInfo | { error: string } | null>;
     open(id: string): Promise<PcbProjectInfo | { error: string }>;
     files(id: string): Promise<PcbFile[] | { error: string }>;
@@ -577,6 +588,10 @@ export interface StudioBridge {
     reveal(id: string, what: 'project' | 'fabrication'): Promise<boolean>;
     libSearch(kind: 'symbol' | 'footprint', library: string, query: string): Promise<{ libraries: string[]; entries: LibraryEntry[]; truncated: boolean } | { error: string }>;
     libPreview(kind: 'symbol' | 'footprint', library: string, name: string): Promise<{ svg: string } | { error: string }>;
+    schematicRead(id: string, file: string): Promise<{ file: string; text: string; project: string } | { error: string }>;
+    schematicWrite(id: string, file: string, text: string): Promise<{ ok: true } | { error: string }>;
+    libSymbol(library: string, name: string): Promise<{ text: string } | { error: string }>;
+    starterPart(id: string, partId: string): Promise<{ libId: string; symbol: string; footprint: string; generated: boolean } | { error: string }>;
     snapshots(id: string): Promise<PcbSnapshot[]>;
     restore(id: string, at: string): Promise<{ ok: true } | { error: string }>;
     boardInfo(id: string): Promise<BoardInfo | { error: string }>;

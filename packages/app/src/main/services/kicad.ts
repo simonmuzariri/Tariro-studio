@@ -338,6 +338,13 @@ export class LibraryIndex implements KicadLibraries {
     return this.symbolIndexing;
   }
 
+  private footprintIndex: LibraryEntry[] | undefined;
+  /** Every footprint's name in every library (file names only: quick to list, cached). */
+  allFootprints(): LibraryEntry[] {
+    this.footprintIndex ??= this.footprintLibraries().flatMap((lib) => this.footprints(lib));
+    return this.footprintIndex;
+  }
+
   footprints(lib: string): LibraryEntry[] {
     const dir = this.footprintDir(lib);
     if (!dir) return [];
@@ -526,6 +533,11 @@ export class KicadService {
     child.unref();
     const hint = editor === 'viewer3d' ? ' Press Alt+3 in the PCB editor for the 3D viewer.' : editor === 'symbols' || editor === 'footprints' ? ' Open the Symbol or Footprint Editor from the project manager window.' : '';
     return { ok: true, message: `Opening the ${editor === 'schematic' ? 'schematic editor' : editor === 'pcb' || editor === 'viewer3d' ? 'PCB editor' : 'project manager'}…${hint}` };
+  }
+
+  /** Whether this KiCad editor (opened by the app) is running on this project. */
+  editingWith(id: string, editor: PcbEditor): boolean {
+    return this.editors.has(`${id}\u0000${editor}`);
   }
 
   /** Whether a KiCad editor the app opened is running on this project. */

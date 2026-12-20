@@ -1,7 +1,7 @@
 # Session reference: where Tariro Studio stands
 
 A handover for the next working session: what was built, what was decided, how the project
-runs, and what is still open. It is a summary of the work up to 20 December 2026. For the
+runs, and what is still open. It is a summary of the work up to 21 December 2026. For the
 details, read the commits and the documents it points to.
 
 To pick up from here, start a new session with: "Read docs/SESSION_REFERENCE.md and carry on."
@@ -50,6 +50,11 @@ To pick up from here, start a new session with: "Read docs/SESSION_REFERENCE.md 
 - **KiCad jobs:** never run two `kicad-cli` jobs at once (the app now queues them), and close any
   KiCad editor windows left open: one stray PCB editor used 1.4 GB and made a DRC take over 5
   minutes instead of under 1.
+- **PCB Electron tests:** keep them in `app/e2e/pcb.spec.ts`. Tests in one file run one after
+  another; two PCB test files run in parallel start two engines at once, and both time out.
+- **Packaging needs the network** briefly (electron-builder checks files on github.com). A
+  `getaddrinfo EAI_AGAIN github.com` error is a passing DNS failure: run
+  `npm run package -w @tariro-studio/app` again (the app is already built by then).
 
 ## 3. How to build, run and test
 
@@ -77,7 +82,7 @@ Builds the website (`packages/site/dist`).
 ```bash
 npx vitest run
 ```
-Runs all unit tests: 795 passed, 1 skipped at last count.
+Runs all unit tests: 1205 passed, 1 skipped at last count (21 December 2026).
 
 ```bash
 cd packages/app && ARDUINO_CLI=$PWD/../../resources/arduino-cli/linux-x64/arduino-cli npx playwright test
@@ -103,7 +108,7 @@ Tariro Online end to end, with a teacher, a 10-year-old student and a phone. It 
 
 ### Test builds for Linux and Android
 
-Linux installers last built 20 December 2026 from `m6-micropython` (with the PCB Designer). The
+Linux installers last built 21 December 2026 from `m6-micropython` (with the schematic editor). The
 Android APK was last built 11 December 2026.
 
 ```bash
@@ -125,7 +130,7 @@ install it. The SDK (build-tools 35, android-36) and a JDK 21 are in `~/Android`
 Java 25 is not used.
 
 - **Copies for testing** are in `~/Downloads`: `Tariro-Studio-0.1.0-x86_64.AppImage` and
-  `tariro-studio_0.1.0_amd64.deb` (both 20 December 2026, with the PCB Designer), and
+  `tariro-studio_0.1.0_amd64.deb` (both 21 December 2026, with the schematic editor), and
   `Tariro-Studio-0.1.0-debug.apk` (11 December).
 - **Installing on a phone:** `~/Android/sdk/platform-tools/adb install -r <apk>`. The phone
   needs USB debugging on and a cable that carries data. Check with `lsusb` that the phone
@@ -133,7 +138,7 @@ Java 25 is not used.
   debugging (`adb pair`, then `adb connect`). The APK has not been installed on a phone yet.
 - **Installing on Linux:** `sudo apt install ./tariro-studio_0.1.0_amd64.deb`, or make the
   AppImage executable and run it.
-- **Disk space is short** (about 4 GB free on 20 December 2026, after KiCad's ~6 GB Flatpak install). Delete the old
+- **Disk space is short** (about 5 GB free on 21 December 2026, after KiCad's ~6 GB Flatpak install). Delete the old
   `packages/app/release/` before running `npm run package`. The npm cache (`~/.npm/_cacache`,
   about 1 GB) can be cleared if more room is needed.
 
@@ -141,6 +146,7 @@ Java 25 is not used.
 
 | Commit | What |
 |---|---|
+| (21 Dec, schematic editor) | **Schematic editor, other-tool imports, ODB++ and IPC-2581 (21 December 2026):** the Schematic tab became a real editor with every schematic tool; boards from Altium, Eagle, PADS, CADSTAR, P-CAD and Fabmaster; two more manufacturing formats. See section 17. |
 | (20 Dec, PCB Design Studio) | **PCB Design Studio, first round (20 December 2026):** the audit and gap report, the autorouter (Freerouting), board facts and design rules, the manufacturing wizard with a readiness gate, a better 3D board view, and the core rules for Omorfo PCB orders and design requests. See section 16. |
 | (20 Dec, PCB Designer) | **PCB Designer (16 to 20 December 2026):** circuit-board design inside Tariro Studio with KiCad as the hidden engine: projects, schematic and PCB editing, live previews, 3D, ERC/DRC, manufacturing exports, the Electronics Assistant, an EDA-style layout and the user's own icons. See section 15. |
 | (20 Dec, PCB Designer) | **Robot car IR distance sensors:** two Sharp-type IR sensors on the car's bumper corners (`irPair` on the chassis, `carIrPins`, `carIrId`), simulated as analog dividers the workbench sets from the wall distance; the ML wall-avoiding car example uses them. Test: `core/test/car-ir.test.ts`. |
@@ -294,7 +300,7 @@ whether to label or hide them.
    behaviours for the boards, drivers, relays and OLED, and breadboard plugging for the
    3-pin modules.
 
-10. **PCB Designer** (sections 15 and 16): try the Linux build by hand (the packaged app was only
+10. **PCB Designer** (sections 15 to 17): try the Linux build by hand (the packaged app was only
     smoke-tested); the autorouter needs Freerouting and Java, neither in the installers; KiCad's IPC API not used yet;
     the engine is not bundled with the installer (users install KiCad themselves; if it is ever
     bundled, the GPL needs its licence text and a source offer shipped with it); the editing
@@ -625,3 +631,67 @@ then); Freerouting may be downloaded (it turned out to be 66 MB, not the 20 MB f
   jumping to a check's location on the drawings; ODB++ and IPC-2581 exports; importing other EDA
   formats (`kicad-cli pcb import`); Freerouting in the installers; the full e2e suite and new
   installers were not run; nothing tried in the packaged app.
+
+## 17. Schematic editor, boards from other tools, ODB++ and IPC-2581 (21 December 2026)
+
+What the user asked for: carry on from this file and fix what was open; and the schematic section
+had no tools to design a schematic with: every tool a schematic needs should be there.
+
+- **The editor** (`pcb/SchematicEditor.tsx`, `pcb/schematic.css`; model in `core/src/pcb/schematic.ts`):
+  the Schematic tab is no longer a picture with an "Edit schematic" button. Left: the tools — select
+  and move, place a part (starter parts and a search of every KiCad symbol library), power port
+  (GND, +5V, +3V3, VCC, +12V, VBUS, +BATT, PWR_FLAG, or any net name), wire, bus, bus entry,
+  junction, no-connect flag, net label, global label, sheet pin (hierarchical) label, text, drawing
+  line. Top: save, undo, redo, turn, flip left–right / top–bottom, duplicate, delete, "Number parts"
+  (Shift: renumber all), "Check" (ERC), sheet breadcrumbs, "Full editor" (KiCad's eeschema). Right:
+  the selected item's properties (reference, value, footprint with a search of all footprint
+  libraries, unit, DNP / in BOM / on board, other fields and whether they show), its pins and their
+  nets; with nothing selected, the parts list and how many pins are still unconnected; ERC results
+  (click one: the item is selected and the sheet zooms to it). Unconnected pins and wire ends are
+  marked on the sheet; a selected wire or label lights up its whole net.
+- **How it works:** it edits the project's `.kicad_sch` tree directly and writes it back
+  (`pcb:schematic-read`, `pcb:schematic-write`: snapshot first, atomic replace, refused while KiCad's
+  schematic editor has the project open — the editor goes read-only then). Everything it does not
+  understand is written back as read, so the file still opens in KiCad unchanged. Undo is the
+  previous tree. Leaving the tab saves; Ctrl+S saves. A project with no schematic gets an empty
+  sheet. Starter parts come through `pcb:starter-part` (KiCad's symbol, or a Tariro-drawn one kept in
+  the project's own `tariro` library with its footprint and lib-table entries); library symbols
+  through `pcb:lib-symbol`. The Parts side panel has "Place on the schematic" too.
+- **Keys:** A part, P power, W wire, B bus, Z bus entry, J junction, Q no-connect, L label, G global
+  label, H sheet label, T text, I line, R turn (Shift+R the other way), X / Y flip, Del, Ctrl+C/X/V/D,
+  Ctrl+Z / Ctrl+Y, Ctrl+A, Ctrl+S, F fit, +/− zoom, / bend the other way while wiring, Esc. Wheel
+  zooms, middle- or right-drag or Space-drag pans, right-click finishes a wire. Drag from an
+  unconnected pin to draw a wire.
+- **Checked against KiCad 10:** symbol orientation (84 pins of R, LED, 2N3904 in every rotation and
+  flip connect where `kicad-cli` says), all 115 KiCad demo schematics (formats from KiCad 7 to 10)
+  read, draw and write back unchanged, and the editor's live nets match `kicad-cli`'s netlist on
+  four demo designs (including hidden power pins). Bug found on the way: PWR_FLAG ports were joined
+  into one net (now only power-input pins make global nets, as in KiCad).
+- **Fixed while testing in the app:** the hint line changed height with the tool, which moved the
+  sheet under the pointer; it is one fixed line now (full hint on hover), and messages float over the
+  sheet. Undo/redo did not always apply (state set inside another state update).
+- **Boards from other tools** (`pcb:import-board`, `PcbProjectService.importBoard`; Start page →
+  "Board from another tool"): `kicad-cli pcb import` for Altium, Eagle, PADS, CADSTAR, P-CAD and
+  Fabmaster into a new project, with the original kept beside it and the importer's counts and
+  warnings shown. Tried with a hand-made Eagle board (tracks and via came across); no real Altium
+  or Eagle file was on this PC.
+- **Exports:** ODB++ (zip) and IPC-2581 rev. C (XML) in the Export tab (zones refilled first, like
+  the Gerbers). Both tried on a generated board.
+- **Check reports** now carry each item's id and, for ERC, the sheet (`uuid_path`).
+- **Tests:** `core/test/pcb-schematic.test.ts` (11); the editor's Electron test is in `app/e2e/pcb.spec.ts`
+  ("schematic editor: …", passes with real KiCad), kept in that file so it never runs beside another
+  PCB test (two engines at once stall); the template test there was updated for the new Schematic tab
+  and passes. Whole repo: 1205 unit tests
+  pass (1 skipped), typecheck and lint pass.
+- **Still open:**
+  1. The editor does not update the board: after changing the schematic, open the PCB editor
+     ("Edit PCB layout") and use Update PCB from Schematic (F8). An in-app update is the next step.
+  2. Not in the in-app editor: drawing new hierarchical sheets, the symbol editor, bus aliases,
+     field placement by drag, rectangles and circles (they show and move, but there is no tool to
+     draw them). The full editor has all of these.
+  3. ERC markers on the board drawing (G5 for the PCB side); orders and design services (G6, G7);
+     the `test.fixme` autorouter e2e test from section 16. New Linux installers were built
+     afterwards (21 December, AppImage and .deb in `~/Downloads`; the packaged app was started and ran
+     without errors, but the editor was not clicked through in the packaged build).
+  4. Not tried on a phone or tablet (the PCB Designer is desktop-only anyway) or by a real user.
+

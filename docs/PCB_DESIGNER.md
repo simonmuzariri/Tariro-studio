@@ -9,7 +9,7 @@ The PCB Designer (toolbar button **PCB**) adds electronics design to Tariro Stud
 | Area | How | Where |
 | --- | --- | --- |
 | Project dashboard | New (5 templates), open in place, import (copy), folders, recent, move, trash | `main/services/pcb-projects.ts`, `PcbDesigner.tsx` (Explorer, Dashboard) |
-| Schematic editor | KiCad's own Schematic Editor (eeschema), started and tracked by the app; live SVG preview drawn by `kicad-cli sch export svg`; component list and properties from the real netlist | `kicad.ts` `openEditor`, Schematic tab |
+| Schematic editor | Tariro's own editor in the Schematic tab, working directly on the project's `.kicad_sch`: parts (starter set and every KiCad symbol library), power ports, wires, buses, bus entries, junctions, no-connect flags, net/global/hierarchical labels, text, drawing lines; select, box select, move with wires following, rotate, flip, copy, cut, paste, duplicate, delete, undo/redo; properties (reference, value, footprint, unit, DNP, fields), annotation, live connectivity (nets, unconnected pins), ERC with markers on the sheet, sub-sheets. KiCad's own Schematic Editor (eeschema) stays one click away ("Full editor") for the symbol editor and hierarchy tools; the in-app editor goes read-only while it is open | `core/pcb/schematic.ts`, `pcb/SchematicEditor.tsx`; `pcb:schematic-read/write`, `pcb:lib-symbol`, `pcb:starter-part` |
 | PCB layout editor | KiCad's own PCB Editor (pcbnew); top/bottom previews from `kicad-cli pcb export svg` | Board tab |
 | Component library | Searchable KiCad symbol and footprint libraries (all of them), with KiCad-drawn previews (`kicad-cli sym/fp export svg`); the assistant's 19-part starter catalogue | `LibraryIndex`, Components tab |
 | 3D viewer | `kicad-cli pcb export glb` (parts' 3D models, inner copper, holes cut through the body) shown with three.js: image-based lighting, filmic tone mapping, a soft shadow, opaque satin solder mask with the covered copper showing as raised traces, metal pads and leads, dielectric part bodies (glTF's "metal by default" corrected); Parts on/off; click a part to name it; draws only when the view changes. KiCad 9+ ray-traced pictures (`pcb render`) | `Board3D.tsx`, 3D tab |
@@ -17,7 +17,8 @@ The PCB Designer (toolbar button **PCB**) adds electronics design to Tariro Stud
 | Board facts and rules | `kicad-cli pcb export stats` (size, layers, thickness, thinnest track, smallest hole, pads, vias, holes); minimum rules and the Default net class read from and written to `.kicad_pro` (refused while an editor has the project open) | `core/pcb/manufacturing.ts`, `pcb-studio.ts`; Rules tab (`RulesTab`) |
 | Manufacturing wizard | Measure → DRC → Gerbers and drill → BOM, positions, IPC-D-356 → package (`<name>-manufacturing.zip`, or `-NOT-READY.zip`) with `READINESS-REPORT.txt`. Ready only when every required check passes: outline, DRC rule errors, unrouted, schematic parity, layer count, holes, files present (and the manufacturer's limits when known) | `assessReadiness`, `PcbStudio.manufacturing`; Export tab, top (`ManufacturingWizard`) |
 | Checks | KiCad ERC and DRC (JSON reports, each violation type explained in plain words), plus the assistant's design review of the netlist | `core/pcb/checks.ts`, Checks tab |
-| Manufacturing | Gerbers (with copper pours refilled first), Excellon drill + map, zipped Gerber package, BOM CSV, pick-and-place CSV, schematic PDF, SVG, STEP, whole-project zip | `exportFiles`, Export tab |
+| Manufacturing | Gerbers (with copper pours refilled first), Excellon drill + map, zipped Gerber package, BOM CSV, pick-and-place CSV, schematic PDF, SVG, STEP, ODB++ (zip), IPC-2581 rev. C (XML), whole-project zip | `exportFiles`, Export tab |
+| Boards from other tools | `kicad-cli pcb import` (Altium .PcbDoc, Eagle .brd, PADS .asc, CADSTAR .cpa, P-CAD .pcb, Fabmaster) into a new project; the original file is kept beside it. Board only (no schematic) | `importBoard`, Start page |
 | AI Electronics Assistant | Natural language → a real KiCad project built from reference circuits; answers about parts, nets, ERC/DRC results and manufacturing | `core/pcb/assistant.ts`, AI Assistant tab |
 | Recovery | A snapshot of the design files every time they change (last 25), restorable; KiCad's own autosave still applies | `snapshot`/`restore`, History tab |
 
@@ -121,6 +122,15 @@ offline; it does not call a language model.
 
 * `packages/core/test/pcb.test.ts` — parser, catalogue, design resolution, generation (layout,
   nets, links, determinism), library flattening, netlist review, report parsing, assistant.
+* `packages/core/test/pcb-schematic.test.ts` — the schematic model: reading generated projects,
+  placing and numbering parts, wires and T-junctions, crossings that do not join, moves that keep
+  connections, rotations and flips stored the way KiCad stores them, copy/paste, nets by label and
+  power port, picking. Checked by hand against KiCad 10: 84 pins of R, LED and 2N3904 in every
+  rotation and flip land where `kicad-cli` puts them; the 115 demo schematics shipped with KiCad
+  read and write back unchanged; pin groupings match `kicad-cli`'s netlist on four demo designs.
+* `packages/app/e2e/pcb.spec.ts` "schematic editor" — the editor in Electron: place parts, drag a wire out of a
+  pin, power ports, a label, select/turn/undo/redo, edit a value, drag a part (wires and its ground
+  port follow), save, read the saved file's nets, run ERC.
 * `packages/core/test/pcb-manufacturing.test.ts` — board statistics, the readiness gate (never ready
   with a failed or missing check), design rules read/write/contradictions, capabilities and orders.
 * `packages/app/test/freerouting.test.ts` — DSN wiring protection, reading the Python program's answer.
