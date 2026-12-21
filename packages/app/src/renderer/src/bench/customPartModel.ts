@@ -25,6 +25,8 @@ export interface PartActivity {
   cc?: boolean | undefined;
   /** Bench instruments: the plug, power button, knobs or dial, as the learner set them. */
   instrument?: InstrumentSettings | undefined;
+  /** A circuit board's own parts: each one's level (an LED's brightness), by its reference. */
+  board?: Record<string, number> | undefined;
 }
 
 export interface PartObject {
@@ -347,6 +349,7 @@ const LIGHT: Record<string, number> = { red: 0xff2a1a, yellow: 0xffc400, green: 
 function modelActivity(def: CustomPart, shapes: Map<string, THREE.Object3D>): (state: PartActivity, dt: number) => void {
   const b = def.behaviour;
   if (b.model === 'bench-supply' || b.model === 'meter') return instrumentActivity(b.model, shapes);
+  if (b.model === 'circuit') return boardActivity(b.parts, shapes);
   if (!['light', 'rgb', 'relay', 'motor', 'oled'].includes(b.model)) return () => {};
   const found = new Map<string, THREE.Mesh[]>();
   const nodes = (re: RegExp): THREE.Mesh[] => {
@@ -424,6 +427,53 @@ function modelActivity(def: CustomPart, shapes: Map<string, THREE.Object3D>): (s
         g.fillText(l.text, l.x * 2, l.y * 2);
       }
       screen.texture.needsUpdate = true;
+    }
+  };
+}
+
+/**
+ * A circuit board from the PCB Designer: each LED's 3D model (a node named by its reference, D1…) glows
+ * in its colour with the brightness the simulator gives it; leads and other metal stay as they are.
+ */
+function boardActivity(parts: ReadonlyArray<{ kind: string; ref: string; colour?: string }>, shapes: Map<string, THREE.Object3D>): (state: PartActivity) => void {
+  const leds = parts.filter((p) => p.kind === 'led');
+  let found: Map<string, THREE.MeshStandardMaterial[]> | undefined;
+  const lit = new Map<string, number>();
+  return (state) => {
+    if (!leds.length) return;
+    if (!found) {
+      found = new Map();
+      for (const led of leds) {
+        const mats: THREE.MeshStandardMaterial[] = [];
+        for (const root of shapes.values())
+          root.traverse((o) => {
+            if (o.name !== led.ref) return;
+            o.traverse((x) => {
+              const m = x as THREE.Mesh;
+              if (!m.isMesh || Array.isArray(m.material)) return;
+              const mat = m.material as THREE.MeshStandardMaterial;
+              if (!mat.isMeshStandardMaterial || mat.metalness > 0.5) return;
+              // Its own material, so one lit LED does not light the others (or another copy of the board).
+              const own = mat.clone();
+              m.material = own;
+              mats.push(own);
+            });
+          });
+        found.set(led.ref, mats);
+      }
+      // Before the model has loaded there is nothing to light: look again next time.
+      if (![...found.values()].some((l) => l.length)) found = undefined;
+      if (!found) return;
+    }
+    for (const led of leds) {
+      const level = Math.max(0, Math.min(1, state.board?.[led.ref] ?? 0));
+      if (lit.get(led.ref) === level) continue;
+      lit.set(led.ref, level);
+      for (const mat of found.get(led.ref) ?? []) {
+        mat.emissive.set(LIGHT[led.colour ?? 'red'] ?? 0xff2a1a);
+        // Bright enough to read as lit from across the bench (the whole lens glows, as a diffused LED does).
+        mat.emissiveIntensity = level > 0 ? 1.2 + level * 4 : 0;
+      }
     }
   };
 }

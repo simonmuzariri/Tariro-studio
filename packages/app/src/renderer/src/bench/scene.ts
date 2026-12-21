@@ -27,6 +27,7 @@ import {
   type Fixture,
   DEFAULT_ARM_JOINTS,
   customPartOf,
+  boardPartId,
   occupiedHoles,
   plugHoles,
   fixtureFootprint,
@@ -1236,7 +1237,10 @@ export class BenchScene {
       if (!custom) continue;
       // An instrument works whether or not the program runs (a supply that is on, a meter on its dial).
       const st = this.running || f.instrument ? this.state?.parts[f.id] : undefined;
-      custom.part.setActivity({ level: st?.level ?? 0, angle: st?.angle, rgb: st?.rgb, oled: st?.oled, volts: st?.volts, milliamps: st?.milliamps, ohms: st?.ohms, cc: st?.cc, instrument: f.instrument }, dt);
+      // A circuit board's own parts (its LEDs) each light by what the simulator says of them.
+      const def = f.kind === 'custom' ? customPartOf(this.layout, f) : undefined;
+      const board = def?.behaviour.model === 'circuit' ? Object.fromEntries(def.behaviour.parts.map((p) => [p.ref, this.running ? (this.state?.parts[boardPartId(f.id, p.ref)]?.level ?? 0) : 0])) : undefined;
+      custom.part.setActivity({ level: st?.level ?? 0, angle: st?.angle, rgb: st?.rgb, oled: st?.oled, volts: st?.volts, milliamps: st?.milliamps, ohms: st?.ohms, cc: st?.cc, instrument: f.instrument, board }, dt);
       any = true;
     }
     if (any) this.requestRender();

@@ -17,6 +17,7 @@ import {
   PCB_TEMPLATES,
   projectFileBase,
   type CheckReport,
+  type CustomPart,
   type DesignProposal,
   type KicadStatus,
   type LibraryEntry,
@@ -138,7 +139,7 @@ function DrawingView({ svg, label }: { svg: string; label: string }) {
 }
 
 
-export default function PcbDesigner({ onClose, theme }: { onClose: () => void; theme: 'light' | 'dark' }) {
+export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose: () => void; theme: 'light' | 'dark'; /** A board made into a workbench part (already in My parts): put it on the bench. */ onUseOnBench?: (part: CustomPart) => void }) {
   const [status, setStatus] = useState<KicadStatus | null>(null);
   const [list, setList] = useState<{ root: string; folders: string[]; projects: PcbProjectInfo[] }>({ root: '', folders: [], projects: [] });
   const [recent, setRecent] = useState<PcbProjectInfo[]>([]);
@@ -384,7 +385,7 @@ export default function PcbDesigner({ onClose, theme }: { onClose: () => void; t
                 />
               )}
               {tab === 'board' && current && <BoardTab project={current} revision={revision} kicadReady={kicadReady} onEdit={() => void openEditor('pcb')} editing={editors.has(`${current.id}:pcb`)} log={log} routing={routing} onRouting={setRouting} onApplied={() => setRevision((x) => x + 1)} />}
-              {tab === '3d' && current && <ThreeDTab project={current} revision={revision} kicadReady={kicadReady} dark={theme === 'dark'} />}
+              {tab === '3d' && current && <ThreeDTab project={current} revision={revision} kicadReady={kicadReady} dark={theme === 'dark'} onUseOnBench={onUseOnBench} />}
               {tab === 'rules' && current && <RulesTab project={current} revision={revision} kicadReady={kicadReady} editing={editors.has(`${current.id}:pcb`)} onEdit={() => void openEditor('pcb')} />}
               {tab === 'checks' && current && <ChecksTab project={current} kicadReady={kicadReady} />}
               {tab === 'export' && current && (
@@ -811,18 +812,38 @@ function BoardTab(props: { project: PcbProjectInfo; revision: number; kicadReady
   );
 }
 
-function ThreeDTab({ project, revision, kicadReady, dark }: { project: PcbProjectInfo; revision: number; kicadReady: boolean; dark: boolean }) {
+function ThreeDTab({ project, revision, kicadReady, dark, onUseOnBench }: { project: PcbProjectInfo; revision: number; kicadReady: boolean; dark: boolean; onUseOnBench?: ((part: CustomPart) => void) | undefined }) {
   const model = useLoaded(kicadReady && project.hasBoard ? `${project.id}|${revision}` : null, () => window.studio.pcb.model3d(project.id));
   const [view, setView] = useState<'top' | 'bottom' | 'iso'>('iso');
   const [showParts, setShowParts] = useState(true);
   const options3d = useMemo(() => ({ parts: showParts }), [showParts]);
   const [render, setRender] = useState<{ url: string } | { error: string } | 'busy' | null>(null);
+  // What "Use on the workbench" made, for this board as it is now (a new revision starts again).
+  const benchKey = `${project.id}|${revision}`;
+  const [benchFor, setBenchFor] = useState<{ key: string; state: { busy: true } | { part: CustomPart; notes: string[] } | { error: string } } | null>(null);
+  const bench = benchFor?.key === benchKey ? benchFor.state : null;
+  const setBench = (state: NonNullable<typeof bench>) => setBenchFor({ key: benchKey, state });
   useEffect(() => () => void (render && typeof render === 'object' && 'url' in render && URL.revokeObjectURL(render.url)), [render]);
   const ray = async (side: 'top' | 'bottom') => {
     setRender('busy');
     const r = await window.studio.pcb.render(project.id, side);
     setRender(isError(r) ? r : { url: URL.createObjectURL(new Blob([r.png as Uint8Array<ArrayBuffer>], { type: 'image/png' })) });
   };
+  /** Make the board a workbench part, keep it in My parts (a new version of it, if it is there) and offer the bench. */
+  const toBench = async () => {
+    if (!model || isError(model)) return;
+    setBench({ busy: true });
+    try {
+      const [{ boardBenchPart, boardPartId }, lib] = await Promise.all([import('./benchPart'), import('../parts/partLibrary')]);
+      const previous = (await lib.getPart(boardPartId(project)))?.part;
+      const made = await boardBenchPart(project, model, previous);
+      await lib.savePart(made.part);
+      setBench(made);
+    } catch (e) {
+      setBench({ error: e instanceof Error ? e.message : String(e) });
+    }
+  };
+  const ready = !!model && !isError(model);
   return (
     <div className="pcb-stage">
       <div className="pcb-toolbar">
@@ -842,8 +863,34 @@ function ThreeDTab({ project, revision, kicadReady, dark }: { project: PcbProjec
         <button type="button" className="btn small" onClick={() => void ray('bottom')} disabled={!kicadReady || render === 'busy'}>
           (bottom)
         </button>
+        <button type="button" className="btn small primary" onClick={() => void toBench()} disabled={!ready || (!!bench && 'busy' in bench)} data-tip="Make this board a part for the workbench: wire it to a board and breadboard and run it in your projects" data-testid="pcb-3d-to-bench">
+          Use on the workbench
+        </button>
         <span className="muted">Drag to rotate, scroll to zoom, right-drag to pan, click a part to name it.</span>
       </div>
+      {bench && (
+        <div className="pcb-bench-result" data-testid="pcb-3d-bench-result">
+          {'busy' in bench ? (
+            <Busy text="Making the workbench part…" />
+          ) : 'error' in bench ? (
+            <Note kind="error">{bench.error}</Note>
+          ) : (
+            <Note kind="ok">
+              <strong>{bench.part.name}</strong> (version {bench.part.version}) is in My parts on the workbench, with {bench.part.pins.length} pin{bench.part.pins.length === 1 ? '' : 's'}
+              {bench.part.behaviour.model === 'circuit' && bench.part.behaviour.parts.length ? ` and ${bench.part.behaviour.parts.map((p) => p.ref).join(', ')} working in the simulator` : ''}.{' '}
+              {bench.notes.join(' ')}
+              {onUseOnBench && (
+                <>
+                  {' '}
+                  <button type="button" className="btn small primary" onClick={() => onUseOnBench(bench.part)} data-testid="pcb-3d-open-bench">
+                    Put it on the workbench
+                  </button>
+                </>
+              )}
+            </Note>
+          )}
+        </div>
+      )}
       {!kicadReady ? (
         <Note kind="warn">Install the PCB engine to see the board in 3D.</Note>
       ) : !project.hasBoard ? (
@@ -854,7 +901,7 @@ function ThreeDTab({ project, revision, kicadReady, dark }: { project: PcbProjec
         <Note kind="error">{model.error}</Note>
       ) : (
         <Suspense fallback={<Busy text="Loading the 3D view…" />}>
-          <Board3D glb={model.glb} view={view} dark={dark} options={options3d} />
+          <Board3D data={model} view={view} dark={dark} options={options3d} />
         </Suspense>
       )}
       {render === 'busy' && <Busy text="Ray-tracing the board…" />}

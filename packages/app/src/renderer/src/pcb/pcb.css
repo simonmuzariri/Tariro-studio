@@ -408,3 +408,6 @@
 .pcb-checklist li.warn > .icon { color: var(--warn); }
 .pcb-checklist li.skip > .icon { color: var(--muted); }
 @media (max-width: 900px) { .pcb-board-work.with-tool { flex-direction: column; } .pcb-tool { width: auto; } }
+/* "Use on the workbench": the result under the 3D toolbar. */
+.pcb-bench-result .pcb-note { align-items: flex-start; }
+.pcb-bench-result .pcb-note .btn { margin-top: 8px; display: inline-flex; }

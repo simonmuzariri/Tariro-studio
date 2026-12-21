@@ -1238,13 +1238,21 @@ function BehaviourPanel({ part, change }: { part: CustomPart; change(p: CustomPa
       <label className="pc-field">
         <span>It behaves as</span>
         <select value={b.model} onChange={(e) => setModel(e.target.value as BehaviourModel)} data-testid="pc-behaviour">
-          {(Object.keys(BEHAVIOUR_NAMES) as BehaviourModel[]).map((m) => (
-            <option key={m} value={m}>
-              {BEHAVIOUR_NAMES[m]}
-            </option>
-          ))}
+          {/* A circuit board's own parts come only from the PCB Designer. */}
+          {(Object.keys(BEHAVIOUR_NAMES) as BehaviourModel[])
+            .filter((m) => m !== 'circuit' || b.model === 'circuit')
+            .map((m) => (
+              <option key={m} value={m}>
+                {BEHAVIOUR_NAMES[m]}
+              </option>
+            ))}
         </select>
       </label>
+      {b.model === 'circuit' && (
+        <p className="pc-muted" data-testid="pc-board-parts">
+          {b.parts.length ? `${b.parts.map((p) => p.ref).join(', ')} work in the simulator, wired as on the board.` : 'The board has no parts the simulator models.'} To change them, change the board in the PCB Designer and choose Use on the workbench again.
+        </p>
+      )}
       {fields.map(({ key, label }) => (
         <label key={key} className="pc-field">
           <span>{label} pin</span>

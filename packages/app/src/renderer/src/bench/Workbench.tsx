@@ -84,6 +84,7 @@ import {
   fixturePins,
   PART_CATEGORY_NAMES,
   BEHAVIOUR_NAMES,
+  boardPartId,
   compareVersions,
   MAX_PROJECT_PARTS_CHARS,
   occupiedHoles,
@@ -175,6 +176,9 @@ interface Props {
   simulation: Simulation;
   /** Why the program cannot be run now (live mode is using the board). */
   blocked?: string | undefined;
+  /** A part to put on the bench now (a board made in the PCB Designer); `onInserted` says it is done. */
+  insert?: CustomPart | null | undefined;
+  onInserted?: (() => void) | undefined;
 }
 
 /** The parts, in groups a learner scans: what lights and switches, what senses, what moves, the robot car. */
@@ -395,7 +399,7 @@ function nodeName(board: BoardDefinition, node: string | undefined, links = 0): 
  * Parts are added from the palette at the first free place and dragged to move; wires are drawn
  * by clicking two connection points, or added from the properties panel with a pin picker.
  */
-export default function Workbench({ board, boards, onBoard, workspace, theme, layout: stored, onChange, simulation: sim, blocked }: Props) {
+export default function Workbench({ board, boards, onBoard, workspace, theme, layout: stored, onChange, simulation: sim, blocked, insert, onInserted }: Props) {
   const layout = useMemo(() => stored ?? emptyLayout(), [stored]);
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<BenchScene | null>(null);
@@ -1077,6 +1081,14 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
     else if (def.plug) setNotice(`${def.name} is on the bench. Drag it onto the breadboard to push its legs (${def.plug.pins.join(', ')}) in, or wire its pins with the Wire tool (W).`);
     else setNotice(def.pins.length ? `${def.name} is on the bench. Wire its pins with the Wire tool (W): ${def.pins.map((p) => p.id).join(', ')}.` : `${def.name} is on the bench.`);
   };
+  // A board from the PCB Designer arrives: on the bench once, as any part from My parts.
+  const takeRef = useRef((def: CustomPart) => (sim.running ? setNotice(`${def.name} is in My parts. Stop the program, then put it on the bench from there.`) : insertCustom(def)));
+  takeRef.current = (def: CustomPart) => (sim.running ? setNotice(`${def.name} is in My parts. Stop the program, then put it on the bench from there.`) : insertCustom(def));
+  useEffect(() => {
+    if (!insert) return;
+    takeRef.current(insert);
+    onInserted?.();
+  }, [insert, onInserted]);
   /** Push a learner's part's legs into the breadboard, its first leg in `first` (a hole such as "bb:e10"). */
   const plugCustom = (id: string, first: string) => {
     const l = live.current.layout;
@@ -2588,6 +2600,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
 function customHelp(def: CustomPart | undefined): string {
   if (!def) return 'This part was made in the Part Creator, but the project no longer has it. Remove it, or put it on the bench again from your library.';
   const what = def.description?.trim() || `${PART_CATEGORY_NAMES[def.category]}, made in the Part Creator`;
+  if (def.behaviour.model === 'circuit') return `A circuit board you designed in the PCB Designer. Wire its connector pins; its own parts work in the simulator.`;
   return `${what}. ${def.behaviour.model === 'none' ? 'It has no electronics.' : `In the simulator it works as a ${BEHAVIOUR_NAMES[def.behaviour.model].toLowerCase()}.`}`;
 }
 
@@ -2615,6 +2628,7 @@ function CustomPartPanel({ def, id, sim, onEdit, newer, onUpdate, plug, fasten, 
         <InstrumentControls model={model} settings={instrument} reading={sim.state.parts[id]} onChange={onInstrument} />
       </fieldset>
     );
+  if (model === 'circuit') return <BoardPanel def={def} id={id} sim={sim} onEdit={onEdit} newer={newer} onUpdate={onUpdate} plug={plug} fasten={fasten} disabled={disabled} />;
   const control = customControl(def);
   const input = sim.state.parts[id]?.input ?? (control === 'detect' ? 1 : control === 'level' ? 0.5 : 0);
   const what = 'what' in def.behaviour && def.behaviour.what ? def.behaviour.what : undefined;
@@ -2674,6 +2688,77 @@ function CustomPartPanel({ def, id, sim, onEdit, newer, onUpdate, plug, fasten, 
         </button>
         {newer && (
           <button type="button" className="btn small" onClick={() => onUpdate(newer)} disabled={sim.running} data-tip={newer.plug && !def.plug ? `Version ${newer.version} has legs that push into the breadboard` : `Your library has version ${newer.version}`} data-testid="bench-custom-update">
+            Use version {newer.version}
+          </button>
+        )}
+      </div>
+    </fieldset>
+  );
+}
+
+/**
+ * A board from the PCB Designer on the bench: its buttons to hold, switches to flip and knobs to turn
+ * while the program runs, what each LED, buzzer and motor on it is doing, and what is not simulated.
+ */
+function BoardPanel({ def, id, sim, onEdit, newer, onUpdate, plug, fasten, disabled }: { def: CustomPart; id: string; sim: Simulation; onEdit(): void; newer: CustomPart | undefined; onUpdate(def: CustomPart): void; plug: PlugProps | undefined; fasten: FastenProps; disabled: boolean }) {
+  const b = def.behaviour;
+  if (b.model !== 'circuit') return null;
+  const st = (ref: string) => sim.state.parts[boardPartId(id, ref)];
+  const controls = b.parts.filter((p) => p.kind === 'button' || p.kind === 'switch' || p.kind === 'potentiometer');
+  const shows = b.parts.filter((p) => p.kind === 'led' || p.kind === 'buzzer' || p.kind === 'motor');
+  return (
+    <fieldset className="bench-joint" data-testid="bench-custom">
+      <legend>
+        Circuit board · version {def.version} · {def.dimensions[0].toFixed(0)} × {def.dimensions[2].toFixed(0)} mm
+      </legend>
+      {controls.length > 0 && (
+        <div className="bench-field" data-testid="bench-board-controls">
+          {controls.map((p) => {
+            const pid = boardPartId(id, p.ref);
+            const input = st(p.ref)?.input ?? (p.kind === 'potentiometer' ? 0.5 : 0);
+            return p.kind === 'button' ? (
+              <button key={p.ref} type="button" className={`btn small ${input >= 0.5 ? 'primary' : ''}`} onPointerDown={() => sim.sim.setInput(pid, 1)} onPointerUp={() => sim.sim.setInput(pid, 0)} onPointerLeave={() => sim.sim.setInput(pid, 0)} disabled={!sim.running} data-testid={`bench-board-press-${p.ref}`}>
+                Hold {p.ref}
+              </button>
+            ) : p.kind === 'switch' ? (
+              <label key={p.ref} className="check">
+                <input type="checkbox" checked={input >= 0.5} disabled={!sim.running} onChange={(e) => sim.sim.setInput(pid, e.target.checked ? 1 : 0)} /> {p.ref} on
+              </label>
+            ) : (
+              <label key={p.ref} className="bench-field inline">
+                {p.ref}
+                <input type="range" min={0} max={100} value={Math.round(input * 100)} disabled={!sim.running} onChange={(e) => sim.sim.setInput(pid, Number(e.target.value) / 100)} aria-label={`Turn ${p.ref}`} />
+              </label>
+            );
+          })}
+          {!sim.running && <span className="bench-muted">Run the program to work them.</span>}
+        </div>
+      )}
+      {sim.running && shows.length > 0 && (
+        <ul className="bench-arm-parts" data-testid="bench-board-readings">
+          {shows.map((p) => {
+            const s = st(p.ref);
+            const ma = s?.milliamps;
+            return (
+              <li key={p.ref}>
+                <span>
+                  {p.ref} {p.kind === 'led' ? `(${p.colour} LED)` : p.kind}
+                </span>
+                <span>{s?.burnt ? 'burnt out' : Math.abs(s?.level ?? 0) > 0.02 ? `${p.kind === 'led' ? 'lit' : 'on'}${ma !== undefined ? ` · ${ma.toFixed(1)} mA` : ''}` : 'off'}</span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <p className="bench-muted">{def.description}</p>
+      {plug && <PlugControl def={def} plug={plug} disabled={disabled} />}
+      {def.mounts.length > 0 && <FastenControl def={def} fasten={fasten} disabled={disabled} />}
+      <div className="bench-actions">
+        <button type="button" className="btn small" onClick={onEdit} disabled={sim.running} data-tip="Change it in the Part Creator: every copy on this bench follows" data-testid="bench-custom-edit">
+          Edit part
+        </button>
+        {newer && (
+          <button type="button" className="btn small" onClick={() => onUpdate(newer)} disabled={sim.running} data-tip={`Your library has version ${newer.version} (made again in the PCB Designer)`} data-testid="bench-custom-update">
             Use version {newer.version}
           </button>
         )}

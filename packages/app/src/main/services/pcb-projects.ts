@@ -23,6 +23,7 @@ import {
   parseSExpr,
   PCB_CATALOGUE,
   PROJECT_LIB,
+  readBoard,
   str,
   symbolDefText,
   writeSExpr,
@@ -81,6 +82,10 @@ export function safeName(name: string): string {
   if (!s || s === '.' || s === '..') throw new PcbError('Choose a name with letters or numbers in it.');
   return s;
 }
+
+/** The layers the 3D board is painted from. */
+const BOARD_3D_LAYERS = ['F.Cu', 'B.Cu', 'F.Mask', 'B.Mask', 'F.SilkS', 'B.SilkS'];
+const LAYER_DEFAULT_NAMES: Record<string, string> = { 'F.SilkS': 'F.Silkscreen', 'B.SilkS': 'B.Silkscreen', 'F.Mask': 'F.Mask', 'B.Mask': 'B.Mask', 'F.Cu': 'F.Cu', 'B.Cu': 'B.Cu' };
 
 export class PcbProjectService {
   readonly root: string;
@@ -637,16 +642,55 @@ export class PcbProjectService {
     return svgs;
   }
 
-  async model3d(id: string): Promise<Uint8Array> {
+  /**
+   * The board in 3D: the engine's glTF model (board body, pads and the parts' 3D models), and drawings of
+   * the copper, solder mask and silkscreen on both sides, from which the 3D view paints the board as it
+   * will be made (copper under the mask, tinned pads, printed silkscreen). Pours are refilled for the
+   * drawings without touching the file.
+   */
+  async model3d(id: string): Promise<{ glb: Uint8Array; layers: Record<string, string>; board: string }> {
     const r = this.resolve(id);
+    const pcb = this.need(r, 'pcb');
     const out = this.cacheDir(r, 'model3d');
     const file = join(out, 'board.glb');
+    const major = this.kicad.locate()?.major ?? 8;
     const args = ['pcb', 'export', 'glb', '--output', file, '--subst-models', '--include-tracks', '--include-pads', '--include-zones', '--include-silkscreen', '--include-soldermask', '--force'];
     // KiCad 9+: inner layers (seen through the board edge) and real holes through the board body.
-    if ((this.kicad.locate()?.major ?? 8) >= 9) args.push('--include-inner-copper', '--cut-vias-in-body');
-    await this.run([...args, this.need(r, 'pcb')], 'export the 3D model', 300_000);
+    if (major >= 9) args.push('--include-inner-copper', '--cut-vias-in-body');
+    await this.run([...args, pcb], 'export the 3D model', 300_000);
     if (!existsSync(file)) throw new PcbError('The PCB engine did not produce a 3D model.');
-    return new Uint8Array(readFileSync(file));
+    const board = readFileSync(pcb, 'utf8');
+    return { glb: new Uint8Array(readFileSync(file)), layers: await this.layerDrawings(r, pcb, board, major), board };
+  }
+
+  /** The board's copper, mask and silkscreen layers, each as a black-on-clear drawing of the board's area (by canonical layer name). */
+  private async layerDrawings(r: Resolved, pcb: string, text: string, major: number): Promise<Record<string, string>> {
+    const out = this.cacheDir(r, 'layers3d');
+    const base = ['pcb', 'export', 'svg', '--exclude-drawing-sheet', '--page-size-mode', '2', '--black-and-white', '--drill-shape-opt', '0'];
+    const layers: Record<string, string> = {};
+    let names: Record<string, string> = {};
+    try {
+      names = readBoard(text).layerNames;
+    } catch {
+      // Unreadable here: the engine still draws it, under the layers' usual names.
+    }
+    if (major >= 9) {
+      await this.run([...base, '--mode-multi', '--check-zones', '--output', out, '--layers', BOARD_3D_LAYERS.join(','), pcb], 'draw the board layers', 240_000);
+      const files = readdirSync(out).filter((f) => f.endsWith('.svg'));
+      const stem = basename(pcb).replace(/\.kicad_pcb$/, '');
+      for (const layer of BOARD_3D_LAYERS) {
+        // The engine names each file after the layer's name on this board ("top_cu"), or its usual one.
+        const wanted = [names[layer], LAYER_DEFAULT_NAMES[layer], layer].filter((n): n is string => !!n).map((n) => `${stem}-${n.replace(/[.\s/]/g, '_')}.svg`);
+        const found = wanted.find((w) => files.includes(w));
+        if (found) layers[layer] = readFileSync(join(out, found), 'utf8');
+      }
+    } else
+      for (const layer of BOARD_3D_LAYERS) {
+        const f = join(out, `${layer.replace('.', '_')}.svg`);
+        await this.run([...base, '--output', f, '--layers', layer, pcb], 'draw the board layers', 120_000);
+        if (existsSync(f)) layers[layer] = readFileSync(f, 'utf8');
+      }
+    return layers;
   }
 
   async render(id: string, side: 'top' | 'bottom' | 'front' | 'back' | 'left' | 'right'): Promise<Uint8Array> {

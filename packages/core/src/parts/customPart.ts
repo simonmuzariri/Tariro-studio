@@ -18,7 +18,7 @@ export const PART_FORMAT = 'tariro-part';
 /** The version of this file format. A part saved by a newer app is refused with a clear message. */
 export const PART_SCHEMA_VERSION = 1;
 
-export const PART_CATEGORIES = ['sensor', 'actuator', 'motor-mount', 'chassis', 'wheel', 'arm', 'enclosure', 'board-housing', 'bracket', 'other'] as const;
+export const PART_CATEGORIES = ['sensor', 'actuator', 'motor-mount', 'chassis', 'wheel', 'arm', 'enclosure', 'board-housing', 'bracket', 'pcb', 'other'] as const;
 export type PartCategory = (typeof PART_CATEGORIES)[number];
 export const PART_CATEGORY_NAMES: Record<PartCategory, string> = {
   sensor: 'Sensor housing',
@@ -30,6 +30,7 @@ export const PART_CATEGORY_NAMES: Record<PartCategory, string> = {
   enclosure: 'Electronics enclosure',
   'board-housing': 'Circuit board housing',
   bracket: 'Bracket',
+  pcb: 'Circuit board (PCB Designer)',
   other: 'Other',
 };
 
@@ -129,6 +130,43 @@ export const MountSchema = z.object({
 export type PartMount = z.infer<typeof MountSchema>;
 
 const PinRef = z.string().regex(/^[A-Za-z0-9_+-]{1,12}$/);
+/** A terminal of a circuit board's own part: one of the part's pins, or a net inside the board ("~3"). */
+const NodeRef = z.string().regex(/^(~\d{1,4}|[A-Za-z0-9_+-]{1,12})$/);
+const PartRef = z.string().min(1).max(12);
+/**
+ * A part on a circuit board made in the PCB Designer, as the simulator models it (the reference is the
+ * one printed on the board, R1, D2…; the 3D model names the part by it too).
+ */
+export const CircuitElementSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('resistor'), ref: PartRef, a: NodeRef, b: NodeRef, ohms: z.number().min(0.01).max(1e9) }),
+  z.object({ kind: z.literal('led'), ref: PartRef, anode: NodeRef, cathode: NodeRef, colour: z.enum(['red', 'yellow', 'green', 'blue', 'white']) }),
+  z.object({ kind: z.literal('button'), ref: PartRef, a: NodeRef, b: NodeRef }),
+  z.object({ kind: z.literal('switch'), ref: PartRef, a: NodeRef, b: NodeRef }),
+  z.object({ kind: z.literal('potentiometer'), ref: PartRef, high: NodeRef, wiper: NodeRef, low: NodeRef, ohms: z.number().min(1).max(1e8) }),
+  z.object({ kind: z.literal('buzzer'), ref: PartRef, pos: NodeRef, neg: NodeRef }),
+  z.object({ kind: z.literal('ldr'), ref: PartRef, a: NodeRef, b: NodeRef }),
+  z.object({ kind: z.literal('battery'), ref: PartRef, pos: NodeRef, neg: NodeRef, volts: z.number().min(0.5).max(30) }),
+  z.object({ kind: z.literal('motor'), ref: PartRef, pos: NodeRef, neg: NodeRef }),
+]);
+export type CircuitElement = z.infer<typeof CircuitElementSchema>;
+/** The terminals of a board part, by what each one is. */
+export function elementNodes(e: CircuitElement): string[] {
+  switch (e.kind) {
+    case 'resistor':
+    case 'button':
+    case 'switch':
+    case 'ldr':
+      return [e.a, e.b];
+    case 'led':
+      return [e.anode, e.cathode];
+    case 'potentiometer':
+      return [e.high, e.wiper, e.low];
+    case 'buzzer':
+    case 'battery':
+    case 'motor':
+      return [e.pos, e.neg];
+  }
+}
 /**
  * How the part behaves in a circuit. Each one is a part the simulator already models, wired to the
  * custom part's own pins, so a custom sensor reads, lights and loads the circuit as the real one would.
@@ -203,6 +241,12 @@ export const BehaviourSchema = z.discriminatedUnion('model', [
   z.object({ model: z.literal('bench-supply'), pos: PinRef, neg: PinRef, gnd: PinRef }),
   /** A multimeter: the dial (the fixture's `instrument`) says what it measures between its jacks. */
   z.object({ model: z.literal('meter'), a: PinRef, com: PinRef, vohm: PinRef }),
+  /**
+   * A circuit board from the PCB Designer: its own parts, each between the board's pins (its connectors)
+   * and nets inside it, so the board works on the bench as it would for real. `joins` are pins the
+   * board's copper joins (one net on two connector pins). `board` names the PCB project it came from.
+   */
+  z.object({ model: z.literal('circuit'), parts: z.array(CircuitElementSchema).max(60), joins: z.array(z.tuple([PinRef, PinRef])).max(32), board: z.string().max(120).optional() }),
 ]);
 export type PartBehaviour = z.infer<typeof BehaviourSchema>;
 export type BehaviourModel = PartBehaviour['model'];
@@ -226,6 +270,7 @@ export const BEHAVIOUR_NAMES: Record<BehaviourModel, string> = {
   oled: 'OLED display (I²C)',
   'bench-supply': 'Bench power supply',
   meter: 'Multimeter',
+  circuit: 'Circuit board (its own parts)',
 };
 /** The pins each behaviour is wired through, with what each one is for. */
 export const BEHAVIOUR_PINS: Record<BehaviourModel, Array<{ key: string; label: string; role: PinRole }>> = {
@@ -326,6 +371,7 @@ export const BEHAVIOUR_PINS: Record<BehaviourModel, Array<{ key: string; label: 
     { key: 'com', label: 'COM jack (black lead)', role: 'ground' },
     { key: 'a', label: 'A jack (red lead, for current)', role: 'signal' },
   ],
+  circuit: [],
 };
 
 /** Publishing to a shared library (later): a part's review state. A new version starts private again. */
@@ -559,6 +605,10 @@ export function partProblems(p: CustomPart): PartProblem[] {
     const used = BEHAVIOUR_PINS[b.model].map(({ key }) => (b as Record<string, unknown>)[key]);
     if (new Set(used).size !== used.length) out.push({ message: 'One pin is used for two jobs in the behaviour. Give each job its own pin.', severity: 'error' });
     if ('shape' in b && b.shape && !shapeIds.has(b.shape)) out.push({ message: 'The behaviour points at a shape that is no longer in the model.', severity: 'error' });
+    if (b.model === 'circuit') {
+      const missing = [...b.parts.flatMap(elementNodes), ...b.joins.flat()].filter((x) => !x.startsWith('~') && !pinIds.has(x));
+      if (missing.length) out.push({ message: `The board's parts are wired to pins it does not have (${[...new Set(missing)].join(', ')}).`, severity: 'error' });
+    }
   }
   const assetBytes = (p.assets ?? []).reduce((n, a) => n + a.data.length, 0);
   if (assetBytes > MAX_PART_ASSET_CHARS) out.push({ message: `The imported models and images in this part come to ${(assetBytes * 0.75 / 1e6).toFixed(1)} MB; a part can carry ${(MAX_PART_ASSET_CHARS * 0.75 / 1e6).toFixed(1)} MB. Remove one, or import a simpler model.`, severity: 'error' });
@@ -847,7 +897,45 @@ export function customCircuitParts(def: CustomPart, id: string, label: string, n
     }
     case 'meter':
       return [{ kind: 'meter', id, label, a: n(b.a), com: n(b.com), vohm: n(b.vohm), dial: inst.dial ?? 'off' }];
+    case 'circuit':
+      return boardCircuitParts(b.parts, b.joins, id, label, n);
   }
+}
+
+/** The simulator's id for one part on a learner's circuit board (`fixture/R1`). */
+export const boardPartId = (fixture: string, ref: string) => `${fixture}/${ref}`;
+
+/**
+ * A circuit board's own parts as the simulator's parts: a net inside the board is its own node
+ * (`fixture:~3`); pins on one net are joined by the board's copper (a few milliohms).
+ */
+function boardCircuitParts(parts: readonly CircuitElement[], joins: ReadonlyArray<readonly [string, string]>, id: string, label: string, n: (pin: string) => string): Part[] {
+  const node = (r: string) => (r.startsWith('~') ? `${id}:${r}` : n(r));
+  const out: Part[] = parts.map((e): Part => {
+    const base = { id: boardPartId(id, e.ref), label: `${label} ${e.ref}` };
+    switch (e.kind) {
+      case 'resistor':
+        return { ...base, kind: 'resistor', a: node(e.a), b: node(e.b), ohms: e.ohms };
+      case 'led':
+        return { ...base, kind: 'led', anode: node(e.anode), cathode: node(e.cathode), colour: e.colour };
+      case 'button':
+        return { ...base, kind: 'button', a: node(e.a), b: node(e.b) };
+      case 'switch':
+        return { ...base, kind: 'switch', a: node(e.a), b: node(e.b) };
+      case 'potentiometer':
+        return { ...base, kind: 'potentiometer', high: node(e.high), wiper: node(e.wiper), low: node(e.low), ohms: e.ohms };
+      case 'buzzer':
+        return { ...base, kind: 'buzzer', pos: node(e.pos), neg: node(e.neg) };
+      case 'ldr':
+        return { ...base, kind: 'ldr', a: node(e.a), b: node(e.b) };
+      case 'battery':
+        return { ...base, kind: 'battery', pos: node(e.pos), neg: node(e.neg), volts: e.volts };
+      case 'motor':
+        return { ...base, kind: 'dc-motor', pos: node(e.pos), neg: node(e.neg) };
+    }
+  });
+  joins.forEach(([a, b], i) => out.push({ kind: 'resistor', id: `${id}/copper-${i + 1}`, label: `${label} copper (${a}–${b})`, a: node(a), b: node(b), ohms: 0.05 }));
+  return out;
 }
 
 /**

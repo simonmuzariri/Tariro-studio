@@ -324,3 +324,82 @@ test('PCB: schematic editor: draw, wire, label, move, undo, save and check', asy
     await shot('sch-6-checked');
   }
 });
+
+test('PCB: the board in 3D, made a workbench part, wired and lit on the bench', async () => {
+  test.setTimeout(420_000);
+  await page.getByTestId('pcb-new-name').fill('LED board');
+  await page.getByTestId('pcb-template-led-indicator').click();
+  await expect(page.getByTestId('sch-canvas')).toBeVisible({ timeout: 90_000 });
+
+  // The board painted from its own copper, mask and silkscreen, with its parts' models.
+  await page.getByTestId('pcb-tab-3d').click();
+  await expect(page.getByTestId('pcb-3d-canvas')).toHaveAttribute('data-ready', 'yes', { timeout: 240_000 });
+  await expect(page.getByTestId('pcb-panel')).not.toContainText('could not be read');
+  await shot('3d-1-board');
+
+  // Made into a part for the workbench: in My parts, with its connector pins and its own parts simulated.
+  await page.getByTestId('pcb-3d-to-bench').click();
+  const result = page.getByTestId('pcb-3d-bench-result');
+  await expect(result).toContainText('is in My parts', { timeout: 120_000 });
+  await expect(result).toContainText('2 pins');
+  await expect(result).toContainText('R1, D1 working in the simulator');
+  await shot('3d-2-made-part');
+  await page.getByTestId('pcb-3d-open-bench').click();
+  await expect(page.getByTestId('pcb-panel')).toHaveCount(0);
+
+  // On the bench: selected, with its board panel; its model loads; then wired 5 V and GND from the board.
+  const canvas = page.getByTestId('bench-canvas');
+  await expect(canvas).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('bench-custom')).toContainText('Circuit board', { timeout: 30_000 });
+  type L = { board?: boolean; fixtures?: Array<{ id: string; kind: string; part?: string }>; customParts?: Array<{ id: string; category: string; pins: Array<{ id: string }> }>; wires: Array<{ from: string; to: string }> };
+  const layout = () => page.evaluate<L>('window.__tariroBench.layout()');
+  const fixture = (await layout()).fixtures!.find((f) => f.kind === 'custom')!;
+  const def = (await layout()).customParts!.find((d) => d.id === fixture.part)!;
+  expect(def.category).toBe('pcb');
+  expect(def.pins.map((p) => p.id)).toEqual(['J1-1', 'J1-2']);
+  // The project's board on the bench (its tile toggles it: only when it is not there yet).
+  if (!(await layout()).board) {
+    const id = await page.getByTestId('board-button').getAttribute('data-board');
+    await page.getByTestId(`bench-board-${id}`).click();
+  }
+  await expect.poll(async () => (await layout()).board).toBe(true);
+  await page.waitForTimeout(1000);
+  if (shots) await page.screenshot({ path: join(shots, '3d-3-on-bench.png') });
+  const box = (await canvas.boundingBox())!;
+  const screen = async (expr: string) => {
+    const p = await page.evaluate<{ x: number; y: number }>(`window.__tariroBench.${expr}`);
+    expect(p, expr).toBeTruthy();
+    return { x: box.x + p.x, y: box.y + p.y };
+  };
+  await page.getByTestId('bench-tool-wire').click();
+  for (const [a, b] of [
+    ['pin:5V', `fx:${fixture.id}:J1-1`],
+    ['pin:GND', `fx:${fixture.id}:J1-2`],
+  ] as const) {
+    const p = await screen(`screenOf(${JSON.stringify(a)})`);
+    await page.mouse.click(p.x, p.y);
+    const q = await screen(`screenOfConnection(${JSON.stringify(b)})`);
+    await page.mouse.click(q.x, q.y);
+  }
+  // Esc puts the Wire tool down.
+  await page.keyboard.press('Escape');
+  if (shots) await page.screenshot({ path: join(shots, '3d-4-wired.png') });
+  await expect.poll(async () => (await layout()).wires.map((w) => [w.from, w.to].sort().join(' ')).sort()).toEqual([`fx:${fixture.id}:J1-1 pin:5V`, `fx:${fixture.id}:J1-2 pin:GND`]);
+
+  // Select the board (its panel shows what its parts do while the program runs), then Run: the board's
+  // own LED lights through its own 330 Ω resistor (about 9 mA from 5 V).
+  // (screenOfFixture answers in page coordinates.)
+  const f = (await page.evaluate<{ x: number; y: number }>(`window.__tariroBench.screenOfFixture(${JSON.stringify(fixture.id)})`))!;
+  await page.mouse.click(f.x, f.y);
+  await expect(page.getByTestId('bench-custom')).toContainText('Circuit board');
+  await page.getByTestId('bench-run').click();
+  type S = { level: number; milliamps: number } | undefined;
+  const d1 = () => page.evaluate<S>(`window.__tariroBench.simPart(${JSON.stringify(`${fixture.id}/D1`)})`);
+  await expect.poll(async () => (await d1())?.level ?? 0, { timeout: 60_000 }).toBeGreaterThan(0.2);
+  const ma = (await d1())!.milliamps;
+  expect(ma).toBeGreaterThan(6);
+  expect(ma).toBeLessThan(12);
+  if (shots) await page.screenshot({ path: join(shots, '3d-5-bench-lit.png') });
+  await expect(page.getByTestId('bench-board-readings')).toContainText('lit', { timeout: 20_000 });
+  await page.getByTestId('bench-stop').click();
+});

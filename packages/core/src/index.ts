@@ -76,3 +76,4 @@ export * from './pcb/ipc-types.js';
 export * from './pcb/templates.js';
 export * from './pcb/manufacturing.js';
 export * from './pcb/schematic.js';
+export * from './pcb/board3d.js';

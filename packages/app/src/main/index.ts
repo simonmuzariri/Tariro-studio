@@ -530,7 +530,7 @@ const handlers: HandlerMap = {
     return kicad.openEditor(id, editor, file);
   },
   'pcb:preview': (id, kind) => pcbTry(async () => ({ svgs: await pcb.preview(id, kind) })),
-  'pcb:model3d': (id) => pcbTry(async () => ({ glb: await pcb.model3d(id) })),
+  'pcb:model3d': (id) => pcbTry(() => pcb.model3d(id)),
   'pcb:render': (id, side) => pcbTry(async () => ({ png: await pcb.render(id, side) })),
   'pcb:check': (id, kind) => pcbTry(() => pcb.check(id, kind)),
   'pcb:netlist': (id) => pcbTry(() => pcb.netlist(id)),

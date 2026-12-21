@@ -162,9 +162,21 @@ describe.skipIf(!installed || installed.major < 8)('with KiCad', () => {
       const bom = readdirSync(join(project.path, 'fabrication')).find((f) => f.endsWith('-bom.csv'))!;
       expect(readFileSync(join(project.path, 'fabrication', bom), 'utf8')).toContain('DS18B20');
 
-      const glb = await svc.model3d(project.id);
-      expect(new TextDecoder().decode(glb.slice(0, 4))).toBe('glTF');
     },
     1_200_000,
+  );
+
+  it(
+    'the 3D model comes with the drawings the board is painted from, and the board itself',
+    async () => {
+      const { project } = svc.create('LED board', '', 'led-indicator');
+      const model = await svc.model3d(project.id);
+      expect(new TextDecoder().decode(model.glb.slice(0, 4))).toBe('glTF');
+      // Copper, mask and silkscreen on both sides, each a drawing of the board's area.
+      for (const layer of ['F.Cu', 'B.Cu', 'F.Mask', 'B.Mask', 'F.SilkS', 'B.SilkS']) expect(model.layers[layer], layer).toMatch(/<svg[\s\S]*viewBox=/);
+      expect(model.layers['F.Cu']).toContain('<path');
+      expect(model.board).toContain('(kicad_pcb');
+    },
+    600_000,
   );
 });

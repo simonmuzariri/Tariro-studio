@@ -19,7 +19,7 @@ import {
   parseHex,
   wiringGuide,
   runsOnAvrSim,
-  type GeneratedProgram, DEFAULT_BOARD_ID, layoutFromCircuit } from '@tariro-studio/core';
+  type GeneratedProgram, type CustomPart, DEFAULT_BOARD_ID, layoutFromCircuit } from '@tariro-studio/core';
 import { BlockWorkspace, type BlockWorkspaceHandle } from './blockly/BlockWorkspace';
 import { CodePane } from './code/CodePane';
 import { BuildBar } from './hardware/BuildBar';
@@ -180,6 +180,8 @@ export function App() {
   const [showVision, setShowVision] = useState(false);
   /** The PCB Designer (KiCad projects). */
   const [showPcb, setShowPcb] = useState(false);
+  /** A board from the PCB Designer to put on the workbench (the bench takes it, then clears it). */
+  const [benchInsert, setBenchInsert] = useState<CustomPart | null>(null);
   /** The gesture or sound trainer (4f), when open. */
   const [trainer, setTrainer] = useState<'gesture' | 'sound' | 'playground' | null>(null);
   const cam = useCamera();
@@ -803,6 +805,8 @@ export function App() {
               onChange={proj.setCircuit}
               simulation={simulation}
               blocked={live.phase !== 'idle' ? 'Stop live mode first.' : undefined}
+              insert={benchInsert}
+              onInserted={() => setBenchInsert(null)}
             />
           </Suspense>
         )}
@@ -1022,7 +1026,17 @@ export function App() {
       )}
       {showPcb && (
         <Suspense fallback={null}>
-          <PcbDesigner theme={theme} onClose={() => setShowPcb(false)} />
+          <PcbDesigner
+            theme={theme}
+            onClose={() => setShowPcb(false)}
+            onUseOnBench={(part) => {
+              setShowPcb(false);
+              // The workbench is part of the circuit view (blocks or C++): come back to it from Python, Stage or Drone.
+              if (mode === 'python' || mode === 'stage' || mode === 'drone') setMode('upload');
+              setBench(true);
+              setBenchInsert(part);
+            }}
+          />
         </Suspense>
       )}
       {showRl && (

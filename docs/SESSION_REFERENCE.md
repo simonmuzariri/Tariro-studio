@@ -1,7 +1,7 @@
 # Session reference: where Tariro Studio stands
 
 A handover for the next working session: what was built, what was decided, how the project
-runs, and what is still open. It is a summary of the work up to 21 December 2026. For the
+runs, and what is still open. It is a summary of the work up to 21 December 2026 (last: section 18). For the
 details, read the commits and the documents it points to.
 
 To pick up from here, start a new session with: "Read docs/SESSION_REFERENCE.md and carry on."
@@ -82,12 +82,14 @@ Builds the website (`packages/site/dist`).
 ```bash
 npx vitest run
 ```
-Runs all unit tests: 1205 passed, 1 skipped at last count (21 December 2026).
+Runs all unit tests: 1207 passed, 1 skipped at last count (21 December 2026), without
+`app/test/pcb-projects.test.ts` (11 tests with real KiCad, run on its own: its DRC is slow while KiCad's
+own editors are open).
 
 ```bash
 cd packages/app && ARDUINO_CLI=$PWD/../../resources/arduino-cli/linux-x64/arduino-cli npx playwright test
 ```
-The Electron e2e suite: about 105 tests. Use `-g "NAME"` to run some of them.
+The Electron e2e suite: about 106 tests. Use `-g "NAME"` to run some of them.
 
 ```bash
 node scripts/site-flow.mjs /tmp/site-shots
@@ -108,7 +110,8 @@ Tariro Online end to end, with a teacher, a 10-year-old student and a phone. It 
 
 ### Test builds for Linux and Android
 
-Linux installers last built 21 December 2026 from `m6-micropython` (with the schematic editor). The
+Linux installers last built 21 December 2026 from `m6-micropython` (with the schematic editor, before
+section 18's 3D boards and PCBs on the workbench). The
 Android APK was last built 11 December 2026.
 
 ```bash
@@ -146,6 +149,7 @@ Java 25 is not used.
 
 | Commit | What |
 |---|---|
+| (21 Dec, boards on the bench) | **3D boards in the parts skill's quality, and PCBs on the workbench (21 December 2026):** the 3D view paints each board from its own copper, mask and silkscreen; "Use on the workbench" makes the board a part whose resistors, LEDs, buttons and other simple parts work in the simulator. See section 18. |
 | (21 Dec, schematic editor) | **Schematic editor, other-tool imports, ODB++ and IPC-2581 (21 December 2026):** the Schematic tab became a real editor with every schematic tool; boards from Altium, Eagle, PADS, CADSTAR, P-CAD and Fabmaster; two more manufacturing formats. See section 17. |
 | (20 Dec, PCB Design Studio) | **PCB Design Studio, first round (20 December 2026):** the audit and gap report, the autorouter (Freerouting), board facts and design rules, the manufacturing wizard with a readiness gate, a better 3D board view, and the core rules for Omorfo PCB orders and design requests. See section 16. |
 | (20 Dec, PCB Designer) | **PCB Designer (16 to 20 December 2026):** circuit-board design inside Tariro Studio with KiCad as the hidden engine: projects, schematic and PCB editing, live previews, 3D, ERC/DRC, manufacturing exports, the Electronics Assistant, an EDA-style layout and the user's own icons. See section 15. |
@@ -300,7 +304,7 @@ whether to label or hide them.
    behaviours for the boards, drivers, relays and OLED, and breadboard plugging for the
    3-pin modules.
 
-10. **PCB Designer** (sections 15 to 17): try the Linux build by hand (the packaged app was only
+10. **PCB Designer** (sections 15 to 18): try the Linux build by hand (the packaged app was only
     smoke-tested); the autorouter needs Freerouting and Java, neither in the installers; KiCad's IPC API not used yet;
     the engine is not bundled with the installer (users install KiCad themselves; if it is ever
     bundled, the GPL needs its licence text and a source offer shipped with it); the editing
@@ -694,4 +698,99 @@ had no tools to design a schematic with: every tool a schematic needs should be 
      afterwards (21 December, AppImage and .deb in `~/Downloads`; the packaged app was started and ran
      without errors, but the editor was not clicked through in the packaged build).
   4. Not tried on a phone or tablet (the PCB Designer is desktop-only anyway) or by a real user.
+
+## 18. 3D boards in the parts skill's quality, and PCBs on the workbench (21 December 2026)
+
+What the user asked for: read this file; make the PCB Designer's 3D output as good as the
+**tariro-workbench-parts** skill's parts; and let learners put the boards they design onto the
+workbench and use them in their projects.
+
+- **The board model** (`pcb/boardModel.ts`, shared by the 3D view and the workbench). KiCad's glTF is
+  kept for the board body, pads and the parts' models. The flat mask, silkscreen and copper meshes are
+  dropped. Instead each side is painted from KiCad's own layer drawings (`pcb:model3d` now also returns
+  black-on-clear SVGs of F/B.Cu, F/B.Mask and F/B.SilkS, with zones refilled for the drawing only, plus
+  the `.kicad_pcb` text). The painting follows the skill's rules:
+  - copper under the mask is the mask colour lifted a little, never metal;
+  - tracks and silkscreen are raised in the normal map, the mask has a faint grain and a satin finish
+    (roughness 0.5, or 0.6 for bright masks), and the silkscreen is rougher;
+  - exposed pads are tin, gold or bare copper, with a metallic map;
+  - the board edge is FR-4.
+
+  Also:
+  - Mask, silkscreen and finish colours come from the board's stackup. KiCad's default finish "None"
+    is drawn as tin (HASL).
+  - Solder fillets with cut lead ends sit under every through-hole pad of a fitted part.
+  - A footprint with no 3D model whose pads are in 2.54 mm rows (the generated ESP32 DevKitC) gets
+    black pin sockets.
+  - Part meshes are merged into one mesh per material per part (KiCad writes one mesh per CAD face:
+    6,117 on the StickHub demo) and given the skill's 38° creased normals. A gold-coloured mesh is metal
+    only when it is thin (a lead or pin), so resistor bodies are paint.
+  - Core reads the board in `core/src/pcb/board3d.ts` (`readBoard`: footprints, pads with board
+    positions, nets and pin names, stackup look, layer user names).
+- **The 3D view** (`pcb/Board3D.tsx`): the same studio as before (warm key light with shadow, cool fill,
+  rim, room environment, ACES), now with `PCFShadowMap` (three r186 removed the soft one).
+  `data-ready="yes"` on `pcb-3d-canvas` once painted.
+- **Use on the workbench** (3D tab, `pcb-3d-to-bench`): `pcb/benchPart.ts` makes a `CustomPart`
+  (category `pcb`, id `pcb-<name>-<hash of the project path>`, so a new version replaces the old one in
+  My parts) carrying the board as a GLB. The GLB follows the skill's contract: metres, Y up, origin at
+  the board's centre on its bottom face, `pin_*` anchors with extras, and JPEG textures. Meshes are
+  quantised with `KHR_mesh_quantization` (16-bit positions and normals).
+  - Sizes: ESP32 board 1.8 MB, ecc83 1.05 MB, StickHub 2.1 MB. The part limit is about 3 MB; the
+    texture density steps down from 10 px/mm if needed.
+  - **Pins:** connector, header, terminal-block and test-point pads (`isConnector`), up to 32, at the
+    pin tips. Names like "J1 pin 1 · +5V", roles from the net names.
+  - **Mounting holes** become M3 or M2 fastening points.
+  - A straight 1×N 2.54 mm header on the **back** of the board becomes breadboard legs (`plug`).
+  - **Behaviour** `circuit` (new in `core/src/parts/customPart.ts`): the board's own resistors, LEDs,
+    push buttons and switches, potentiometers, buzzers, LDRs, batteries, motors, inductors and ferrite
+    beads (as shorts). Each sits between pins or nets inside the board (`~3`); pins on one net are
+    joined with 0.05 Ω of copper. Simulator ids are `<fixture>/<ref>` (`boardPartId`). Chips,
+    transistors, diodes and multi-LED packages are listed as not simulated; capacitors are open at DC.
+  - The part is saved to My parts. **Put it on the workbench** closes the PCB Designer, switches back
+    to the circuit view if needed, and inserts the part (`insert` and `onInserted` on `Workbench`).
+- **On the bench:** each LED on the board glows by its reference (`boardActivity` in
+  `customPartModel.ts`). The details panel (`BoardPanel`) has Hold SW1, switch and knob controls and
+  shows what each LED, buzzer and motor is doing. The Part Creator only offers the `circuit` behaviour
+  for parts that already have it.
+- **Checked:**
+  - `core/test/pcb-board3d.test.ts` (12 tests): value parsing, reading the generated LED board and a
+    hand-written red ENIG board with a part on the back, the board as a part, and simulation (the LED
+    lights at 6 to 12 mA from an Arduino pin; a button on the board pulls an input low).
+  - Rendered in headless Chrome from real KiCad exports (ESP32 board, ecc83, StickHub): top, bottom
+    and close-ups. The exported parts were loaded back with three's GLTFLoader.
+  - `app/test/pcb-projects.test.ts`: a new test, "the 3D model comes with the drawings…", checks the
+    GLB, all six layer drawings and the board text against real KiCad (about 7 s). It is its own test
+    so it does not wait behind DRC. In the full file run on 21 December, the long assistant-design
+    test failed only because DRC passed its 7-minute limit: KiCad's own schematic and PCB editors were
+    open on "My board", holding about 2 GB (see section 2, KiCad jobs). The other 9 passed.
+  - **In the desktop app** (e2e, `app/e2e/pcb.spec.ts`, "PCB: the board in 3D, made a workbench part,
+    wired and lit on the bench", about 30 s): the LED-indicator template is painted in 3D, Use on the
+    workbench makes the part (2 pins; R1 and D1 simulated), Put it on the workbench opens the bench
+    with the part. The test then puts the Tariro board on, wires J1 pin 1 to 5V and J1 pin 2 to GND,
+    and runs: D1 lights at 9.7 mA and the board's panel says so. Screenshots:
+    `docs/evidence/pcb-designer/3d-painted-led-board.png`, `3d-use-on-workbench.png`,
+    `bench-pcb-led-lit.png`, and the ESP32 board renders `3d-esp32-board-*.png`.
+  - Fixed on the way: three's `toCreasedNormals` matches corners to 0.01 units, a whole centimetre in
+    metres, so small parts stayed faceted (creasing now works in millimetres). The bench test hook
+    `screenOfFixture` already answers in page coordinates. Clicking a board tile on the bench toggles
+    the board, so check the layout's `board` before clicking.
+- **Test harness for the board model** (not in the repo): bundle a page that imports `boardModel.ts`
+  with Vite, feed it `{glb, layers, board}` exported by `kicad-cli`, and drive it with Playwright and
+  `/usr/bin/google-chrome --use-angle=swiftshader`.
+- **Still open:**
+  1. Boards with ICs: the chip is not simulated, so a board built around one (an ESP32) only gives
+     pins and its simple parts.
+  2. RGB and dual-colour LEDs, diodes and transistors are not simulated.
+  3. A header on the top of the board takes jumper wires; only a header on the back plugs into the
+     breadboard.
+  4. No board model for the ESP32 module itself on its sockets.
+  5. Desktop only. The web and Android builds have no PCB engine, so their PCB Designer has only the
+     Assistant and project downloads: no 3D board and no "Use on the workbench". A board made into a
+     part on the desktop is in that computer's My parts (IndexedDB), not in the browser's. It does
+     travel inside any project that uses it, so such a project opens and runs anywhere.
+  6. The Linux installers and the Android APK were not rebuilt with this work (`npm run package`,
+     section 3).
+  7. The web app was opened afterwards from the `tariro-web-dev` preview (`http://localhost:5199`): it
+     starts with no console errors. The browser pane has no WebGL, so the 3D bench was not checked
+     there.
 
