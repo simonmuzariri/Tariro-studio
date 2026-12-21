@@ -53,6 +53,13 @@ const KICAD_FILE = /\.(kicad_pro|kicad_sch|kicad_pcb|kicad_prl|kicad_sym|kicad_m
 const SNAPSHOT_FILE = /\.(kicad_pro|kicad_sch|kicad_pcb)$|^(sym-lib-table|fp-lib-table)$/;
 /** The largest schematic sheet the editor reads or writes. */
 const SHEET_MAX_BYTES = 40 * 1024 * 1024;
+/** The engine's zone filler, run on a copy of the board (fixed program; only paths are passed). */
+const FILL_PY = String.raw`
+import sys, pcbnew
+b = pcbnew.LoadBoard(sys.argv[1])
+pcbnew.ZONE_FILLER(b).Fill(b.Zones())
+pcbnew.SaveBoard(sys.argv[2], b)
+`;
 const SHEET_NAME = /^[A-Za-z0-9 _.()+-]+(\/[A-Za-z0-9 _.()+-]+)*\.kicad_sch$/;
 
 export class PcbError extends Error {}
@@ -525,6 +532,86 @@ export class PcbProjectService {
     const tmp = `${f}.tariro-saving`;
     writeFileSync(tmp, text);
     renameSync(tmp, f);
+  }
+
+  // ── the board editor ──
+
+  /** The board's text for the in-app editor (an empty two-layer board when the project has none yet). */
+  readBoardText(id: string): { text: string; file: string; project: string } {
+    const r = this.resolve(id);
+    if (!existsSync(r.pcb)) {
+      const text = `(kicad_pcb\n\t(version 20240108)\n\t(generator "tariro_studio")\n\t(generator_version "1.0")\n\t(general (thickness 1.6) (legacy_teardrops no))\n\t(paper "A4")\n\t(layers\n\t\t(0 "F.Cu" signal)\n\t\t(31 "B.Cu" signal)\n\t\t(32 "B.Adhes" user "B.Adhesive")\n\t\t(33 "F.Adhes" user "F.Adhesive")\n\t\t(34 "B.Paste" user)\n\t\t(35 "F.Paste" user)\n\t\t(36 "B.SilkS" user "B.Silkscreen")\n\t\t(37 "F.SilkS" user "F.Silkscreen")\n\t\t(38 "B.Mask" user)\n\t\t(39 "F.Mask" user)\n\t\t(40 "Dwgs.User" user "User.Drawings")\n\t\t(41 "Cmts.User" user "User.Comments")\n\t\t(44 "Edge.Cuts" user)\n\t\t(45 "Margin" user)\n\t\t(46 "B.CrtYd" user "B.Courtyard")\n\t\t(47 "F.CrtYd" user "F.Courtyard")\n\t\t(48 "B.Fab" user)\n\t\t(49 "F.Fab" user)\n\t)\n\t(setup (pad_to_mask_clearance 0))\n\t(net 0 "")\n)\n`;
+      return { text, file: basename(r.pcb), project: r.base };
+    }
+    if (statSync(r.pcb).size > SHEET_MAX_BYTES) throw new PcbError('This board is too large to edit here. Open it in the full PCB editor.');
+    return { text: readFileSync(r.pcb, 'utf8'), file: basename(r.pcb), project: r.base };
+  }
+
+  /** Save the board from the in-app editor: refused while the full PCB editor has it open; snapshot first; replaced in one step. */
+  writeBoardText(id: string, text: string): void {
+    const r = this.resolve(id);
+    if (this.kicad.editingWith(id, 'pcb')) throw new PcbError('The board is open in the full PCB editor. Save and close it there first, so one does not overwrite the other.');
+    if (text.length > SHEET_MAX_BYTES) throw new PcbError('The board is too large to save.');
+    let root: unknown;
+    try {
+      [root] = parseSExpr(text);
+    } catch (err) {
+      throw new PcbError(`The board could not be saved: ${(err as Error).message}`);
+    }
+    if (!isList(root as never) || head(root as never) !== 'kicad_pcb') throw new PcbError('The board could not be saved: it is not a board.');
+    try {
+      this.snapshot(r);
+    } catch {
+      /* a snapshot never blocks saving */
+    }
+    const tmp = `${r.pcb}.tariro-saving`;
+    writeFileSync(tmp, text);
+    renameSync(tmp, r.pcb);
+  }
+
+  /** A footprint from the libraries ("Lib:Name"): the project's own libraries first, then the component libraries. */
+  libFootprint(id: string, libId: string): { text: string } {
+    const r = this.resolve(id);
+    const [lib, name] = libId.split(':', 2) as [string, string | undefined];
+    if (!lib || !name || /[\\/]|\.\./.test(name) || /[\\/]|\.\./.test(lib)) throw new PcbError('That is not a footprint name.');
+    // A library in the project folder (the project's fp-lib-table with ${KIPRJMOD}).
+    const table = join(r.dir, 'fp-lib-table');
+    let dir: string | undefined;
+    if (lib === PROJECT_LIB) dir = join(r.dir, `${PROJECT_LIB}.pretty`);
+    else if (existsSync(table)) {
+      const m = new RegExp(`\\(name\\s+"?${lib.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"?\\)\\s*\\(type\\s+"?KiCad"?\\)\\s*\\(uri\\s+"?\\$\\{KIPRJMOD\\}/([^")]+)"?\\)`).exec(readFileSync(table, 'utf8'));
+      if (m) dir = resolve(r.dir, m[1]!);
+    }
+    if (dir) {
+      const back = relative(r.dir, dir);
+      if (back.startsWith('..') || isAbsolute(back)) dir = undefined;
+    }
+    if (dir) {
+      const f = join(dir, `${name}.kicad_mod`);
+      if (existsSync(f) && statSync(f).size < 4 * 1024 * 1024) return { text: readFileSync(f, 'utf8') };
+    }
+    const def = this.kicad.libraries()?.footprint(lib, name);
+    if (!def) throw new PcbError(`The footprint ${libId} was not found in the footprint libraries.`);
+    return { text: writeSExpr(def) };
+  }
+
+  /**
+   * Fill the board's copper zones with the PCB engine's zone filler (clearances, thermal reliefs,
+   * priorities, islands), on a copy of the editor's current text; returns the filled board's text.
+   */
+  async fillZones(id: string, text: string): Promise<{ text: string }> {
+    const r = this.resolve(id);
+    if (text.length > SHEET_MAX_BYTES) throw new PcbError('The board is too large.');
+    const out = this.cacheDir(r, 'fill');
+    const name = basename(r.pcb);
+    const src = join(out, name);
+    const dst = join(out, `filled-${name}`);
+    writeFileSync(src, text);
+    if (existsSync(r.pro)) cpSync(r.pro, join(out, basename(r.pro)));
+    for (const f of ['fp-lib-table', 'sym-lib-table']) if (existsSync(join(r.dir, f))) cpSync(join(r.dir, f), join(out, f));
+    const res = await this.kicad.python(FILL_PY, [src, dst], { timeoutMs: 300_000 });
+    if (!existsSync(dst)) throw new PcbError(`The zones could not be filled${res.stderr ? `: ${res.stderr.trim().split('\n').pop()}` : '.'}`);
+    return { text: readFileSync(dst, 'utf8') };
   }
 
   /**

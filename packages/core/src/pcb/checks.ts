@@ -17,6 +17,10 @@ export interface NetlistComponent {
   /** "Library:Symbol". */
   libId: string;
   description: string;
+  /** The symbol's link ("/<sheet uuids>/<symbol uuid>"), sheet name and file, for the board. */
+  path?: string;
+  sheetname?: string;
+  sheetfile?: string;
 }
 export interface NetlistNode {
   ref: string;
@@ -26,7 +30,8 @@ export interface NetlistNode {
 }
 export interface Netlist {
   components: NetlistComponent[];
-  nets: Array<{ name: string; nodes: NetlistNode[] }>;
+  /** `name` without the sheet path's leading "/"; `fullName` as the board names the net. */
+  nets: Array<{ name: string; fullName?: string; nodes: NetlistNode[] }>;
 }
 
 /**
@@ -46,7 +51,14 @@ export function parseNetlist(text: string): Netlist {
   for (const c of children(child(root, 'components') ?? [], 'comp')) {
     const lib = child(c, 'libsource');
     const propDesc = children(c, 'property').find((p) => atomAt(child(p, 'name'), 1) === 'Description');
+    const sp = child(c, 'sheetpath');
+    const stamps = atomAt(child(c, 'tstamps'), 1) ?? atomAt(child(c, 'tstamp'), 1);
+    const prop = (n: string) => atomAt(child(children(c, 'property').find((p) => atomAt(child(p, 'name'), 1) === n) ?? [], 'value'), 1);
+    const sheetStamps = atomAt(child(sp ?? [], 'tstamps'), 1) ?? '/';
     components.push({
+      ...(stamps ? { path: `${sheetStamps.endsWith('/') ? sheetStamps : `${sheetStamps}/`}${stamps.split(/\s+/)[0]}` } : {}),
+      ...(prop('Sheetname') !== undefined ? { sheetname: prop('Sheetname')! } : sp ? { sheetname: atomAt(child(sp, 'names'), 1) ?? '/' } : {}),
+      ...(prop('Sheetfile') !== undefined ? { sheetfile: prop('Sheetfile')! } : {}),
       ref: atomAt(child(c, 'ref'), 1) ?? '',
       value: atomAt(child(c, 'value'), 1) ?? '',
       footprint: atomAt(child(c, 'footprint'), 1) ?? '',
@@ -58,6 +70,7 @@ export function parseNetlist(text: string): Netlist {
   for (const n of children(child(root, 'nets') ?? [], 'net')) {
     nets.push({
       name: (atomAt(child(n, 'name'), 1) ?? '').replace(/^\//, ''),
+      fullName: atomAt(child(n, 'name'), 1) ?? '',
       nodes: children(n, 'node').map((d) => ({
         ref: atomAt(child(d, 'ref'), 1) ?? '',
         pin: atomAt(child(d, 'pin'), 1) ?? '',

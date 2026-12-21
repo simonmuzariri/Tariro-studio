@@ -28,6 +28,8 @@ import {
   PcbTemplateSchema,
   ReviewFindingSchema,
   type KicadStatus,
+  EngineSetupStateSchema,
+  type EngineSetupState,
   type LibraryEntry,
   type PcbEditor,
   type PcbExportKind,
@@ -316,6 +318,11 @@ export const ipcContract = {
   // ── PCB Designer (KiCad) ──
   /** Find KiCad (kicad-cli, the editors, the libraries). `refresh` looks again. */
   'pcb:status': { args: z.tuple([z.boolean()]), result: KicadStatusSchema },
+  /** Setting up the PCB engine by itself: where it is, start (optionally with the 3D models), stop, install Flatpak first. */
+  'pcb:engine-setup-state': { args: z.tuple([]), result: EngineSetupStateSchema },
+  'pcb:engine-setup': { args: z.tuple([z.object({ models: z.boolean() })]), result: EngineSetupStateSchema },
+  'pcb:engine-setup-cancel': { args: z.tuple([]), result: EngineSetupStateSchema },
+  'pcb:engine-install-flatpak': { args: z.tuple([]), result: EngineSetupStateSchema },
   /** The projects folder: its folders and the projects in it. */
   'pcb:list': { args: z.tuple([]), result: z.object({ root: z.string(), folders: z.array(z.string()), projects: z.array(PcbProjectInfoSchema) }) },
   'pcb:recent': { args: z.tuple([]), result: z.array(PcbProjectInfoSchema) },
@@ -354,6 +361,14 @@ export const ipcContract = {
   'pcb:schematic-read': { args: z.tuple([PcbProjectId, z.string().max(300)]), result: OrFailure(z.object({ file: z.string(), text: z.string().max(40 * 1024 * 1024), project: z.string() })) },
   /** Save a sheet from the schematic editor (refused while the full schematic editor is open). */
   'pcb:schematic-write': { args: z.tuple([PcbProjectId, z.string().max(300), z.string().max(40 * 1024 * 1024)]), result: OrFailure(z.object({ ok: z.literal(true) })) },
+  /** The board editor: the project's board text (an empty board when there is none yet). */
+  'pcb:board-read': { args: z.tuple([PcbProjectId]), result: OrFailure(z.object({ text: z.string().max(40 * 1024 * 1024), file: z.string(), project: z.string() })) },
+  /** Save the board from the board editor (refused while the full PCB editor is open). */
+  'pcb:board-write': { args: z.tuple([PcbProjectId, z.string().max(40 * 1024 * 1024)]), result: OrFailure(z.object({ ok: z.literal(true) })) },
+  /** A footprint ("Lib:Name") from the project's own or the component libraries, as S-expression text. */
+  'pcb:lib-footprint': { args: z.tuple([PcbProjectId, z.string().min(3).max(300)]), result: OrFailure(z.object({ text: z.string().max(4 * 1024 * 1024) })) },
+  /** Fill the copper zones of a board text with the PCB engine's zone filler; returns the filled text. */
+  'pcb:fill-zones': { args: z.tuple([PcbProjectId, z.string().max(40 * 1024 * 1024)]), result: OrFailure(z.object({ text: z.string().max(64 * 1024 * 1024) })) },
   /** A symbol definition from the component libraries, as S-expression text. */
   'pcb:lib-symbol': { args: z.tuple([z.string().min(1).max(120), z.string().min(1).max(200)]), result: OrFailure(z.object({ text: z.string().max(4 * 1024 * 1024) })) },
   /** A starter part for the schematic editor (its symbol, and the footprint it should use). */
@@ -409,6 +424,8 @@ export const eventContract = {
   'pcb:editor': z.object({ id: z.string(), editor: PcbEditorSchema, running: z.boolean() }),
   /** Progress lines from kicad-cli. */
   'pcb:log': z.object({ line: z.string() }),
+  /** The PCB engine's setup moved on. */
+  'pcb:engine-setup': EngineSetupStateSchema,
 } as const;
 
 export type Channel = keyof typeof ipcContract;
@@ -567,6 +584,10 @@ export interface StudioBridge {
   };
   pcb: {
     status(refresh: boolean): Promise<KicadStatus>;
+    engineSetupState(): Promise<EngineSetupState>;
+    engineSetup(opts: { models: boolean }): Promise<EngineSetupState>;
+    engineSetupCancel(): Promise<EngineSetupState>;
+    engineInstallFlatpak(): Promise<EngineSetupState>;
     list(): Promise<{ root: string; folders: string[]; projects: PcbProjectInfo[] }>;
     recent(): Promise<PcbProjectInfo[]>;
     create(req: { name: string; folder: string; template: PcbTemplate }): Promise<{ project: PcbProjectInfo; generated: string[] } | { error: string }>;
@@ -593,6 +614,10 @@ export interface StudioBridge {
     schematicWrite(id: string, file: string, text: string): Promise<{ ok: true } | { error: string }>;
     libSymbol(library: string, name: string): Promise<{ text: string } | { error: string }>;
     starterPart(id: string, partId: string): Promise<{ libId: string; symbol: string; footprint: string; generated: boolean } | { error: string }>;
+    boardRead(id: string): Promise<{ text: string; file: string; project: string } | { error: string }>;
+    boardWrite(id: string, text: string): Promise<{ ok: true } | { error: string }>;
+    libFootprint(id: string, libId: string): Promise<{ text: string } | { error: string }>;
+    fillZones(id: string, text: string): Promise<{ text: string } | { error: string }>;
     snapshots(id: string): Promise<PcbSnapshot[]>;
     restore(id: string, at: string): Promise<{ ok: true } | { error: string }>;
     boardInfo(id: string): Promise<BoardInfo | { error: string }>;
@@ -608,6 +633,7 @@ export interface StudioBridge {
     onChanged(cb: Listener<'pcb:changed'>): Unsubscribe;
     onEditor(cb: Listener<'pcb:editor'>): Unsubscribe;
     onLog(cb: Listener<'pcb:log'>): Unsubscribe;
+    onEngineSetup(cb: Listener<'pcb:engine-setup'>): Unsubscribe;
   };
   serial: {
     list(): Promise<PortInfo[]>;

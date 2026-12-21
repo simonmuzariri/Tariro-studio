@@ -130,6 +130,9 @@ function flatpakFilesystems(): string[] {
 
 /** Find KiCad. Slow (it runs kicad-cli once), so the result is cached by KicadService. */
 export function findKicad(): KicadInstall | undefined {
+  // The first engine new enough wins; an older one (a distribution's KiCad 7 on PATH) is kept only
+  // when nothing newer is here, such as the one Tariro Studio sets up by itself.
+  let tooOld: KicadInstall | undefined;
   for (const c of candidates()) {
     if (c.flatpak && !flatpakLocation()) continue;
     const version = probeVersion(c.cli);
@@ -180,7 +183,7 @@ export function findKicad(): KicadInstall | undefined {
       // Distribution packages put pcbnew in the system Python.
       python = { cmd: 'python3', pre: [] };
     }
-    return {
+    const found: KicadInstall = {
       cli: c.cli,
       gui,
       ...(python ? { python } : {}),
@@ -193,8 +196,10 @@ export function findKicad(): KicadInstall | undefined {
       footprints: firstDir(envDir('FOOTPRINT'), ext.footprints, share && join(share, 'footprints'), share && join(share, 'modules')),
       models: firstDir(envDir('3DMODEL'), ext.models, share && join(share, '3dmodels')),
     };
+    if (major >= 8) return found;
+    tooOld ??= found;
   }
-  return undefined;
+  return tooOld;
 }
 
 /** Run a program with a time limit; on timeout it and its children are stopped. */

@@ -94,12 +94,13 @@ test('PCB: template project, KiCad previews, checks and fabrication files', asyn
   await shot('2-schematic');
 
   await page.getByTestId('pcb-tab-board').click();
-  await expect(page.getByTestId('pcb-drawing').locator('img')).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByTestId('brd-canvas')).toHaveAttribute('data-ready', 'yes', { timeout: 90_000 });
   await shot('3-board');
 
   await page.getByTestId('pcb-tab-3d').click();
   await expect(page.getByTestId('pcb-3d-canvas').locator('canvas')).toBeVisible({ timeout: 180_000 });
-  await page.waitForTimeout(1500);
+  // The 3D board is painted from several engine exports; the checks below queue behind them, so let them finish.
+  await expect(page.getByTestId('pcb-3d-canvas')).toHaveAttribute('data-ready', 'yes', { timeout: 240_000 });
   await shot('4-3d');
 
   await page.getByTestId('pcb-tab-checks').click();
@@ -402,4 +403,94 @@ test('PCB: the board in 3D, made a workbench part, wired and lit on the bench', 
   if (shots) await page.screenshot({ path: join(shots, '3d-5-bench-lit.png') });
   await expect(page.getByTestId('bench-board-readings')).toContainText('lit', { timeout: 20_000 });
   await page.getByTestId('bench-stop').click();
+});
+
+type BoardHook = {
+  screenOf(p: { x: number; y: number }): { x: number; y: number } | null;
+  pad(ref: string, n: string): { x: number; y: number; net: string } | null;
+  footprint(ref: string): { at: { x: number; y: number }; angle: number; side: string; uuid: string } | null;
+  counts(): { footprints: number; tracks: number; vias: number; zones: number; graphics: number; unrouted: number; shorts: number; outline: number; copper: string[] } | null;
+  drc(): { errors: number; warnings: number; codes: string[] } | null;
+  dirty(): boolean;
+};
+const board = <T,>(f: (h: BoardHook) => T) => page.evaluate(`(${f.toString()})(window.__tariroBoard)`) as Promise<T>;
+async function padOnScreen(ref: string, n: string) {
+  const p = await page.evaluate(([ref, n]) => {
+    const h = (globalThis as unknown as { __tariroBoard: BoardHook }).__tariroBoard;
+    const q = h.pad(ref, n);
+    return q ? { ...h.screenOf(q)!, net: q.net } : null;
+  }, [ref, n] as const);
+  expect(p, `${ref} pad ${n}`).not.toBeNull();
+  return p!;
+}
+
+test('PCB: board editor: route by hand, autoroute, fill the ground plane, check, flip, undo and save', async () => {
+  test.setTimeout(420_000);
+  await page.getByTestId('pcb-new-name').fill('Layout board');
+  await page.getByTestId('pcb-template-led-indicator').click();
+  await expect(page.getByTestId('sch-canvas')).toBeVisible({ timeout: 90_000 });
+  await page.getByTestId('pcb-tab-board').click();
+  const canvas = page.getByTestId('brd-canvas');
+  await expect(canvas).toHaveAttribute('data-ready', 'yes', { timeout: 90_000 });
+  const before = (await board((h) => h.counts()))!;
+  expect(before.footprints).toBeGreaterThanOrEqual(3);
+  expect(before.unrouted).toBeGreaterThan(0);
+  expect(before.outline).toBe(1);
+  await shot('brd-1-opened');
+
+  // Route one connection by hand: from R1's pad to the other pad on its net.
+  const r1 = await padOnScreen('R1', '1');
+  const pads = await board((h) => ['J1', 'D1', 'R1'].flatMap((ref) => ['1', '2'].map((n) => ({ ref, n, p: h.pad(ref, n) }))));
+  const other = pads.find((x) => x.p && x.p.net === r1.net && !(x.ref === 'R1' && x.n === '1'))!;
+  const target = await padOnScreen(other.ref, other.n);
+  await page.getByTestId('brd-tool-route').click();
+  await page.mouse.click(r1.x, r1.y);
+  await page.mouse.move((r1.x + target.x) / 2, (r1.y + target.y) / 2 + 3);
+  await page.mouse.move(target.x, target.y, { steps: 4 });
+  await page.waitForTimeout(300);
+  await page.mouse.click(target.x, target.y);
+  await expect.poll(async () => (await board((h) => h.counts()))!.unrouted, { timeout: 10_000 }).toBe(before.unrouted - 1);
+  expect((await board((h) => h.counts()))!.tracks).toBeGreaterThan(before.tracks);
+  await shot('brd-2-routed-by-hand');
+
+  // The rest with the in-app autorouter (the ground net is left to its zone), then the zone poured by the engine.
+  await page.keyboard.press('Escape');
+  await page.getByTestId('brd-autoroute').click();
+  await expect(page.getByTestId('brd-status')).toContainText('Routed', { timeout: 60_000 });
+  await page.getByTestId('brd-fill').click();
+  await expect(page.getByTestId('brd-status')).toContainText('Zones filled', { timeout: 120_000 });
+  await expect.poll(async () => (await board((h) => h.counts()))!.unrouted, { timeout: 10_000 }).toBe(0);
+  const drc = (await board((h) => h.drc()))!;
+  expect(drc.codes.filter((c) => ['clearance', 'shorting_items', 'unconnected_items', 'copper_edge_clearance', 'track_width'].includes(c))).toEqual([]);
+  await expect(page.getByTestId('brd-unrouted')).toContainText('Every connection routed');
+  await shot('brd-3-autorouted-and-poured');
+
+  // Flip R1 to the bottom, then undo.
+  await page.getByTestId('brd-tool-select').click();
+  const r1fp = (await board((h) => h.footprint('R1')))!;
+  const r1c = await page.evaluate((p) => (globalThis as unknown as { __tariroBoard: BoardHook }).__tariroBoard.screenOf(p), r1fp.at);
+  await page.mouse.click(r1c!.x, r1c!.y);
+  await expect(page.getByTestId('brd-props-footprint')).toContainText('R1');
+  await page.keyboard.press('f');
+  await expect.poll(async () => (await board((h) => h.footprint('R1')))!.side).toBe('bottom');
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await board((h) => h.footprint('R1')))!.side).toBe('top');
+
+  // Saved to the project's board file: the routes and the poured zone are there for the 3D view and the exports.
+  await page.keyboard.press('Control+s');
+  await expect.poll(() => board((h) => h.dirty())).toBe(false);
+  const file = join(root, 'Tariro PCB', 'Layout board', 'Layout-board.kicad_pcb');
+  const saved = readFileSync(file, 'utf8');
+  expect(saved).toMatch(/\(segment/);
+  expect(saved).toMatch(/\(filled_polygon/);
+  await shot('brd-4-saved');
+
+  // The calculators: 1 A on a 1 oz outer track with a 10 °C rise needs about 0.3 mm, and says how it knows.
+  await page.getByTestId('pcb-tab-calc').click();
+  await page.getByTestId('calc-current').fill('1');
+  await expect(page.getByTestId('calc-result').first()).toContainText('0.3 mm');
+  await expect(page.getByTestId('calc-result').first()).toContainText('IPC-2221');
+  await page.getByTestId('calc-impedance').click();
+  await expect(page.getByTestId('calc-result').first()).toContainText('Ω');
+  await shot('brd-5-calculators');
 });

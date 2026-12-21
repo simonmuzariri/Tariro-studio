@@ -296,6 +296,9 @@ export default function SchematicEditor(props: {
   onOpenFullEditor(): void;
   placeRequest: PlaceRequest | null;
   onPlaceTaken(): void;
+  /** Parts selected on the board (cross-probing), and where to report the parts selected here. */
+  probe?: { refs: string[]; n: number } | null;
+  onProbe?(refs: string[]): void;
 }) {
   const { project, revision, kicadReady, editing } = props;
   const readOnly = editing;
@@ -538,6 +541,31 @@ export default function SchematicEditor(props: {
     }
     return { x0: b.x0 - 10, y0: b.y0 - 10, x1: b.x1 + 10, y1: b.y1 + 10 };
   }, []);
+  // Cross-probing: parts chosen on the board are selected here, and parts selected here are reported.
+  useEffect(() => {
+    const v = live.current.view;
+    if (!props.probe || !v) return;
+    const items = v.items.filter((i) => i.kind === 'symbol' && i.ref && props.probe!.refs.includes(i.ref));
+    if (!items.length) return;
+    const b = items.reduce((bb, i) => ({ x0: Math.min(bb.x0, i.box.x0), y0: Math.min(bb.y0, i.box.y0), x1: Math.max(bb.x1, i.box.x1), y1: Math.max(bb.y1, i.box.y1) }), { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity });
+    requestAnimationFrame(() => {
+      setSelection(items.map((i) => i.uuid));
+      fitTo({ x0: b.x0 - 25, y0: b.y0 - 18, x1: b.x1 + 25, y1: b.y1 + 18 });
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.probe?.n, view !== null]);
+  const probed = useRef('');
+  useEffect(() => {
+    const v = live.current.view;
+    if (!v || !props.onProbe) return;
+    const refs = selection.map((id) => v.byUuid.get(id)).filter((i): i is ItemView => !!i && i.kind === 'symbol' && !i.power && !!i.ref).map((i) => i.ref!);
+    const key = refs.join(',');
+    if (refs.length && key !== probed.current) {
+      probed.current = key;
+      props.onProbe(refs);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selection]);
   const fit = useCallback(() => {
     const b = contentBox();
     if (b) fitTo(b);

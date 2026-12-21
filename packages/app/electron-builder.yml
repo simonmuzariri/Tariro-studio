@@ -78,6 +78,9 @@ linux:
       to: toolchain.json
 deb:
   artifactName: tariro-studio_${version}_${arch}.${ext}
+  # electron-builder's own list, plus Flatpak: the app installs the PCB engine (KiCad) from Flatpak by
+  # itself after it first opens (main/services/engine-setup.ts), so nobody installs it by hand.
+  depends: [libgtk-3-0, libnotify4, libnss3, libxss1, libxtst6, xdg-utils, libatspi2.0-0, libuuid1, libsecret-1-0, flatpak]
 appImage:
   artifactName: Tariro-Studio-${version}-${arch}.${ext}
 mac:

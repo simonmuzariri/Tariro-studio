@@ -77,3 +77,5 @@ export * from './pcb/templates.js';
 export * from './pcb/manufacturing.js';
 export * from './pcb/schematic.js';
 export * from './pcb/board3d.js';
+export * as pcbLayout from './pcb/layout/index.js';
+export * as pcbCalc from './pcb/calc.js';

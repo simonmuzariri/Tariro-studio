@@ -1,7 +1,7 @@
 # Session reference: where Tariro Studio stands
 
 A handover for the next working session: what was built, what was decided, how the project
-runs, and what is still open. It is a summary of the work up to 21 December 2026 (last: section 18). For the
+runs, and what is still open. It is a summary of the work up to 21 December 2026 (last: section 19). For the
 details, read the commits and the documents it points to.
 
 To pick up from here, start a new session with: "Read docs/SESSION_REFERENCE.md and carry on."
@@ -794,3 +794,51 @@ workbench and use them in their projects.
      starts with no console errors. The browser pane has no WebGL, so the 3D bench was not checked
      there.
 
+
+## 19. The board editor inside the app, its engine, and calculators (21 December 2026)
+
+What the user asked for: a complete EDA toolkit after KiCad and EasyEDA Pro (schematic, libraries, nets,
+simulation, schematic to PCB, layout, manual and automatic routing, zones, DRC, 2D/3D, BOM, manufacturing,
+assembly, panelization), built in working stages, with every tool doing its real job and a clear record of
+what is built, partial and planned. The status of every item is in `docs/EDA_FEATURE_STATUS.md`.
+
+- **The PCB layout tab is now an editor** (`pcb/BoardEditor.tsx`, `pcb/boardDraw.ts`, `pcb/board.css`), not a
+  picture with "Edit PCB layout". Canvas 2D, layers back to front with the active copper layer on top. Tools:
+  select/move (tracks on a part's pads follow), route (X), via (V), place footprint (A, library search), mounting
+  hole (H), outline (E: rectangle, polygon, circle), zone (Z), keepout (K), line, rectangle, circle, arc,
+  polygon, text (T), dimension (D), measure (M). Keys: R turn, F flip, L lock, Del, Ctrl+C/V/D, Ctrl+G group
+  (Shift: ungroup), Ctrl+Z/Y, Ctrl+S, B fill zones, N highlight the net under the pointer, O origin,
+  PgUp/PgDn layer, Home fit, / bend, Backspace undoes a routing corner, Esc. Right panel: Properties
+  (part, track, via, zone, drawing; align and distribute for several; meander for a track), Layers, Nets,
+  Checks (live), Board (stack of 2–8 copper layers with thicknesses and εr, colours; rules; arrange parts;
+  the Freerouting engine autorouter). Leaving the tab saves; read-only while KiCad's PCB editor is open.
+- **The engine** (`core/src/pcb/layout/`, exported as `pcbLayout`): `board.ts` (the model and every edit, on
+  the file's own S-expression tree, nets written in the file's style: numbers for KiCad 8/9, names for
+  KiCad 10), `geometry.ts`, `connectivity.ts`, `drc.ts`, `router.ts`, `sync.ts`. Calculators:
+  `core/src/pcb/calc.ts` (`pcbCalc`), screen `pcb/Calculators.tsx` (Calculators tab, no project needed).
+- **New IPC:** `pcb:board-read`, `pcb:board-write` (snapshot, atomic, refused while KiCad's PCB editor is
+  open), `pcb:lib-footprint` (project libraries first), `pcb:fill-zones` (KiCad's `ZONE_FILLER` through its
+  Python on a copy). The netlist now carries each net's full name and each symbol's link (`path`).
+- **Cross-probing:** selecting parts on the board selects them in the schematic editor and the other way round.
+- **Checked against KiCad:** see "Checked against KiCad itself" in `docs/EDA_FEATURE_STATUS.md` (demo-board
+  connectivity agrees, an edited board loads in KiCad's Python with all 88 pads where this model puts them).
+  The scripts used were throwaway (`~/.cache/tariro-drc/verify.py`, `conn.py`), not in the repo.
+- **Tests:** `core/test/pcb-layout.test.ts` (21), `core/test/pcb-calc.test.ts` (8); the Electron test "board
+  editor" in `app/e2e/pcb.spec.ts` passes (about 1.5 minutes); the template test there now waits for the board
+  editor instead of the old picture. Screenshots: `docs/evidence/pcb-designer/board-editor/`.
+- **The engine sets itself up on Linux** (asked for after the board editor: "people only download Tariro
+  Studio"; the web app is to use KiCad on Omorfo's server, not built). `main/services/engine-setup.ts`: the
+  `.deb` now depends on `flatpak`; the installed app installs KiCad and its libraries from Flathub for the
+  user a few seconds after opening (about 1.5 GB), with progress, Stop and Try again on the PCB Designer's
+  start page; 3D models (3.2 GB) on request; AppImage without Flatpak: "Install Flatpak and the engine"
+  through pkexec on apt systems. `findKicad()` now skips a KiCad older than 8 when a newer one is there.
+  Tests: `app/test/engine-setup.test.ts` (4; one runs the real Flatpak commands with everything already
+  installed, so nothing downloads). Not tried on a clean computer (it would download 1.5 GB here, with
+  under 5 GB free). Details: `docs/PCB_DESIGNER.md`, "The engine sets itself up".
+- **A test that fails, not from this work:** `app/e2e/pcb.spec.ts` "template project…" times out waiting for
+  the engine's DRC in the app (still running after 90 s), with or without visiting the new layout tab; the
+  same DRC run by hand on the same generated board takes 9 s. Cause not found yet (something queued ahead
+  of it in the app?). The other five PCB e2e tests pass.
+- **Still open** (in order): a Gerber/drill viewer; SPICE (ngspice as a separate program); differential pairs
+  and push-and-shove in the in-app router; in-app footprint and symbol editors; panelization, assembly
+  drawings, supplier data; one Electron test running the whole acceptance sequence; new installers.

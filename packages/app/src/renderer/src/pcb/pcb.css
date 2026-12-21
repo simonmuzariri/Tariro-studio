@@ -411,3 +411,8 @@
 /* "Use on the workbench": the result under the 3D toolbar. */
 .pcb-bench-result .pcb-note { align-items: flex-start; }
 .pcb-bench-result .pcb-note .btn { margin-top: 8px; display: inline-flex; }
+
+/* The engine setting itself up. */
+.pcb-engine-setup { display: flex; flex: 1; flex-direction: column; gap: 6px; }
+.pcb-engine-setup progress { width: 100%; height: 8px; accent-color: var(--brand); }
+.pcb-engine-setup small { color: var(--text-2); }

@@ -19,6 +19,7 @@ import {
   type CheckReport,
   type CustomPart,
   type DesignProposal,
+  type EngineSetupState,
   type KicadStatus,
   type LibraryEntry,
   type Netlist,
@@ -39,10 +40,7 @@ import {
   RotateCcw,
   Search,
   Upload,
-  Wand2 as Wand,
   X,
-  ZoomIn,
-  ZoomOut,
   Cpu,
 } from '../ui/icons';
 import BoardThumb from './BoardThumb';
@@ -53,11 +51,13 @@ import assistantIcon from '../assets/pcb/assistant.png';
 import { Busy, isError, Note } from './ui';
 import { AutoroutePanel, ManufacturingWizard, RulesTab } from './StudioTools';
 import SchematicEditor, { type PlaceRequest } from './SchematicEditor';
+import BoardEditor, { type BoardProbe } from './BoardEditor';
+import Calculators from './Calculators';
 import './pcb.css';
 
 const Board3D = lazy(() => import('./Board3D'));
 
-type Tab = 'overview' | 'schematic' | 'board' | '3d' | 'rules' | 'checks' | 'export' | 'assistant';
+type Tab = 'overview' | 'schematic' | 'board' | '3d' | 'rules' | 'checks' | 'export' | 'calc' | 'assistant';
 /** What the side panel shows (the rail on the far left switches it). */
 type Side = 'projects' | 'parts' | 'history';
 
@@ -73,6 +73,7 @@ const TABS: Array<[Tab, string]> = [
   ['rules', 'Rules'],
   ['checks', 'Checks'],
   ['export', 'Export'],
+  ['calc', 'Calculators'],
   ['assistant', 'Assistant'],
 ];
 /** Views that draw a board or schematic: they sit on the work surface. */
@@ -98,47 +99,6 @@ function useLoaded<T>(key: string | null, load: () => Promise<T>): T | null {
   return state && state.key === key ? state.value : null;
 }
 
-function DrawingView({ svg, label }: { svg: string; label: string }) {
-  // Zoom and pan belong to one drawing: a new drawing starts fitted.
-  const [view, setView] = useState({ svg, zoom: 1, pan: { x: 0, y: 0 } });
-  const current = view.svg === svg ? view : { svg, zoom: 1, pan: { x: 0, y: 0 } };
-  const { zoom, pan } = current;
-  const setZoom = (f: (z: number) => number) => setView({ ...current, zoom: f(zoom) });
-  const setPan = (p: { x: number; y: number }) => setView({ ...current, pan: p });
-  const drag = useRef<{ x: number; y: number } | null>(null);
-  return (
-    <div
-      className="pcb-drawing"
-      onWheel={(e) => setZoom((z) => Math.min(20, Math.max(0.3, z * (e.deltaY < 0 ? 1.15 : 1 / 1.15))))}
-      onPointerDown={(e) => {
-        drag.current = { x: e.clientX - pan.x, y: e.clientY - pan.y };
-        (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
-      }}
-      onPointerMove={(e) => drag.current && setPan({ x: e.clientX - drag.current.x, y: e.clientY - drag.current.y })}
-      onPointerUp={() => (drag.current = null)}
-      data-testid="pcb-drawing"
-    >
-      <img src={svgUrl(svg)} alt={label} draggable={false} style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }} />
-      <div className="pcb-zoom">
-        <button type="button" className="btn small icon-only" onClick={() => setZoom((z) => Math.min(20, z * 1.3))} aria-label="Zoom in">
-          <ZoomIn className="icon sm" />
-        </button>
-        <button type="button" className="btn small icon-only" onClick={() => setZoom((z) => Math.max(0.3, z / 1.3))} aria-label="Zoom out">
-          <ZoomOut className="icon sm" />
-        </button>
-        <button
-          type="button"
-          className="btn small"
-          onClick={() => setView({ svg, zoom: 1, pan: { x: 0, y: 0 } })}
-        >
-          Fit
-        </button>
-      </div>
-    </div>
-  );
-}
-
-
 export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose: () => void; theme: 'light' | 'dark'; /** A board made into a workbench part (already in My parts): put it on the bench. */ onUseOnBench?: (part: CustomPart) => void }) {
   const [status, setStatus] = useState<KicadStatus | null>(null);
   const [list, setList] = useState<{ root: string; folders: string[]; projects: PcbProjectInfo[] }>({ root: '', folders: [], projects: [] });
@@ -155,6 +115,9 @@ export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose:
   const [routing, setRouting] = useState(false);
   /** A part chosen in the Parts panel, for the schematic editor to place. */
   const [placeRequest, setPlaceRequest] = useState<PlaceRequest | null>(null);
+  /** Cross-probing: parts selected in one editor are selected in the other. */
+  const [probe, setProbe] = useState<(BoardProbe & { from: 'schematic' | 'board' }) | null>(null);
+  const probeFrom = (from: 'schematic' | 'board') => (refs: string[]) => setProbe((p) => ({ refs, from, n: (p?.n ?? 0) + 1 }));
   const kicadReady = !!status?.found && !status.problem;
 
   const refreshList = useCallback(async () => {
@@ -308,7 +271,7 @@ export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose:
           <div className="pcb-main">
             <div className="pcb-tabs" role="tablist" aria-label="Views">
               {TABS.map(([id, label]) => {
-                const needsProject = id !== 'overview' && id !== 'assistant';
+                const needsProject = id !== 'overview' && id !== 'assistant' && id !== 'calc';
                 return (
                   <button
                     key={id}
@@ -382,9 +345,11 @@ export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose:
                   onOpenFullEditor={() => void openEditor('schematic')}
                   placeRequest={placeRequest}
                   onPlaceTaken={() => setPlaceRequest(null)}
+                  probe={probe?.from === 'board' ? probe : null}
+                  onProbe={probeFrom('schematic')}
                 />
               )}
-              {tab === 'board' && current && <BoardTab project={current} revision={revision} kicadReady={kicadReady} onEdit={() => void openEditor('pcb')} editing={editors.has(`${current.id}:pcb`)} log={log} routing={routing} onRouting={setRouting} onApplied={() => setRevision((x) => x + 1)} />}
+              {tab === 'board' && current && <BoardTab project={current} revision={revision} kicadReady={kicadReady} onEdit={() => void openEditor('pcb')} editing={editors.has(`${current.id}:pcb`)} log={log} routing={routing} onRouting={setRouting} onApplied={() => setRevision((x) => x + 1)} onGoRules={() => setTab('rules')} probe={probe?.from === 'schematic' ? probe : null} onProbe={probeFrom('board')} />}
               {tab === '3d' && current && <ThreeDTab project={current} revision={revision} kicadReady={kicadReady} dark={theme === 'dark'} onUseOnBench={onUseOnBench} />}
               {tab === 'rules' && current && <RulesTab project={current} revision={revision} kicadReady={kicadReady} editing={editors.has(`${current.id}:pcb`)} onEdit={() => void openEditor('pcb')} />}
               {tab === 'checks' && current && <ChecksTab project={current} kicadReady={kicadReady} />}
@@ -400,6 +365,7 @@ export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose:
                   }}
                 />
               )}
+              {tab === 'calc' && <Calculators />}
               {tab === 'assistant' && <AssistantTab project={current} kicadReady={kicadReady} desktop={!!status?.root} folders={list.folders} onCreated={(p) => opened(p, 'schematic')} onMessage={setMessage} />}
             </div>
           </div>
@@ -529,13 +495,79 @@ function Explorer(props: {
 
 // ───────────────────────── dashboard ─────────────────────────
 
+/**
+ * The PCB engine, set up by Tariro Studio itself: on Linux it installs from Flatpak by itself after
+ * the app opens (this shows how far it is, and lets it be stopped or tried again); with Flatpak
+ * missing it can install Flatpak through the system's password prompt. Elsewhere, for now, the
+ * engine is installed by hand.
+ */
 function KicadMissing({ status, onRefresh }: { status: KicadStatus | null; onRefresh?: () => void }) {
-  if (!status || (status.found && !status.problem)) return null;
+  const [setup, setSetup] = useState<EngineSetupState | null>(null);
+  const refresh = useRef(onRefresh);
+  useEffect(() => {
+    refresh.current = onRefresh;
+  }, [onRefresh]);
+  useEffect(() => {
+    let alive = true;
+    void window.studio.pcb.engineSetupState().then((s) => alive && setSetup(s));
+    const off = window.studio.pcb.onEngineSetup((s) => {
+      setSetup(s);
+      if (s.phase === 'done') refresh.current?.();
+    });
+    return () => {
+      alive = false;
+      off();
+    };
+  }, []);
+  const ready = !!status && status.found && !status.problem;
+  if (!status) return null;
+  if (ready) {
+    // The engine is here; the 3D part models are a separate, large download.
+    if (!setup || status.libraries.models || setup.phase === 'manual') return null;
+    if (setup.phase === 'installing' && setup.installingModels) return <EngineProgress setup={setup} what="3D part models" />;
+    return (
+      <Note kind="info">
+        <span>The 3D view shows boards without their parts’ 3D models until they are added (about 3 GB).</span>{' '}
+        <button type="button" className="btn small" onClick={() => void window.studio.pcb.engineSetup({ models: true })} data-testid="pcb-engine-models">
+          Add the 3D part models
+        </button>
+      </Note>
+    );
+  }
+  if (setup?.phase === 'installing') return <EngineProgress setup={setup} what="PCB engine" />;
+  if (setup && setup.phase !== 'manual') {
+    return (
+      <Note kind={setup.phase === 'failed' ? 'error' : 'warn'}>
+        <strong>{setup.phase === 'needs-flatpak' ? 'The PCB engine needs Flatpak, which this computer does not have yet' : setup.phase === 'failed' ? 'The PCB engine could not be set up' : 'The PCB engine is not set up yet'}</strong>
+        {setup.error && <p>{setup.error}</p>}
+        <p>{setup.phase === 'needs-flatpak' ? 'Tariro Studio sets the engine up by itself once Flatpak is installed (the Tariro Studio .deb package brings it along).' : 'Tariro Studio downloads and installs it by itself (about 1.5 GB, once). The Assistant can design circuits without it.'}</p>
+        <div className="pcb-row">
+          {setup.phase === 'needs-flatpak' ? (
+            setup.canInstallFlatpak && (
+              <button type="button" className="btn small primary" onClick={() => void window.studio.pcb.engineInstallFlatpak()} data-testid="pcb-engine-flatpak">
+                Install Flatpak and the engine
+              </button>
+            )
+          ) : (
+            <button type="button" className="btn small primary" onClick={() => void window.studio.pcb.engineSetup({ models: false })} data-testid="pcb-engine-setup">
+              <Download className="icon sm" aria-hidden="true" />
+              {setup.phase === 'failed' || setup.phase === 'cancelled' ? 'Try again' : 'Set up the PCB engine'}
+            </button>
+          )}
+          {onRefresh && (
+            <button type="button" className="btn small" onClick={onRefresh} data-testid="pcb-look-again">
+              Look again
+            </button>
+          )}
+        </div>
+      </Note>
+    );
+  }
   return (
     <Note kind="warn">
       <strong>{status.found ? 'The PCB engine needs updating' : 'The PCB engine is needed for editing, checks and exports'}</strong>
       <p>{status.problem}</p>
-      <p>Install it once and Tariro Studio finds it by itself. The Assistant can still design circuits and download them as project files without it.</p>
+      <p>On this system it is not yet set up by Tariro Studio: install it once and Tariro Studio finds it by itself. The Assistant can still design circuits and download them as project files without it.</p>
       <div className="pcb-row">
         <a className="btn small" href="https://www.kicad.org/download/" target="_blank" rel="noreferrer">
           <Download className="icon sm" aria-hidden="true" />
@@ -546,6 +578,27 @@ function KicadMissing({ status, onRefresh }: { status: KicadStatus | null; onRef
             Look again
           </button>
         )}
+      </div>
+    </Note>
+  );
+}
+
+function EngineProgress({ setup, what }: { setup: EngineSetupState; what: string }) {
+  const pct = setup.steps && setup.step ? ((setup.step - 1 + (setup.percent ?? 0) / 100) / setup.steps) * 100 : setup.percent;
+  return (
+    <Note kind="info">
+      <div className="pcb-engine-setup" data-testid="pcb-engine-progress">
+        <strong>
+          Setting up the {what}
+          {setup.downloadMb ? ` (${setup.downloadMb >= 1000 ? `${(setup.downloadMb / 1000).toFixed(1)} GB` : `${setup.downloadMb} MB`} to download)` : ''}…
+        </strong>
+        <progress max={100} value={pct ?? undefined} aria-label={`Setting up the ${what}`} />
+        <small>{setup.detail ?? 'Starting…'} You can keep working; the PCB Designer is ready when this finishes.</small>
+        <div className="pcb-row">
+          <button type="button" className="btn small" onClick={() => void window.studio.pcb.engineSetupCancel()}>
+            Stop
+          </button>
+        </div>
       </div>
     </Note>
   );
@@ -772,42 +825,14 @@ function ProjectOverview({ project, editors, kicadReady, onEdit, onGo, onRemoved
 
 // ───────────────────────── schematic & board ─────────────────────────
 
-function usePreview(project: PcbProjectInfo, kind: 'schematic' | 'board-front' | 'board-back', revision: number, enabled: boolean) {
-  return useLoaded(enabled ? `${project.id}|${kind}|${revision}` : null, () => window.studio.pcb.preview(project.id, kind));
-}
-
-function BoardTab(props: { project: PcbProjectInfo; revision: number; kicadReady: boolean; onEdit(): void; editing: boolean; log: string[]; routing: boolean; onRouting(on: boolean): void; onApplied(): void }) {
+function BoardTab(props: { project: PcbProjectInfo; revision: number; kicadReady: boolean; onEdit(): void; editing: boolean; log: string[]; routing: boolean; onRouting(on: boolean): void; onApplied(): void; onGoRules(): void; probe: BoardProbe | null; onProbe(refs: string[]): void }) {
   const { project, revision, kicadReady, onEdit, editing, routing } = props;
-  const [side, setSide] = useState<'board-front' | 'board-back'>('board-front');
-  const preview = usePreview(project, side, revision, kicadReady && project.hasBoard);
   return (
     <div className="pcb-stage">
-      <div className="pcb-toolbar">
-        <button type="button" className="btn primary small" onClick={onEdit} disabled={!kicadReady || !project.hasBoard} data-testid="pcb-open-pcbnew">
-          <CircuitBoard className="icon sm" aria-hidden="true" />
-          {editing ? 'PCB editor is open' : 'Edit PCB layout'}
-        </button>
-        <div className="segmented small" role="tablist" aria-label="Board side">
-          <button type="button" className={side === 'board-front' ? 'on' : ''} onClick={() => setSide('board-front')}>
-            Top
-          </button>
-          <button type="button" className={side === 'board-back' ? 'on' : ''} onClick={() => setSide('board-back')} data-testid="pcb-side-back">
-            Bottom
-          </button>
-        </div>
-        <button type="button" className={`btn small${routing ? ' on' : ''}`} aria-pressed={routing} onClick={() => props.onRouting(!routing)} disabled={!kicadReady || !project.hasBoard} data-testid="pcb-open-autorouter">
-          <Wand className="icon sm" aria-hidden="true" />
-          Autoroute
-        </button>
-        <span className="muted">Redrawn each time you save in the editor</span>
-      </div>
       <div className={`pcb-board-work${routing ? ' with-tool' : ''}`}>
-        {!kicadReady ? <Note kind="warn">Install the PCB engine to see and edit the board.</Note> : !project.hasBoard ? <Note kind="info">No board yet. Open the schematic editor, then in the PCB editor choose Tools → Update PCB from Schematic (F8) and save.</Note> : preview === null ? <Busy text="Drawing the board…" /> : isError(preview) ? <Note kind="error">{preview.error}</Note> : <DrawingView svg={preview.svgs[0]!} label={side === 'board-front' ? 'Board, top' : 'Board, bottom'} />}
+        <BoardEditor key={project.id} project={project} revision={revision} kicadReady={kicadReady} editing={editing} onOpenFullEditor={onEdit} onEngineAutoroute={() => props.onRouting(true)} onGoRules={props.onGoRules} probe={props.probe} onProbe={props.onProbe} />
         {routing && kicadReady && project.hasBoard && <AutoroutePanel project={project} editing={editing} log={props.log} onClose={() => props.onRouting(false)} onApplied={props.onApplied} />}
       </div>
-      <p className="pcb-hint">
-        In the PCB editor: <kbd>M</kbd> moves and <kbd>R</kbd> rotates a part, <kbd>X</kbd> routes a track, <kbd>V</kbd> adds a via while routing, <kbd>B</kbd> refills the ground plane. Board size, copper layers, track widths and clearances are in File → Board Setup. Mounting holes are footprints from the MountingHole library.
-      </p>
     </div>
   );
 }

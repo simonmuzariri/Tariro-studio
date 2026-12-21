@@ -435,6 +435,10 @@ export const webBridge: StudioBridge = {
     const fail = async () => ({ error: msg });
     return {
       status: async () => ({ found: false, version: null, major: null, location: null, editors: false, libraries: { symbols: null, footprints: null, models: null }, root: '', problem: msg }),
+      engineSetupState: async () => ({ phase: 'manual' as const, models: false }),
+      engineSetup: async () => ({ phase: 'manual' as const, models: false }),
+      engineSetupCancel: async () => ({ phase: 'manual' as const, models: false }),
+      engineInstallFlatpak: async () => ({ phase: 'manual' as const, models: false }),
       list: async () => ({ root: '', folders: [], projects: [] }),
       recent: async () => [],
       create: fail,
@@ -461,6 +465,10 @@ export const webBridge: StudioBridge = {
       schematicWrite: fail,
       libSymbol: fail,
       starterPart: fail,
+      boardRead: fail,
+      boardWrite: fail,
+      libFootprint: fail,
+      fillZones: fail,
       snapshots: async () => [],
       restore: fail,
       boardInfo: fail,
@@ -476,6 +484,7 @@ export const webBridge: StudioBridge = {
       onChanged: none,
       onEditor: none,
       onLog: none,
+      onEngineSetup: none,
     };
   })(),
   serial: {

@@ -18,6 +18,27 @@ export const KicadStatusSchema = z.object({
 });
 export type KicadStatus = z.infer<typeof KicadStatusSchema>;
 
+/**
+ * Setting up the PCB engine by itself (Linux: from a Flatpak repository). `manual`: this system
+ * cannot do it yet (Windows, macOS); `needs-flatpak`: Linux without Flatpak.
+ */
+export const EngineSetupStateSchema = z.object({
+  phase: z.enum(['idle', 'installing', 'done', 'failed', 'cancelled', 'needs-flatpak', 'manual']),
+  step: z.number().int().optional(),
+  steps: z.number().int().optional(),
+  percent: z.number().optional(),
+  detail: z.string().max(400).optional(),
+  error: z.string().max(2000).optional(),
+  /** What is still to download (MB). */
+  downloadMb: z.number().optional(),
+  /** The 3D part models are installed. */
+  models: z.boolean(),
+  installingModels: z.boolean().optional(),
+  /** Flatpak can be installed from here (apt and a password prompt). */
+  canInstallFlatpak: z.boolean().optional(),
+});
+export type EngineSetupState = z.infer<typeof EngineSetupStateSchema>;
+
 /** Projects are named by id (a path relative to the projects folder, or "ext:<n>" for one opened elsewhere). */
 export const PcbProjectId = z.string().min(1).max(300).regex(/^(ext:\d{1,6}|[A-Za-z0-9 _.()-]+(\/[A-Za-z0-9 _.()-]+)?)$/);
 
@@ -61,8 +82,8 @@ export const CheckReportSchema = z.object({
   ruleErrors: z.number().int(),
 });
 export const NetlistSchema = z.object({
-  components: z.array(z.object({ ref: z.string(), value: z.string(), footprint: z.string(), libId: z.string(), description: z.string() })),
-  nets: z.array(z.object({ name: z.string(), nodes: z.array(z.object({ ref: z.string(), pin: z.string(), pinfunction: z.string(), pintype: z.string() })) })),
+  components: z.array(z.object({ ref: z.string(), value: z.string(), footprint: z.string(), libId: z.string(), description: z.string(), path: z.string().optional(), sheetname: z.string().optional(), sheetfile: z.string().optional() })),
+  nets: z.array(z.object({ name: z.string(), fullName: z.string().optional(), nodes: z.array(z.object({ ref: z.string(), pin: z.string(), pinfunction: z.string(), pintype: z.string() })) })),
 });
 export const ReviewFindingSchema = z.object({ severity: z.enum(['error', 'warning', 'info']), rule: z.string(), message: z.string(), refs: z.array(z.string()) });
 

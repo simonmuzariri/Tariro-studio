@@ -10,7 +10,8 @@ The PCB Designer (toolbar button **PCB**) adds electronics design to Tariro Stud
 | --- | --- | --- |
 | Project dashboard | New (5 templates), open in place, import (copy), folders, recent, move, trash | `main/services/pcb-projects.ts`, `PcbDesigner.tsx` (Explorer, Dashboard) |
 | Schematic editor | Tariro's own editor in the Schematic tab, working directly on the project's `.kicad_sch`: parts (starter set and every KiCad symbol library), power ports, wires, buses, bus entries, junctions, no-connect flags, net/global/hierarchical labels, text, drawing lines; select, box select, move with wires following, rotate, flip, copy, cut, paste, duplicate, delete, undo/redo; properties (reference, value, footprint, unit, DNP, fields), annotation, live connectivity (nets, unconnected pins), ERC with markers on the sheet, sub-sheets. KiCad's own Schematic Editor (eeschema) stays one click away ("Full editor") for the symbol editor and hierarchy tools; the in-app editor goes read-only while it is open | `core/pcb/schematic.ts`, `pcb/SchematicEditor.tsx`; `pcb:schematic-read/write`, `pcb:lib-symbol`, `pcb:starter-part` |
-| PCB layout editor | KiCad's own PCB Editor (pcbnew); top/bottom previews from `kicad-cli pcb export svg` | Board tab |
+| PCB layout editor | Tariro's own board editor in the PCB layout tab, working directly on the project's `.kicad_pcb`: place footprints from the libraries, move (tracks on the pads follow), turn, flip, align, distribute, arrange inside the outline, group, lock, copy and paste; route tracks (walkaround, highlight collisions or free angle; 45°/90°/arc corners; vias while routing), vias, mounting holes, outline, zones and keepouts, drawings, text, dimensions, measuring; layers (visibility, colours, active), nets (highlight, lengths), the stackup (2–8 copper layers, thicknesses, εr, colours), a live design rule check with markers, the ratsnest, the in-app autorouter, length tuning by meanders, zone filling (the engine's filler), Update from schematic, cross-probing with the schematic editor. KiCad's own PCB Editor stays one click away ("Full editor") for push-and-shove, differential pairs and the footprint editor; the in-app editor goes read-only while it is open | `core/pcb/layout/*` (model, geometry, connectivity, checks, router, sync), `pcb/BoardEditor.tsx`, `pcb/boardDraw.ts`; `pcb:board-read/write`, `pcb:lib-footprint`, `pcb:fill-zones` |
+| Engineering calculators | Track width, current and temperature rise (IPC-2221), copper resistance and voltage drop, vias, microstrip (Hammerstad–Jensen, IPC-2141A), stripline (Cohn, IPC-2141A), differential pairs, width/height/gap solvers, conductor spacing (IPC-2221B table 6-1), resistor colour codes, E-series, LED resistor, divider, RC/LC, units; each shows its method and assumptions | `core/pcb/calc.ts`, `pcb/Calculators.tsx`; Calculators tab |
 | Component library | Searchable KiCad symbol and footprint libraries (all of them), with KiCad-drawn previews (`kicad-cli sym/fp export svg`); the assistant's 19-part starter catalogue | `LibraryIndex`, Components tab |
 | 3D viewer | `kicad-cli pcb export glb` (parts' 3D models, inner copper, holes cut through the body) shown with three.js: image-based lighting, filmic tone mapping, a soft shadow, opaque satin solder mask with the covered copper showing as raised traces, metal pads and leads, dielectric part bodies (glTF's "metal by default" corrected); Parts on/off; click a part to name it; draws only when the view changes. KiCad 9+ ray-traced pictures (`pcb render`) | `Board3D.tsx`, 3D tab |
 | Autorouter | Freerouting (GPL-3, Java 21+) as a separate program. A copy of the board goes out as Specctra DSN through KiCad's own Python (`pcbnew.ExportSpecctraDSN`), is routed, and comes back (`ImportSpecctraSES`); only the new tracks and vias are added to the original board, so nothing the user drew moves (existing wiring is also marked protected in the DSN). Options: nets, leave pour nets (GND) to the pour, passes, optimiser. DRC runs on the result; the user applies it (a snapshot is taken first) or discards it | `services/freerouting.ts`, `services/pcb-studio.ts`; PCB layout tab → Autoroute (`StudioTools.tsx` `AutoroutePanel`) |
@@ -63,15 +64,35 @@ is not built.
 `findKicad()` (in `kicad.ts`) tries, in order: `TARIRO_KICAD_CLI`; on Windows
 `%ProgramFiles%\KiCad\<version>\bin\kicad-cli.exe` (newest first); on macOS
 `/Applications/KiCad/KiCad.app`; `kicad-cli` on `PATH`; on Linux the Flathub app
-`org.kicad.KiCad` (`flatpak run --command=kicad-cli`). Libraries come from `KICAD<n>_*_DIR`,
-the Flathub library extensions (`org.kicad.KiCad.Library.Symbols/Footprints/Packages3D`) or the
-install's `share/kicad`. "Look again" on the dashboard repeats the search.
+`org.kicad.KiCad` (`flatpak run --command=kicad-cli`). The first one of version 8 or later wins; an
+older one is used only when nothing newer is there. Libraries come from `KICAD<n>_*_DIR`, the Flathub
+library extensions (`org.kicad.KiCad.Library.Symbols/Footprints/Packages3D`) or the install's
+`share/kicad`. "Look again" on the dashboard repeats the search.
 
 **Requirement:** KiCad 8 or later (KiCad 9+ for ray-traced pictures and refilled pours in
 exports; with KiCad 8, press B in the PCB editor and save before exporting). Tested with KiCad 10.
 
-Install: Windows/macOS from kicad.org; Ubuntu `sudo apt install kicad` (KiCad PPA) or
-`flatpak install flathub org.kicad.KiCad`.
+### The engine sets itself up (Linux)
+
+Nobody installs KiCad by hand on Linux (`main/services/engine-setup.ts`):
+
+* The `.deb` depends on `flatpak` (`electron-builder.yml`), so apt installs Flatpak with Tariro Studio.
+* A few seconds after the installed app opens, if no usable engine is found, it installs from Flathub
+  for the current user (no password): `app/org.kicad.KiCad/<arch>/stable` and the Symbols, Footprints
+  and Templates library extensions (about 1.5 GB to download on a clean computer: KiCad 602 MB, its
+  GNOME runtime 879 MB, the libraries 38 MB; about 4 GB installed). The PCB Designer's start page shows
+  the progress, with Stop and Try again. Stopping remembers it (`engine-setup.json` in the user data)
+  and the setup no longer starts by itself; the button still works.
+* The 3D part models (3.2 GB more) are offered as a button on the start page once the engine is there.
+* An AppImage on a computer without Flatpak offers "Install Flatpak and the engine" (`pkexec apt-get
+  install -y flatpak`, the system's own password prompt) on apt-based systems; elsewhere it says to
+  install Flatpak from the software centre.
+* `TARIRO_ENGINE_FLATPAKREPO` points the setup at another `.flatpakrepo` (Omorfo's own mirror, when
+  there is one). In development and tests nothing starts by itself unless `TARIRO_ENGINE_AUTOSETUP=1`.
+* Windows and macOS: not yet; the start page still links to kicad.org.
+
+Install by hand (other systems): Windows/macOS from kicad.org; Ubuntu `sudo apt install kicad` (KiCad
+PPA) or `flatpak install flathub org.kicad.KiCad`.
 
 ## Security
 
@@ -109,6 +130,9 @@ offline; it does not call a language model.
 
 * **KiCad** — GPL-3.0-or-later. Tariro Studio does not include, link or modify KiCad; it runs the
   user's installed KiCad as separate programs, which the GPL permits for any program.
+  On Linux the app installs it from Flathub, which distributes it (with its source); Omorfo does not
+  ship KiCad's files itself. Shipping KiCad inside Tariro's own installers, or from Omorfo's server, would
+  make Omorfo a distributor: its GPL-3 licence text and a source offer would then have to go with it.
 * **KiCad libraries** — CC-BY-SA 4.0 with an exception that designs (and the library elements
   copied into them) using the libraries may be used and licensed freely. Copying symbols and
   footprints into user projects is that intended use.
@@ -119,6 +143,19 @@ offline; it does not call a language model.
 * No new npm dependencies: three.js (MIT, already used) for 3D, fflate (MIT, already used) for zips.
 
 ## Tests
+
+* `packages/core/test/pcb-layout.test.ts` — the board editor's engine: geometry, reading boards (pads in board
+  coordinates, outline loops), turning and flipping parts (checked against KiCad's Python: 88 pads, 0.0 mm),
+  adding and editing tracks, vias (blind), zones, drawings, stackups; connectivity and the ratsnest; shorts; the
+  design rule check; the router (walkaround keeps the clearance, 45° postures, vias under a wall); the
+  autorouter (every connection, no errors); meanders and arc corners; Update from schematic; arranging parts;
+  and, when KiCad is installed, its demo boards (read and written back unchanged, and the same shorts and
+  unrouted connections as KiCad's own connectivity).
+* `packages/core/test/pcb-calc.test.ts` — the calculators against known values (1 A → 0.3 mm, 3 mm microstrip
+  over 1.6 mm FR-4 ≈ 50 Ω, Cohn's stripline where K(k) = K(k′), colour codes, E-series).
+* `packages/app/e2e/pcb.spec.ts` "board editor" — in Electron: open the LED template's board, route one
+  connection by hand, autoroute the rest, fill the ground plane with the engine, live check clean, flip and
+  undo, save, and the calculators.
 
 * `packages/core/test/pcb.test.ts` — parser, catalogue, design resolution, generation (layout,
   nets, links, determinism), library flattening, netlist review, report parsing, assistant.

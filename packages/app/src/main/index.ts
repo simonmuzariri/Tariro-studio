@@ -15,6 +15,7 @@ import { REAL_TELLO, TelloService } from './services/tello.js';
 import { CamLink } from './services/camlink.js';
 import { FakeTello } from './services/fake-tello.js';
 import { KicadService } from './services/kicad.js';
+import { EngineSetup } from './services/engine-setup.js';
 import { PcbError, PcbProjectService } from './services/pcb-projects.js';
 import { PcbStudio } from './services/pcb-studio.js';
 
@@ -132,6 +133,7 @@ async function createToolchain(): Promise<ToolchainService> {
 let projects: ProjectService;
 /** The PCB Designer: KiCad found on this computer, and the PCB projects it works on. */
 const kicad = new KicadService({ editor: (e) => emit('pcb:editor', e) });
+let engineSetup: EngineSetup;
 let pcb: PcbProjectService;
 let pcbStudio: PcbStudio;
 /** Errors from the PCB Designer as results the renderer shows; unexpected ones are logged too. */
@@ -472,6 +474,10 @@ const handlers: HandlerMap = {
     void kicad.libraries()?.allSymbols();
     return status;
   },
+  'pcb:engine-setup-state': () => engineSetup.status(),
+  'pcb:engine-setup': ({ models }) => engineSetup.start(models),
+  'pcb:engine-setup-cancel': () => engineSetup.cancel(),
+  'pcb:engine-install-flatpak': () => engineSetup.installFlatpak(),
   'pcb:list': () => pcb.list(),
   'pcb:recent': () => pcb.recent(),
   'pcb:create': ({ name, folder, template }) => pcbTry(() => pcb.create(name, folder, template)),
@@ -591,6 +597,10 @@ const handlers: HandlerMap = {
       return { text: symbolDefText(def) };
     }),
   'pcb:starter-part': (id, partId) => pcbTry(() => pcb.starterPart(id, partId)),
+  'pcb:board-read': (id) => pcbTry(() => pcb.readBoardText(id)),
+  'pcb:board-write': (id, text) => pcbTry(() => (pcb.writeBoardText(id, text), { ok: true as const })),
+  'pcb:lib-footprint': (id, libId) => pcbTry(() => pcb.libFootprint(id, libId)),
+  'pcb:fill-zones': (id, text) => pcbTry(() => pcb.fillZones(id, text)),
   'pcb:snapshots': (id) => {
     try {
       return pcb.snapshots(id);
@@ -728,6 +738,14 @@ app.whenReady().then(() => {
     log: (line) => emit('pcb:log', { line: line.slice(0, 2000) }),
   });
   pcbStudio = new PcbStudio(pcb, kicad, { resources: resourcesDir, userData: app.getPath('userData') }, (line) => emit('pcb:log', { line: line.slice(0, 2000) }));
+  // The PCB engine sets itself up (Linux: from Flatpak) so nobody has to install it separately. It
+  // starts by itself in the installed app, a few seconds after opening; in development and tests only
+  // with TARIRO_ENGINE_AUTOSETUP=1.
+  engineSetup = new EngineSetup(app.getPath('userData'), (s) => emit('pcb:engine-setup', s), (refresh) => {
+    const st = kicad.status(pcb.root, refresh);
+    return { ready: st.found && !st.problem && !!st.libraries.symbols && !!st.libraries.footprints, models: !!st.libraries.models };
+  });
+  if (app.isPackaged || process.env['TARIRO_ENGINE_AUTOSETUP'] === '1') setTimeout(() => engineSetup.autoStart(), 5000);
   // The app has its own menus and shortcuts; Electron's default menu would also bind Ctrl+R to
   // "reload", which is our Verify. macOS keeps the system menu for copy/paste and quit.
   if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
