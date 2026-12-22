@@ -58,7 +58,7 @@
 
 .brd-fp-picker { position: relative; flex: 1 1 260px; min-width: 200px; }
 .brd-fp-picker .sch-opt input { width: 100%; }
-.brd-fp-results { position: fixed; z-index: 30; width: 340px; max-height: 50vh; margin: 4px 0 0; padding: 4px; overflow: auto; border-radius: var(--r-lg); background: var(--surface-0); box-shadow: var(--shadow-2, var(--shadow-1)); list-style: none; }
+.brd-fp-results { position: fixed; z-index: 30; width: min(340px, calc(100vw - 24px)); max-height: 50vh; margin: 4px 0 0; padding: 4px; overflow: auto; border-radius: var(--r-lg); background: var(--surface-0); box-shadow: var(--shadow-2, var(--shadow-1)); list-style: none; }
 .brd-fp-results button { display: block; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text); font: 500 12px var(--font-mono); text-align: left; cursor: pointer; }
 .brd-fp-results button:hover { background: var(--surface-3); }
 .brd-fp-results small { display: block; color: var(--muted); font-family: var(--font-ui); }
@@ -67,8 +67,10 @@
 .brd-dialog h4 { margin: 0 0 8px; }
 .brd-dialog li { margin-bottom: 4px; }
 
-@media (max-width: 1100px) {
-  .brd-editor .sch-work { grid-template-columns: 48px minmax(0, 1fr); }
-}
 
 .brd-editor .sch-opt input[type='checkbox'] { width: auto; height: auto; }
+@container editor (max-width: 640px) { .brd-statusbar { gap: 10px; } .brd-statusbar > span:last-child { display: none; } }
+@media (pointer: coarse) {
+  .brd-tabs button, .brd-link, .brd-layer-name { min-height: 32px; }
+  .brd-layer-list li { min-height: 36px; }
+}

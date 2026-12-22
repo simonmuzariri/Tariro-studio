@@ -32,7 +32,7 @@
   flex-direction: column;
   gap: 8px;
   height: 100%;
-  min-height: 480px;
+  min-height: 0;
 }
 :root[data-theme='dark'] .sch-editor {
   --sch-desk: #0d0f13;
@@ -88,7 +88,7 @@
 
 .sch-canvas-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; }
 /* One fixed-height line, whatever the tool: the sheet below must never move under the pointer. */
-.sch-options { display: flex; flex: none; flex-wrap: nowrap; align-items: center; gap: 16px; height: 44px; padding: 0 12px; overflow: hidden; border-radius: var(--r-lg); background: var(--surface-0); box-shadow: inset 0 0 0 1px var(--border); font-size: var(--fs-sm); }
+.sch-options { display: flex; flex: none; flex-wrap: nowrap; align-items: center; gap: 16px; height: 44px; padding: 0 12px; overflow: auto hidden; scrollbar-width: none; border-radius: var(--r-lg); background: var(--surface-0); box-shadow: inset 0 0 0 1px var(--border); font-size: var(--fs-sm); }
 .sch-options > strong { flex: none; font-weight: 600; white-space: nowrap; }
 .sch-hint { flex: 1 1 0; min-width: 0; overflow: hidden; color: var(--muted); white-space: nowrap; text-overflow: ellipsis; }
 .sch-opt { display: flex; flex: none; align-items: center; gap: 8px; color: var(--muted); white-space: nowrap; }
@@ -233,14 +233,43 @@
 .sch-erc li small { display: block; margin-top: 2px; color: var(--muted); font-size: var(--fs-xs); }
 .sch-erc li p { margin: 4px 0 0; color: var(--text-2); font-size: var(--fs-xs); line-height: 16px; }
 
-@media (max-width: 1100px) {
-  .sch-work { grid-template-columns: 48px minmax(0, 1fr); }
-  .sch-inspector { grid-column: 1 / -1; max-height: 280px; }
+/* The editors fit the room they are given, not the window: a side panel or a small screen leaves less.
+   Narrow: the details go under the drawing. Short (a phone on its side): they stay beside it. */
+.sch-editor { container: editor / size; }
+@container editor (max-width: 860px) {
+  .sch-editor.sch-editor .sch-work { grid-template-columns: 48px minmax(0, 1fr); grid-template-rows: minmax(180px, 1fr) minmax(110px, 34%); }
+  .sch-work > .sch-inspector { grid-column: 1 / -1; min-height: 0; overflow-y: auto; border-radius: var(--r-lg); background: var(--surface-0); box-shadow: inset 0 0 0 1px var(--border); }
+  .sch-canvas { min-height: 0; }
 }
-@media (max-width: 640px) {
+@container editor (min-width: 480px) and (max-width: 940px) and (max-height: 420px) {
+  .sch-commands { flex-wrap: nowrap; min-height: 0; padding: 2px 6px; overflow-x: auto; scrollbar-width: none; }
+  .sch-commands > * { flex: none; }
+  .sch-commands .btn, .sch-commands .btn.small, .sch-zoom .btn.small { min-height: 34px; height: 34px; }
+  .sch-hint, .sch-coords { display: none; }
+  .sch-zoom { right: 4px; bottom: 4px; padding: 2px 2px 2px 8px; }
+  .sch-editor.sch-editor .sch-work { grid-template-columns: 44px minmax(0, 1fr) minmax(180px, 32%); grid-template-rows: minmax(0, 1fr); gap: 4px; }
+  .sch-work > .sch-inspector { grid-column: auto; }
+  .sch-canvas-col { gap: 4px; }
+  .sch-options { height: 38px; }
+  .sch-options .sch-opt :is(select, input:not([type='checkbox'])), .sch-zoom select { min-height: 0; height: 32px; }
+  .brd-editor .brd-statusbar { display: none; }
+}
+@container editor (max-width: 640px) {
+  .sch-commands { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .sch-commands > * { flex: none; }
+  .sch-grow, .sch-hint { display: none; }
+  .sch-options { gap: 10px; padding: 0 8px; }
   .sch-picker { width: calc(100% - 24px); }
-  .sch-hint { display: none; }
+  .sch-coords { display: none; }
+  .sch-gridtoggle input { width: 16px; height: 16px; }
+  .sch-zoom { right: 6px; bottom: 6px; padding-left: 6px; }
+  .sch-status-note { left: 8px; right: 8px; width: auto; transform: none; }
 }
+@container editor (max-width: 400px) {
+  .sch-gridtoggle, .sch-zoompct { display: none; }
+  .brd-editor .brd-statusbar { display: none; }
+}
+@media (pointer: coarse) { .sch-options .sch-opt :is(select, input:not([type='checkbox'])) { min-height: 0; height: 36px; } .sch-parts li button { min-height: 36px; align-items: center; } }
 @media (prefers-reduced-motion: reduce) {
   .sch-focus { animation: none; }
 }

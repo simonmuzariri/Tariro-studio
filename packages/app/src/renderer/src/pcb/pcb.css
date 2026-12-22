@@ -384,7 +384,9 @@
 .pcb-wizard { margin-bottom: 24px; }
 .pcb-wizard .pcb-fab { margin-bottom: 16px; }
 .pcb-steps { display: flex; flex-direction: column; gap: 8px; margin: 0 0 16px; padding: 16px 24px; list-style: none; border-radius: var(--r-lg); background: var(--surface-0); box-shadow: inset 0 0 0 1px var(--border); font-size: var(--fs-md); }
-.pcb-steps li { display: flex; align-items: center; gap: 10px; color: var(--muted); }
+.pcb-steps[role='status'] li { display: flex; align-items: center; gap: 10px; color: var(--muted); }
+.pcb-steps:not([role]) { display: block; padding-left: 40px; list-style: decimal; }
+.pcb-steps:not([role]) li { margin: 6px 0; color: var(--text-2); }
 .pcb-steps li.done { color: var(--text-2); }
 .pcb-steps li.done .icon { color: var(--go); }
 .pcb-steps li.now { color: var(--text); font-weight: 600; }
@@ -416,3 +418,46 @@
 .pcb-engine-setup { display: flex; flex: 1; flex-direction: column; gap: 6px; }
 .pcb-engine-setup progress { width: 100%; height: 8px; accent-color: var(--brand); }
 .pcb-engine-setup small { color: var(--text-2); }
+
+/* ───────── every device ───────── */
+.pcb-side-shade { display: none; }
+@media (max-width: 1100px) {
+  .pcb-body, .pcb-body.no-side { position: relative; grid-template-columns: 56px minmax(0, 1fr); }
+  .pcb-side { position: absolute; z-index: 4; top: 0; bottom: 0; left: 56px; width: min(300px, calc(100% - 56px)); box-shadow: var(--shadow-2); }
+  .pcb-side-shade { display: block; position: absolute; z-index: 3; inset: 0 0 0 56px; border: 0; background: #1c233340; cursor: pointer; }
+}
+@media (max-width: 900px), (max-height: 500px) and (pointer: coarse) {
+  .modal.pcb-panel { width: 100%; height: 100%; border-radius: 0; }
+  .pcb-head, .ai-head.pcb-head { padding: 4px 8px 4px 12px; }
+  .pcb-head h2 { font-size: var(--fs-lg); }
+  .pcb-head > .btn { translate: none; }
+  .pcb-head { grid-template-columns: minmax(0, 1fr) auto; }
+  .pcb-content.canvas { padding: 6px; }
+  .pcb-tabs { padding: 0 6px; scrollbar-width: none; }
+  .pcb-tabs button { flex: none; height: 40px; }
+}
+/* A phone held upright: the panel buttons go in a row above the tabs. */
+@media (max-width: 640px) {
+  .pcb-body, .pcb-body.no-side { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .pcb-rail { flex-direction: row; padding: 4px 8px; border-right: 0; }
+  .pcb-rail button { flex: 1; flex-direction: row; justify-content: center; gap: 6px; width: auto; min-height: 40px; padding: 0 8px; font-size: var(--fs-sm); }
+  .pcb-side { top: 49px; left: 0; width: 100%; }
+  .pcb-side-shade { inset: 49px 0 0; }
+}
+/* A phone on its side: every row of height goes to the work. */
+@media (max-height: 500px) and (pointer: coarse) {
+  .pcb-status { display: none; }
+  /* The title gives its row to the tabs; only Close stays, at their end. */
+  .pcb-head, .ai-head.pcb-head { position: absolute; z-index: 5; top: var(--sat); right: 0; display: block; padding: 0; border: 0; }
+  .pcb-head h2 { display: none; }
+  .pcb-head > .btn { position: static; background: var(--surface-1); }
+  .modal.pcb-panel { position: relative; }
+  .pcb-tabs { padding-right: 48px; }
+  .pcb-head h2 .pcb-app-icon { width: 22px; height: 22px; }
+  .pcb-rail button { padding: 6px 0 4px; }
+}
+@media (pointer: coarse) {
+  .pcb-link { min-height: 36px; }
+  .pcb-status-path { min-height: 28px; }
+  .pcb-content.canvas .pcb-stage { min-height: 0; }
+}

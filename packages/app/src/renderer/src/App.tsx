@@ -583,7 +583,13 @@ export function App() {
         </div>
       </header>
       {moreOpen && <div className="sheet-backdrop" onClick={() => setMoreOpen(false)} aria-hidden="true" />}
-      <div className={`toolbar${moreOpen ? ' open' : ''}`} role="toolbar" aria-label="Project">
+      <div
+        className={`toolbar${moreOpen ? ' open' : ''}`}
+        role="toolbar"
+        aria-label="Project"
+        // On a phone this is the menu sheet: opening a tool from it puts it away.
+        onClick={(e) => (e.target as HTMLElement).closest('.bench-toggle') && setMoreOpen(false)}
+      >
         <button type="button" className="btn tb-btn home-btn" onClick={() => setHomeOpen(true)} data-tip="Home: choose Blocks, C++, Python or Drones" aria-label="Home" data-testid="home-button">
           <Home className="icon" aria-hidden="true" />
         </button>

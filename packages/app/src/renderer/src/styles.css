@@ -392,7 +392,9 @@ button, input, select { font-family: inherit; }
 .dock-tools { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; margin-left: auto; padding-left: var(--s1); }
 .dock-body { min-height: 0; min-width: 0; overflow: hidden; display: flex; flex-direction: column; animation: fade-in var(--t-med); }
 @container (max-width: 560px) { .badge { font-size: 0; gap: 0; padding: 0 6px; } .pane-hint > span { display: none; } }
-@container (max-width: 400px) { .dock-tab { padding: 0 6px; } .dock-tab .icon { display: none; } }
+@container (max-width: 400px) { .dock-tab.active .icon { display: none; } }
+@container (max-width: 330px) { .dock-tools .badge { display: none; } }
+.dock-tab { min-width: 34px; justify-content: center; flex: 0 0 auto; }
 .empty { display: flex; align-items: center; gap: var(--s2); margin: 0; padding: var(--s3) var(--s4); color: var(--muted); font-size: var(--fs-sm); font-weight: 600; }
 .empty .icon { color: var(--ok); }
 .problems { list-style: none; margin: 0; padding: var(--s2); display: grid; gap: 2px; overflow: auto; font-size: var(--fs-sm); align-content: start; }
@@ -702,10 +704,10 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 
 /* ───────────── Python environment (Phase 3c) ───────────── */
 .editor.python-mode { grid-template-columns: minmax(0, 1fr); }
-.python-ws { display: grid; grid-template-rows: auto minmax(0, 1fr) minmax(140px, 32%); min-height: 0; min-width: 0; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface-0); overflow: hidden; }
+.python-ws { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) minmax(140px, 32%); min-height: 0; min-width: 0; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface-0); overflow: hidden; }
 .python-bar { display: flex; align-items: center; gap: var(--s3); padding: var(--s2) var(--s3); border-bottom: 1px solid var(--border); background: var(--surface-1); }
 .python-bar .spacer, .python-console-head .spacer { flex: 1; }
-.python-status { display: inline-flex; align-items: center; gap: var(--s2); color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.python-status { min-width: 0; display: inline-flex; align-items: center; gap: var(--s2); color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .python-status .bad { color: var(--danger, #ff5c5c); font-weight: 600; }
 .python-editor { min-height: 0; min-width: 0; }
 .python-console { display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; border-top: 1px solid var(--border); background: var(--surface-1); }
@@ -2058,3 +2060,28 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 
 /* A picture used in place of a line icon (the PCB Designer's own icon). */
 .icon.app-icon { width: 20px; height: 20px; border-radius: 5px; object-fit: contain; }
+
+/* ───────── Fits every device: checked by scripts/responsive-sweep.mjs ───────── */
+@media (max-width: 900px), (max-height: 500px) and (pointer: coarse) {
+  .python-bar { gap: 8px; padding: 6px 8px; }
+  .python-bar .spacer { display: none; }
+  .python-status { flex: 1 1 0; }
+  .python-bar .picker { flex: 0 1 auto; min-width: 0; }
+  .dock { grid-template-rows: 46px minmax(0, 1fr); }
+  .code-column.dock-collapsed { grid-template-rows: minmax(0, 1fr) var(--gap) 46px; }
+}
+@media (pointer: coarse) {
+  :root { --statusbar-h: 34px; }
+  .segmented { height: 44px; }
+  .toolbar .segmented, .segmented.small { height: 40px; }
+  .dock-tab { min-width: 40px; }
+  .cs-sprite button, .cs-backdrop button { min-width: 28px; min-height: 28px; }
+  .bench-swatches-row { gap: 6px; }
+  .bench-swatches-row .bench-swatch { width: 28px; height: 28px; border: 6px solid transparent; background-clip: padding-box; box-shadow: none; }
+  .vision-colours button { min-height: 32px; }
+}
+/* A phone on its side has no height for a column of block controls: they go in a row at the top. */
+@media (max-height: 500px) and (pointer: coarse) {
+  .ws-controls { flex-direction: row; top: 8px; bottom: auto; right: 22px; }
+  .ws-controls .tb-sep { width: 1px; height: 20px; margin: 0 4px; }
+}

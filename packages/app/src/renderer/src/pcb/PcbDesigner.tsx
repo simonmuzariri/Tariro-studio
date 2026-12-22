@@ -61,6 +61,9 @@ type Tab = 'overview' | 'schematic' | 'board' | '3d' | 'rules' | 'checks' | 'exp
 /** What the side panel shows (the rail on the far left switches it). */
 type Side = 'projects' | 'parts' | 'history';
 
+/** The side panel lies over the work on narrow windows (pcb.css uses the same width). */
+const sideOverlays = () => window.matchMedia('(max-width: 1100px)').matches;
+
 /** The tabs that have a picture of their own. */
 const TAB_ICON: Partial<Record<Tab, string>> = { schematic: schematicIcon, board: pcbIcon, assistant: assistantIcon };
 
@@ -105,7 +108,9 @@ export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose:
   const [recent, setRecent] = useState<PcbProjectInfo[]>([]);
   const [current, setCurrent] = useState<PcbProjectInfo | null>(null);
   const [tab, setTab] = useState<Tab>('overview');
-  const [side, setSide] = useState<Side | null>('projects');
+  // Where there is no room for it beside the work, the side panel opens over it: closed until asked for.
+  const [side, setSide] = useState<Side | null>(() => (sideOverlays() ? null : 'projects'));
+  const doneWithSide = () => sideOverlays() && setSide(null);
   const [message, setMessage] = useState<{ kind: 'error' | 'ok' | 'info' | 'warn'; text: string } | null>(null);
   const [editors, setEditors] = useState<Set<string>>(new Set());
   /** Bumped when KiCad saves the open project's files, so the previews redraw. */
@@ -235,14 +240,19 @@ export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose:
               </button>
             ))}
           </nav>
+          {side && <button type="button" className="pcb-side-shade" onClick={() => setSide(null)} aria-label="Close the panel" tabIndex={-1} />}
           {side && (
             <aside className="pcb-side" aria-label={side}>
               {side === 'projects' && (
                 <Explorer
                   list={list}
                   current={current}
-                  onOpen={(id) => void openProject(id)}
+                  onOpen={(id) => {
+                    doneWithSide();
+                    void openProject(id);
+                  }}
                   onNew={() => {
+                    doneWithSide();
                     setCurrent(null);
                     setTab('overview');
                   }}
@@ -258,6 +268,7 @@ export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose:
                   onPlace={
                     current
                       ? (r) => {
+                          doneWithSide();
                           setTab('schematic');
                           setPlaceRequest(r);
                         }
@@ -534,6 +545,14 @@ function KicadMissing({ status, onRefresh }: { status: KicadStatus | null; onRef
       </Note>
     );
   }
+  // A phone, a tablet or a browser: the engine cannot be installed here, so nothing asks for it.
+  if (!status.root)
+    return (
+      <Note kind="info">
+        <strong>On this device: the Assistant and the calculators</strong>
+        <p>Drawing schematics and boards, 3D, checks and manufacturing files are in Tariro Studio on a computer. A design the Assistant makes here downloads as a project you can open there.</p>
+      </Note>
+    );
   if (setup?.phase === 'installing') return <EngineProgress setup={setup} what="PCB engine" />;
   if (setup && setup.phase !== 'manual') {
     return (
@@ -722,8 +741,8 @@ function Dashboard(props: {
         <h3>From idea to board</h3>
         <ol className="pcb-steps">
           <li>Create a project, or ask the Assistant to design one, and open the <strong>schematic editor</strong> to draw and edit the circuit.</li>
-          <li>In the PCB editor use <strong>Update PCB from Schematic</strong> (F8), place the parts, route tracks (X) and add vias (V).</li>
-          <li>Save in the editor: the previews here update by themselves. Inspect the board in <strong>3D</strong>.</li>
+          <li>In <strong>PCB layout</strong> press <strong>Update from schematic</strong>, place the parts, route tracks (X) and add vias (V).</li>
+          <li>Look at the board in <strong>3D view</strong>: it follows what you saved.</li>
           <li>Run <strong>ERC and DRC</strong> in Checks until there are no errors, then make the <strong>fabrication files</strong> in Export.</li>
         </ol>
       </section>

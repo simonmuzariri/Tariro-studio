@@ -1,7 +1,7 @@
 # Session reference: where Tariro Studio stands
 
 A handover for the next working session: what was built, what was decided, how the project
-runs, and what is still open. It is a summary of the work up to 21 December 2026 (last: section 19). For the
+runs, and what is still open. It is a summary of the work up to 21 December 2026 (last: section 20). For the
 details, read the commits and the documents it points to.
 
 To pick up from here, start a new session with: "Read docs/SESSION_REFERENCE.md and carry on."
@@ -842,3 +842,20 @@ what is built, partial and planned. The status of every item is in `docs/EDA_FEA
 - **Still open** (in order): a Gerber/drill viewer; SPICE (ngspice as a separate program); differential pairs
   and push-and-shove in the in-app router; in-app footprint and symbol editors; panelization, assembly
   drawings, supplier data; one Electron test running the whole acceptance sequence; new installers.
+
+## 20. Every screen on every device, and a new Android build (22 December 2026)
+
+- **`scripts/responsive-sweep.mjs`** opens 25 screens of the web/Android app at nine sizes (320x568 to 1920x1080,
+  phones upright and sideways, tablets, laptop, desktop) in Chrome and fails on page overflow, controls cut off
+  where they cannot be scrolled to, too little drawing area, and page errors; it lists touch buttons under 28 px.
+  Needs `build:web` and a built core. The PCB editors get a stand-in for the engine. Arguments: folder, devices,
+  screens. Run the desktop size in batches of screens here: software 3D runs Chrome out of memory.
+- **Fixed:** the PCB Designer on phones (its side panel covered everything; it now opens over the work under
+  1100 px and closes after a choice), the board and schematic editors fit their own width (container queries in
+  `schematic.css`: details under the drawing, or beside it on a phone held sideways), calculators as a swipe row,
+  the Python bar and console, the icons of the closed dock tabs (blank on phones), block undo/zoom on a phone held
+  sideways, the menu sheet closing when a tool opens, touch sizes, the "From idea to board" list. Phones and
+  browsers no longer suggest installing the PCB engine.
+- **APK:** debug build, in `~/Downloads/Tariro-Studio-0.1.0-debug.apk`. Not installed on a real phone or tablet.
+- **Limits:** on Android and the web the PCB Designer has only the Assistant and calculators. The board editor has
+  no pinch zoom or two-finger pan yet (touch laptops: use its zoom buttons). The Linux installers were built before this.
