@@ -1,0 +1,83 @@
+name: Deploy Tariro Studio
+
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+
+      - name: Build the server, the web app and the website
+        run: |
+          npm run build -w @tariro-studio/core
+          npm run build -w @tariro-studio/extensions
+          npm run build -w @tariro-studio/server
+          npm run build:web -w @tariro-studio/app
+          npm run build:site
+
+      - name: Collect what the server runs
+        run: |
+          mkdir -p release/deploy
+          cp package.json package-lock.json release/
+          for p in core extensions server app site; do
+            mkdir -p release/packages/$p
+            cp packages/$p/package.json release/packages/$p/
+          done
+          cp -r packages/core/dist release/packages/core/dist
+          cp -r packages/server/dist release/packages/server/dist
+          cp -r packages/site/dist release/packages/site/dist
+          mkdir -p release/packages/app/out
+          cp -r packages/app/out/web release/packages/app/out/web
+          cp deploy/ecosystem.config.cjs release/deploy/
+
+      - name: Configure SSH key
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.SERVER_SSH_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H ${{ secrets.SERVER_HOST }} >> ~/.ssh/known_hosts
+
+      - name: Sync files to the server
+        run: |
+          rsync -az --delete \
+            -e "ssh -i ~/.ssh/deploy_key" \
+            --exclude='node_modules' \
+            release/ ${{ secrets.SERVER_USER }}@${{ secrets.SERVER_HOST }}:/opt/tariro-studio/
+
+      - name: Install production dependencies and restart PM2
+        run: |
+          ssh -i ~/.ssh/deploy_key ${{ secrets.SERVER_USER }}@${{ secrets.SERVER_HOST }} << 'EOF'
+            set -euo pipefail
+            cd /opt/tariro-studio
+            npm ci --omit=dev --ignore-scripts -w @tariro-studio/server
+            pm2 startOrReload deploy/ecosystem.config.cjs --update-env
+            pm2 save
+            for i in $(seq 1 30); do
+              curl -fsS http://127.0.0.1:8787/api/health && exit 0
+              sleep 1
+            done
+            pm2 logs tariro-server --lines 50 --nostream
+            exit 1
+          EOF
