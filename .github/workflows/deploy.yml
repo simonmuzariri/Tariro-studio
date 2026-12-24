@@ -75,7 +75,7 @@ jobs:
             pm2 startOrReload deploy/ecosystem.config.cjs --update-env
             pm2 save
             for i in $(seq 1 30); do
-              curl -fsS http://127.0.0.1:8787/api/health && exit 0
+              curl -fs http://127.0.0.1:8787/api/health && exit 0
               sleep 1
             done
             pm2 logs tariro-server --lines 50 --nostream
