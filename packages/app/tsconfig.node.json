@@ -1,0 +1,38 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": [
+      "node"
+    ],
+    "noEmit": true,
+    "emitDeclarationOnly": false,
+    "tsBuildInfoFile": "../../node_modules/.cache/tsc/app-node.tsbuildinfo"
+  },
+  // Run directly by Node (with type stripping, .ts imports) for the OpenCV tests, not compiled.
+  "exclude": ["test/fixtures/vision-run.ts", "test/fixtures/yolo-run.ts"],
+  "include": [
+    "src/main",
+    "src/preload",
+    "electron.vite.config.ts",
+    "vite.shared.ts",
+    "vite.web.config.ts",
+    "playwright.config.ts",
+    "e2e",
+    "test",
+    "../core/test/fixtures/qr-encode.ts",
+    "src/renderer/src/hardware/plot.ts",
+    "src/renderer/src/vision/pipeline.ts",
+    "src/renderer/src/vision/loadOpenCv.ts",
+    "src/renderer/src/vision/yolo.ts",
+    "src/renderer/src/i18n",
+    "src/renderer/src/bench/fasten.ts"
+  ],
+  "references": [
+    {
+      "path": "../core"
+    },
+    {
+      "path": "../extensions"
+    }
+  ]
+}

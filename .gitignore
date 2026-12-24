@@ -1,0 +1,22 @@
+node_modules/
+dist/
+out/
+release/
+*.tsbuildinfo
+test-results/
+playwright-report/
+.DS_Store
+
+# arduino-cli binaries are fetched/bundled at packaging time, not committed
+resources/arduino-cli/
+resources/arduino-data/
+resources/arduino-data-win32-x64/
+resources/toolchain-win32-x64.json
+resources/arduino-libraries/
+resources/toolchain.json
+
+# Local Claude Code settings and test logins (this computer only)
+.claude/
+
+# Freerouting (autorouter, GPL-3) is fetched by scripts/fetch-freerouting.mjs, not committed
+resources/freerouting/

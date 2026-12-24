@@ -1,0 +1,68 @@
+[
+  {
+    "id": "tariro",
+    "name": "Tariro Robotics (Malkon SMRS)",
+    "languages": [
+      "arduino"
+    ],
+    "fqbn": "arduino:avr:uno"
+  },
+  {
+    "id": "malkon-one",
+    "name": "Malkon One",
+    "languages": [
+      "arduino"
+    ],
+    "fqbn": "arduino:avr:uno"
+  },
+  {
+    "id": "malkon-esp32s3",
+    "name": "Malkon ESP32 (ESP32-S3)",
+    "languages": [
+      "arduino",
+      "micropython"
+    ],
+    "fqbn": "esp32:esp32:esp32s3"
+  },
+  {
+    "id": "arduino-uno",
+    "name": "Arduino Uno",
+    "languages": [
+      "arduino"
+    ],
+    "fqbn": "arduino:avr:uno"
+  },
+  {
+    "id": "arduino-nano",
+    "name": "Arduino Nano",
+    "languages": [
+      "arduino"
+    ],
+    "fqbn": "arduino:avr:nano:cpu=atmega328"
+  },
+  {
+    "id": "arduino-mega",
+    "name": "Arduino Mega 2560",
+    "languages": [
+      "arduino"
+    ],
+    "fqbn": "arduino:avr:mega:cpu=atmega2560"
+  },
+  {
+    "id": "esp32-s3-devkitc",
+    "name": "ESP32-S3-DevKitC-1",
+    "languages": [
+      "arduino",
+      "micropython"
+    ],
+    "fqbn": "esp32:esp32:esp32s3"
+  },
+  {
+    "id": "pico",
+    "name": "Raspberry Pi Pico (RP2040)",
+    "languages": [
+      "micropython"
+    ],
+    "fqbn": "rp2040:rp2040:rpipico"
+  }
+]

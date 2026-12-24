@@ -1,0 +1,99 @@
+appId: zw.co.omorfotech.tariro-studio
+productName: Tariro Studio
+executableName: tariro-studio
+copyright: Copyright © 2026 Omorfo Tech Labs
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**
+  # The web build (out/web) is for the Android app and browsers; the desktop app never loads it.
+  - '!out/web{,/**/*}'
+  - package.json
+  # serialport ships ready-made builds for every platform (N-API, prebuilds/); a local build/ from
+  # an earlier rebuild is for one OS only and would be loaded first.
+  - '!**/node_modules/@serialport/bindings-cpp/build{,/**/*}'
+asar: true
+# No native rebuild: serialport's prebuilds already match Electron (N-API), on every platform, and
+# node-gyp cannot cross-compile (the Windows installer is built on Linux).
+npmRebuild: false
+# The offline Arduino toolchain (cli-path.ts finds it under process.resourcesPath): arduino-cli for
+# the platform, the AVR core with that platform's tools, and the libraries the blocks use. Linux
+# and macOS take the bundle made on them (scripts/bundle-toolchain.mjs); Windows takes the one made
+# by scripts/bundle-toolchain-windows.mjs. arduino-cli's own install id (inventory.yaml) is left
+# out, so every copy makes its own.
+# Hardened Electron fuses (IDE_DESIGN.md §11) — contrast with REA evidence ev_33815109 for PictoBlox.
+electronFuses:
+  runAsNode: false
+  enableCookieEncryption: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: false
+fileAssociations:
+  - ext: tsp
+    name: Tariro Studio Project
+    description: Tariro Studio Project
+    mimeType: application/x-tariro-studio-project
+# D4: Windows and Linux are equal-priority targets.
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  # Setting the .exe's icon and version details runs rcedit, which needs Wine on Linux. Built on
+  # Windows (or with Wine) this can be true.
+  signAndEditExecutable: false
+  extraResources:
+    - from: ../../resources/arduino-cli/win32-x64
+      to: arduino-cli/win32-x64
+      filter: ['**/*', '!.from']
+    - from: ../../resources/arduino-data-win32-x64
+      to: arduino-data
+    - from: ../../resources/arduino-libraries
+      to: arduino-libraries
+    - from: ../../resources/toolchain-win32-x64.json
+      to: toolchain.json
+nsis:
+  artifactName: Tariro-Studio-Setup-${version}-${arch}.${ext}
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  perMachine: false
+linux:
+  target: [deb, AppImage]
+  category: Education
+  maintainer: Omorfo Tech Labs
+  synopsis: Visual programming for the Tariro robot and Arduino-type boards
+  syncDesktopName: true
+  extraResources:
+    - from: ../../resources/arduino-cli/${platform}-${arch}
+      to: arduino-cli/${platform}-${arch}
+      filter: ['**/*', '!.from']
+    - from: ../../resources/arduino-data
+      to: arduino-data
+      filter: ['**/*', '!inventory.yaml']
+    - from: ../../resources/arduino-libraries
+      to: arduino-libraries
+    - from: ../../resources/toolchain.json
+      to: toolchain.json
+deb:
+  artifactName: tariro-studio_${version}_${arch}.${ext}
+  # electron-builder's own list, plus Flatpak: the app installs the PCB engine (KiCad) from Flatpak by
+  # itself after it first opens (main/services/engine-setup.ts), so nobody installs it by hand.
+  depends: [libgtk-3-0, libnotify4, libnss3, libxss1, libxtst6, xdg-utils, libatspi2.0-0, libuuid1, libsecret-1-0, flatpak]
+appImage:
+  artifactName: Tariro-Studio-${version}-${arch}.${ext}
+mac:
+  target: [dmg]
+  category: public.app-category.education
+  extraResources:
+    - from: ../../resources/arduino-cli/${platform}-${arch}
+      to: arduino-cli/${platform}-${arch}
+      filter: ['**/*', '!.from']
+    - from: ../../resources/arduino-data
+      to: arduino-data
+      filter: ['**/*', '!inventory.yaml']
+    - from: ../../resources/arduino-libraries
+      to: arduino-libraries
+    - from: ../../resources/toolchain.json
+      to: toolchain.json

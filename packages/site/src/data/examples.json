@@ -1,0 +1,508 @@
+[
+  {
+    "name": "blink",
+    "title": "Blink an LED",
+    "description": "Turn the LED on pin 13 on and off every second.",
+    "kit": "Starter",
+    "boards": [
+      "malkon-one",
+      "tariro",
+      "arduino-uno",
+      "arduino-nano",
+      "arduino-mega"
+    ]
+  },
+  {
+    "name": "tariro-motors",
+    "title": "Drive forward and back",
+    "description": "Run both motors forward, stop, reverse and stop again, in a loop.",
+    "kit": "Robotics",
+    "boards": [
+      "tariro"
+    ]
+  },
+  {
+    "name": "night-light",
+    "title": "Night light",
+    "description": "Read a light sensor on A0, dim an LED with PWM, and report the level over Serial.",
+    "kit": "Starter",
+    "boards": [
+      "malkon-one",
+      "tariro",
+      "arduino-uno",
+      "arduino-mega"
+    ]
+  },
+  {
+    "name": "traffic-light",
+    "title": "Traffic light",
+    "description": "The traffic light module runs like a real one: green for 3 seconds, yellow for 1, red for 3, then red and yellow together before green again.",
+    "kit": "Starter",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "pedestrian-crossing",
+    "title": "Pedestrian crossing",
+    "description": "Press the button: the light turns red and the 7-segment display counts down with beeps.",
+    "kit": "Starter",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "sensor-report",
+    "title": "Sensor report",
+    "description": "Reads every Starter-kit sensor and prints the values to the Serial Monitor twice a second.",
+    "kit": "Starter",
+    "boards": [
+      "malkon-one",
+      "tariro"
+    ]
+  },
+  {
+    "name": "soil-moisture",
+    "title": "Soil moisture monitor",
+    "description": "Shows how wet the soil is on the LCD, and lights the traffic light: red when the plant needs water, yellow when it is getting dry, green when it is moist.",
+    "kit": "Starter",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "weather-station",
+    "title": "Weather station",
+    "description": "Shows temperature and humidity from a DHT11 on the 16×2 LCD.",
+    "kit": "Starter",
+    "boards": [
+      "malkon-one",
+      "malkon-esp32s3"
+    ]
+  },
+  {
+    "name": "obstacle-avoider",
+    "title": "Obstacle-avoiding robot",
+    "description": "Drives forward; when something is closer than 20 cm it stops, looks left and right with the servo, backs up and turns.",
+    "kit": "Robotics",
+    "boards": [
+      "tariro"
+    ]
+  },
+  {
+    "name": "colour-sorter",
+    "title": "Colour sorter",
+    "description": "The robotic arm servo points left for red objects and right for everything else.",
+    "kit": "Robotics",
+    "boards": [
+      "tariro",
+      "malkon-one"
+    ]
+  },
+  {
+    "name": "tilt-alarm",
+    "title": "Tilt alarm",
+    "description": "The RGB LED is green while the robot is level; tilt it and the LED turns red and the buzzer sounds.",
+    "kit": "Robotics",
+    "boards": [
+      "tariro",
+      "malkon-one"
+    ]
+  },
+  {
+    "name": "bluetooth-car",
+    "title": "Bluetooth remote car",
+    "description": "Send F, B, L, R or S from a phone Bluetooth terminal app to drive the robot.",
+    "kit": "Robotics",
+    "boards": [
+      "tariro"
+    ]
+  },
+  {
+    "name": "smart-garden",
+    "title": "Smart garden",
+    "description": "Waters the plant when the soil is dry, beeps when someone walks past, and shows the soil level on the OLED.",
+    "kit": "IoT",
+    "boards": [
+      "malkon-esp32s3",
+      "malkon-one"
+    ]
+  },
+  {
+    "name": "wifi-hello",
+    "title": "Wi-Fi hello",
+    "description": "Connects to Wi-Fi, prints the board’s IP address and fetches a web page every 10 seconds.",
+    "kit": "IoT",
+    "boards": [
+      "malkon-esp32s3"
+    ]
+  },
+  {
+    "name": "encoder-speed",
+    "title": "Measure wheel rotation and speed",
+    "description": "Runs the left motor and prints how far the wheel has turned and how fast, ten times a second.",
+    "kit": "Robotics",
+    "boards": [
+      "tariro"
+    ]
+  },
+  {
+    "name": "encoder-distance",
+    "title": "Drive exactly 50 cm",
+    "description": "Uses the wheel encoder to measure the distance travelled and stops the robot after 50 cm.",
+    "kit": "Robotics",
+    "boards": [
+      "tariro"
+    ]
+  },
+  {
+    "name": "encoder-straight-line",
+    "title": "Drive in a straight line",
+    "description": "Compares the left and right wheel encoders and slows whichever wheel is ahead, so the robot does not drift.",
+    "kit": "Robotics",
+    "boards": [
+      "tariro"
+    ]
+  },
+  {
+    "name": "encoder-pid-speed",
+    "title": "Hold a motor speed with PID",
+    "description": "Closed-loop control: a PID controller adjusts the motor power to hold 120 RPM, even when the wheel is loaded. For advanced learners.",
+    "kit": "Robotics",
+    "boards": [
+      "arduino-uno",
+      "arduino-mega",
+      "malkon-esp32s3"
+    ]
+  },
+  {
+    "name": "motor-driver-drive",
+    "title": "Two-wheel robot with a motor driver",
+    "description": "Drives two DC motors through an L298N: forward, spin, backward, then brake.",
+    "kit": "Robotics",
+    "boards": [
+      "arduino-uno",
+      "malkon-one",
+      "arduino-nano",
+      "arduino-mega",
+      "malkon-esp32s3"
+    ]
+  },
+  {
+    "name": "stepper-turn",
+    "title": "Turn a stepper motor precisely",
+    "description": "Sets the speed and acceleration, turns a quarter turn each way, then returns to the start position.",
+    "kit": "Robotics",
+    "boards": [
+      "arduino-uno",
+      "arduino-mega",
+      "malkon-esp32s3"
+    ]
+  },
+  {
+    "name": "arm-pick-and-place",
+    "title": "Robotic arm: pick and place",
+    "description": "A five-servo arm picks an object up on the left and puts it down on the right, then goes home. Adjust the angles to suit your arm.",
+    "kit": "Robotics",
+    "boards": [
+      "arduino-uno",
+      "arduino-mega",
+      "malkon-esp32s3"
+    ]
+  },
+  {
+    "name": "arm-pca9685",
+    "title": "Servo Mini Arm on a PCA9685",
+    "description": "A Malkon One drives the four-servo Mini Arm through a PCA9685 servo driver (channels 0 to 3, over I²C on A4 and A5), with a 4 × AA battery pack wired to its V+ screw terminal. It picks up the orange block on the left, puts it down on the right, then carries it back.",
+    "kit": "Robotics",
+    "boards": [
+      "malkon-one",
+      "arduino-uno",
+      "arduino-mega",
+      "malkon-esp32s3"
+    ]
+  },
+  {
+    "name": "autonomy-square",
+    "title": "Drive a square, then stop at a wall",
+    "description": "Uses the wheel encoders to drive 40 cm and turn 90° four times, then drives on until the ultrasonic sensor sees a wall.",
+    "kit": "Robotics",
+    "boards": [
+      "tariro"
+    ]
+  },
+  {
+    "name": "autonomy-hold-speed",
+    "title": "Hold a steady speed",
+    "description": "Each wheel measures its own speed with its encoder and adjusts its motor (PI control), so both wheels keep 60 RPM on carpet, on a slope or with a weaker motor.",
+    "kit": "Robotics",
+    "boards": [
+      "tariro"
+    ]
+  },
+  {
+    "name": "autonomy-line-follower",
+    "title": "Follow a black line",
+    "description": "Two line sensors either side of a dark line: the robot steers back onto it, and searches the way it last saw it.",
+    "kit": "Robotics",
+    "boards": [
+      "tariro"
+    ]
+  },
+  {
+    "name": "ml-wall-car",
+    "title": "Machine learning car: avoid walls",
+    "description": "Two sensors at the front (A0, A1). In Machine learning (the ML button), record what \"clear\", \"wall left\" and \"wall right\" read like and train; the Tariro robot then steers away from walls on its own.",
+    "kit": "Robotics",
+    "boards": [
+      "tariro"
+    ]
+  },
+  {
+    "name": "vision-ball-chaser",
+    "title": "Tariro Vision: chase a red ball",
+    "description": "OpenCV finds a red ball in the camera picture (or a phone on the robot) and the Tariro robot steers towards it, stopping when it is close (Stage mode).",
+    "kit": "Robotics",
+    "boards": [
+      "tariro"
+    ]
+  },
+  {
+    "name": "ai-steer-car",
+    "title": "AI object car: show it which way",
+    "description": "Teach the camera AI four objects or cards (Go, Left, Right, Stop); the Tariro robot drives the way the object it sees says (Stage mode).",
+    "kit": "Robotics",
+    "boards": [
+      "tariro"
+    ]
+  },
+  {
+    "name": "ai-traffic-light-car",
+    "title": "AI traffic-light car",
+    "description": "Teach the AI a green and a red card; the Tariro robot drives on green and stops on red (Stage mode).",
+    "kit": "Robotics",
+    "boards": [
+      "tariro"
+    ]
+  },
+  {
+    "name": "ai-colour-follow-car",
+    "title": "AI colour-following car",
+    "description": "The Tariro robot drives towards a red card and stops when it is close (Stage mode, camera on the robot looking forward). No training needed.",
+    "kit": "Robotics",
+    "boards": [
+      "tariro"
+    ]
+  },
+  {
+    "name": "smart-square",
+    "title": "Smart car: drive a perfect square",
+    "description": "Four sides of 30 cm and four right turns. \"My robot has wheel encoders\" makes every move measure both wheels and keep them level, so the square closes even if one motor is weaker. Try it with \"has no\" to see the difference.",
+    "kit": "Robotics",
+    "boards": [
+      "tariro"
+    ]
+  },
+  {
+    "name": "smart-there-and-back",
+    "title": "Smart car: there and back again",
+    "description": "Drives 40 cm, turns round (180 degrees) and drives back to where it started. The wheel encoders measure the distance and the turn.",
+    "kit": "Robotics",
+    "boards": [
+      "tariro"
+    ]
+  },
+  {
+    "name": "smart-park",
+    "title": "Smart car: park 10 cm from the wall",
+    "description": "The ultrasonic sensor measures how far the wall is; the wheel encoders then drive exactly that distance minus 10 cm, in a straight line. Sensors working together, as on a real self-parking car.",
+    "kit": "Robotics",
+    "boards": [
+      "tariro"
+    ]
+  },
+  {
+    "name": "smart-explorer",
+    "title": "Smart car: explore and turn away from walls",
+    "description": "Keeps moving forward in a straight line (the encoders balance the wheels all the time). When the ultrasonic sensor sees something nearer than 20 cm it stops, backs up 10 cm and turns right, then carries on.",
+    "kit": "Robotics",
+    "boards": [
+      "tariro"
+    ]
+  },
+  {
+    "name": "ai-racing-line",
+    "title": "AI racing car: follow the track",
+    "description": "Tariro Vision (OpenCV) finds the track's line in the phone camera's picture and steers: the further the line is to one side, the more the car turns. No training needed. How it works: put a phone on the car as its camera (Camera settings → Phone camera, the phone and the computer on the same Wi-Fi or hotspot). The computer looks at each picture and sends the robot its moves over the USB cable or Bluetooth link (Connect).",
+    "kit": "Robotics",
+    "boards": [
+      "tariro"
+    ]
+  },
+  {
+    "name": "ai-racing-tensorflow",
+    "title": "TensorFlow racing car: learn to drive",
+    "description": "Drive the car round your track by hand and record pictures from its phone camera for \"Straight\", \"Left\" and \"Right\" (AI → Image model). A TensorFlow model learns them, then the car drives the track itself. How it works: put a phone on the car as its camera (Camera settings → Phone camera, the phone and the computer on the same Wi-Fi or hotspot). The computer looks at each picture and sends the robot its moves over the USB cable or Bluetooth link (Connect).",
+    "kit": "Robotics",
+    "boards": [
+      "tariro"
+    ]
+  },
+  {
+    "name": "ai-find-object",
+    "title": "Competition car: find the object (YOLO)",
+    "description": "Open a YOLO model in Tariro Vision → Model (one trained on your own objects, or a COCO one that knows bottles, balls, cups…). The car turns until it sees a bottle, drives to it and stops in front of it. Change \"bottle\" to any class your model knows. How it works: put a phone on the car as its camera (Camera settings → Phone camera, the phone and the computer on the same Wi-Fi or hotspot). The computer looks at each picture and sends the robot its moves over the USB cable or Bluetooth link (Connect).",
+    "kit": "Robotics",
+    "boards": [
+      "tariro"
+    ]
+  },
+  {
+    "name": "ai-pick-and-place",
+    "title": "Competition car: pick and place",
+    "description": "Finds the red block, drives to it and closes its gripper (a servo on pin 9), then carries it to the green zone and lets go. Colours are found by OpenCV; no training needed. How it works: put a phone on the car as its camera (Camera settings → Phone camera, the phone and the computer on the same Wi-Fi or hotspot). The computer looks at each picture and sends the robot its moves over the USB cable or Bluetooth link (Connect).",
+    "kit": "Robotics",
+    "boards": [
+      "tariro"
+    ]
+  },
+  {
+    "name": "ai-marker-race",
+    "title": "Competition car: marker race",
+    "description": "Print ArUco markers 1, 2 and 3 (Tariro Vision → Markers) and stand them up as gates. The car finds each gate in turn and drives through it. How it works: put a phone on the car as its camera (Camera settings → Phone camera, the phone and the computer on the same Wi-Fi or hotspot). The computer looks at each picture and sends the robot its moves over the USB cable or Bluetooth link (Connect).",
+    "kit": "Robotics",
+    "boards": [
+      "tariro"
+    ]
+  },
+  {
+    "name": "plant-watering",
+    "title": "Automatic plant watering",
+    "description": "Reads the soil moisture sensor (AO on A0). When the soil is dry it runs the pump (on Motor B) for 2 seconds, then waits 10 seconds for the water to soak in before measuring again, so the pot never floods. It stops after 5 waterings in a row in case the tank is empty.",
+    "kit": "IoT",
+    "boards": [
+      "tariro"
+    ]
+  },
+  {
+    "name": "auto-irrigation",
+    "title": "Automatic irrigation",
+    "description": "Shows how wet the soil is on the LCD. When the soil is dry (below 35 %) the pump on Motor B waters the plant; when it is moist again the pump stops. A 9 V battery in the board's battery terminal powers the pump.",
+    "kit": "IoT",
+    "boards": [
+      "tariro"
+    ]
+  },
+  {
+    "name": "ml-plant-care",
+    "title": "Machine learning plant care",
+    "description": "A soil moisture sensor (A0) and a light sensor (A1). In Machine learning, record what \"needs water\", \"happy\" and \"too wet\" read like for your plant and train; the board then decides on its own when to run the pump (Motor B).",
+    "kit": "IoT",
+    "boards": [
+      "tariro"
+    ]
+  },
+  {
+    "name": "cv-colour-sorter",
+    "title": "OpenCV colour sorter",
+    "description": "OpenCV finds red, green or blue things in the camera picture. A servo on pin 9 points a chute at the bin for that colour and an RGB LED (pins 3, 10, 11) shows it. No training needed. The computer does the seeing and sends each move to the board over USB (or Bluetooth): choose its port with Connect and click the green flag; the first time, the Stage offers to install the live firmware.",
+    "kit": "Robotics",
+    "boards": [
+      "tariro",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "cv-ball-tracker",
+    "title": "OpenCV tracker: a servo follows the ball",
+    "description": "OpenCV finds a red ball and the servo on pin 9 turns to keep it in the middle of the picture, like a camera that follows a player or a turret. The LED on pin 13 lights while the ball is locked on. The computer does the seeing and sends each move to the board over USB (or Bluetooth): choose its port with Connect and click the green flag; the first time, the Stage offers to install the live firmware.",
+    "kit": "Robotics",
+    "boards": [
+      "tariro",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "cv-marker-door",
+    "title": "OpenCV marker key: open the door",
+    "description": "Print ArUco marker 7 (Tariro Vision → Markers) as the key. Shown to the camera, the servo on pin 9 opens the door and the green LED (pin 12) lights; any other marker is the wrong key: red LED (pin 13) and the buzzer (pin 8). The computer does the seeing and sends each move to the board over USB (or Bluetooth): choose its port with Connect and click the green flag; the first time, the Stage offers to install the live firmware.",
+    "kit": "IoT",
+    "boards": [
+      "tariro",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "ai-recycling-sorter",
+    "title": "AI recycling sorter (TensorFlow)",
+    "description": "Teach the image model \"Plastic\", \"Paper\", \"Metal\" and \"Empty\" with pictures of real rubbish on your tray (Teach AI). The servo on pin 9 tips each piece towards its bin and the RGB LED shows the kind. The computer does the seeing and sends each move to the board over USB (or Bluetooth): choose its port with Connect and click the green flag; the first time, the Stage offers to install the live firmware.",
+    "kit": "Robotics",
+    "boards": [
+      "tariro",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "ai-hand-light",
+    "title": "AI body pose: raise your hand for the light",
+    "description": "The camera finds your body (no training). Raise your right hand above your head and the light on pin 13 comes on; your left hand switches it off. Use a relay module on pin 13 for a real lamp. The computer does the seeing and sends each move to the board over USB (or Bluetooth): choose its port with Connect and click the green flag; the first time, the Stage offers to install the live firmware.",
+    "kit": "IoT",
+    "boards": [
+      "tariro",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "ai-noise-meter",
+    "title": "AI noise meter for the classroom",
+    "description": "The computer's microphone measures how loud the room is. The RGB LED (pins 3, 10, 11) is green when it is quiet, orange when it gets loud, and red with a beep from the buzzer (pin 8) when it is too loud. The computer does the seeing and sends each move to the board over USB (or Bluetooth): choose its port with Connect and click the green flag; the first time, the Stage offers to install the live firmware.",
+    "kit": "IoT",
+    "boards": [
+      "tariro",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "ml-night-light",
+    "title": "Machine learning night light",
+    "description": "A light sensor on A0 and an LED on pin 3. In Machine learning (the ML button), record a few readings with the brightness you want for each (dark room: 100, dusk: 50, daylight: 0) and train: the board then sets the LED itself, on its own, with no computer.",
+    "kit": "IoT",
+    "boards": [
+      "tariro",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "ml-weather-alarm",
+    "title": "Machine learning weather alarm",
+    "description": "A rain sensor on A0 and a light sensor on A1. In Machine learning, record what \"sunny\", \"cloudy\" and \"raining\" read like outside and train; the board shows the weather on the RGB LED (pins 3, 10, 11) and beeps (pin 8) when it rains.",
+    "kit": "IoT",
+    "boards": [
+      "tariro",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "find-the-wiring-mistakes",
+    "title": "Find the wiring mistakes",
+    "description": "The LED should light while the button is pressed, but the circuit on the workbench has two mistakes. The circuit check points them out: can you fix them?",
+    "kit": "Starter",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "find-the-fault",
+    "title": "Find the fault",
+    "description": "This LED circuit is wired right and the program is right, but the LED stays dark. Something is faulty. Use the multimeter (Instruments) to find what, then fix it.",
+    "kit": "Starter",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  }
+]

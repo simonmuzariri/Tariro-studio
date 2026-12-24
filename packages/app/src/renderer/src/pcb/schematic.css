@@ -1,0 +1,275 @@
+/*
+ * The schematic editor. Chrome follows the PCB Designer (the app's tokens, 4 px grid, the red only
+ * on Save when there is something to save). The drawing uses the colours schematics are read in:
+ * green wires, blue buses and flags, dark red part bodies on a pale fill, teal names, on a
+ * warm-white sheet; the selection takes the app's red.
+ */
+.sch-editor {
+  --sch-desk: color-mix(in srgb, var(--text) 7%, var(--bg));
+  --sch-paper: #fffdf7;
+  --sch-frame: #b9ab98;
+  --sch-grid: #8c7f70;
+  --sch-wire: #13823a;
+  --sch-bus: #1f4fd1;
+  --sch-body: #8b1a1a;
+  --sch-fill: #fff6cf;
+  --sch-pin: #8b1a1a;
+  --sch-pinname: #0e6a6a;
+  --sch-pinnum: #a11a1a;
+  --sch-ref: #0e6a6a;
+  --sch-value: #0e6a6a;
+  --sch-field: #5b6877;
+  --sch-label: #1b1d22;
+  --sch-glabel: #8a4300;
+  --sch-nc: #2140c0;
+  --sch-text: #283444;
+  --sch-note: #4a5a6c;
+  --sch-sheet: #7b2a8c;
+  --sch-sel: var(--brand);
+  --sch-hl: #e0730a;
+  --sch-open: #d97706;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  min-height: 0;
+}
+:root[data-theme='dark'] .sch-editor {
+  --sch-desk: #0d0f13;
+  --sch-paper: #1b1e24;
+  --sch-frame: #4b4f58;
+  --sch-grid: #9aa3b2;
+  --sch-wire: #4cc47a;
+  --sch-bus: #7ea2ff;
+  --sch-body: #f07a6c;
+  --sch-fill: #2b2620;
+  --sch-pin: #f07a6c;
+  --sch-pinname: #5fd0cf;
+  --sch-pinnum: #f29a8f;
+  --sch-ref: #5fd0cf;
+  --sch-value: #5fd0cf;
+  --sch-field: #a3adbb;
+  --sch-label: #f1f3f7;
+  --sch-glabel: #ffb259;
+  --sch-nc: #8ea8ff;
+  --sch-text: #dde3ec;
+  --sch-note: #a3adbb;
+  --sch-sheet: #d48be4;
+  --sch-sel: #ff5a62;
+  --sch-hl: #ffb347;
+  --sch-open: #fbbf24;
+}
+
+/* ── command bar ── */
+.sch-commands { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 40px; padding: 4px 8px; border-radius: var(--r-lg); background: var(--surface-0); box-shadow: inset 0 0 0 1px var(--border); }
+.sch-commands .btn.small { height: 32px; }
+.sch-sep { width: 1px; height: 20px; margin: 0 4px; background: var(--border); }
+.sch-grow { flex: 1; }
+.sch-sheets { display: flex; align-items: center; gap: 2px; margin-left: 8px; padding-left: 8px; border-left: 1px solid var(--border); }
+.sch-sheets button { height: 28px; padding: 0 8px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-2); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+.sch-sheets button + button::before { content: '›'; margin-right: 8px; color: var(--muted); }
+.sch-sheets button.on { color: var(--text); font-weight: 600; }
+.sch-sheets button:hover { background: var(--surface-3); }
+/* Messages float over the top of the sheet, so the drawing never moves when one comes or goes. */
+.sch-status-note { position: absolute; top: 12px; left: 50%; z-index: 2; display: flex; align-items: flex-start; gap: 4px; width: min(560px, calc(100% - 340px)); padding: 4px; border-radius: var(--r-lg); background: var(--surface-0); box-shadow: var(--shadow-1); transform: translateX(-30%); }
+.sch-status-note .pcb-note { flex: 1; margin: 0; box-shadow: none; }
+.sch-editor > .pcb-note { margin: 0; }
+
+/* ── work area: tools | canvas | inspector ── */
+.sch-work { flex: 1; display: grid; grid-template-columns: 48px minmax(0, 1fr) 280px; gap: 8px; min-height: 0; }
+.sch-tools { display: flex; flex-direction: column; gap: 8px; padding: 4px; overflow-y: auto; border-radius: var(--r-lg); background: var(--surface-0); box-shadow: inset 0 0 0 1px var(--border); }
+.sch-tool-group { display: flex; flex-direction: column; gap: 2px; }
+.sch-tool-group + .sch-tool-group { padding-top: 8px; border-top: 1px solid var(--border); }
+.sch-tools button { display: grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-2); cursor: pointer; transition: background-color 120ms var(--pcb-ease), color 120ms var(--pcb-ease); }
+.sch-tools button:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
+.sch-tools button.on { background: var(--text); color: var(--surface-0); }
+.sch-tools button:disabled { opacity: 0.35; cursor: not-allowed; }
+.sch-tools button:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+
+.sch-canvas-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; }
+/* One fixed-height line, whatever the tool: the sheet below must never move under the pointer. */
+.sch-options { display: flex; flex: none; flex-wrap: nowrap; align-items: center; gap: 16px; height: 44px; padding: 0 12px; overflow: auto hidden; scrollbar-width: none; border-radius: var(--r-lg); background: var(--surface-0); box-shadow: inset 0 0 0 1px var(--border); font-size: var(--fs-sm); }
+.sch-options > strong { flex: none; font-weight: 600; white-space: nowrap; }
+.sch-hint { flex: 1 1 0; min-width: 0; overflow: hidden; color: var(--muted); white-space: nowrap; text-overflow: ellipsis; }
+.sch-opt { display: flex; flex: none; align-items: center; gap: 8px; color: var(--muted); white-space: nowrap; }
+.sch-opt input, .sch-opt select { height: 28px; padding: 0 8px; border: 0; border-radius: var(--r-sm); background: var(--surface-3); color: var(--text); font: 500 var(--fs-sm) var(--font-mono); }
+.sch-opt input { width: 140px; }
+.sch-opt.grow input { width: 260px; }
+.sch-armed { flex: none; color: var(--text-2); white-space: nowrap; }
+
+.sch-canvas { position: relative; flex: 1; min-height: 320px; overflow: hidden; border-radius: var(--r-lg); background: var(--sch-desk); box-shadow: inset 0 0 0 1px var(--border); }
+.sch-svg { display: block; width: 100%; height: 100%; touch-action: none; user-select: none; cursor: default; }
+.sch-canvas.tool-select .sch-svg { cursor: default; }
+.sch-canvas:not(.tool-select) .sch-svg { cursor: crosshair; }
+.sch-canvas.panning .sch-svg { cursor: grabbing; }
+
+/* the sheet */
+.sch-paper .sheet { fill: var(--sch-paper); stroke: none; filter: drop-shadow(0 1px 2px #00000026); }
+.sch-paper .frame { fill: none; stroke: var(--sch-frame); stroke-width: max(0.25px, calc(var(--px) * 1px)); }
+.sch-paper .tb { fill: var(--sch-note); font-family: var(--font-ui); }
+.sch-paper .tb.strong { fill: var(--sch-text); font-weight: 700; }
+.sch-griddot { fill: var(--sch-grid); opacity: 0.45; }
+
+/* what is drawn: lines take a real width in mm, never thinner than one screen pixel */
+.sch-layer polyline, .sch-layer polygon, .sch-layer circle, .sch-layer path, .sch-ghost polyline, .sch-ghost polygon, .sch-ghost circle, .sch-ghost path { fill: none; stroke-linecap: round; stroke-linejoin: round; stroke-width: max(calc(var(--w, 0.1524) * 1px), calc(var(--px) * 1.1px)); }
+.s-body, .s-symtext { stroke: var(--sch-body); --w: 0.254; }
+.s-body.f-background { fill: var(--sch-fill); }
+.s-body.f-outline { fill: var(--sch-body); }
+.s-pin { stroke: var(--sch-pin); }
+.s-wire { stroke: var(--sch-wire); }
+.s-bus { stroke: var(--sch-bus); --w: 0.4572; }
+.s-junction { stroke: var(--sch-wire); fill: var(--sch-wire) !important; }
+.s-nc { stroke: var(--sch-nc); }
+.s-glabel, .s-hlabel { stroke: var(--sch-glabel); }
+.s-note { stroke: var(--sch-note); }
+.s-note.f-background { fill: color-mix(in srgb, var(--sch-note) 10%, transparent); }
+.s-sheet { stroke: var(--sch-sheet); --w: 0.254; }
+.s-missing { stroke: var(--sch-open); stroke-dasharray: 0.6 0.6; }
+.dash { stroke-dasharray: 1.2 0.8; }
+.sch-layer text, .sch-ghost text { font-family: var(--font-ui); font-weight: 600; white-space: pre; }
+.t-pinname { fill: var(--sch-pinname); }
+.t-pinnum { fill: var(--sch-pinnum); font-weight: 500 !important; }
+.t-ref { fill: var(--sch-ref); }
+.t-value { fill: var(--sch-value); }
+.t-field { fill: var(--sch-field); }
+.t-symtext { fill: var(--sch-body); }
+.t-label { fill: var(--sch-label); font-family: var(--font-mono) !important; }
+.t-glabel, .t-hlabel { fill: var(--sch-glabel); font-family: var(--font-mono) !important; }
+.t-text { fill: var(--sch-text); font-weight: 500 !important; }
+.t-sheetname { fill: var(--sch-sheet); }
+.t-missing { fill: var(--sch-open); }
+
+/* states */
+.sch-item.hover polyline, .sch-item.hover polygon, .sch-item.hover circle, .sch-item.hover path { stroke: color-mix(in srgb, var(--sch-sel) 55%, currentColor); }
+.sch-item.sel polyline, .sch-item.sel polygon, .sch-item.sel circle, .sch-item.sel path { stroke: var(--sch-sel); }
+.sch-item.sel text { fill: var(--sch-sel); }
+.sch-item.sel .s-junction { fill: var(--sch-sel) !important; }
+.sch-item.hl .s-wire, .sch-item.hl .s-junction, .sch-item.hl .s-pin { stroke: var(--sch-hl); stroke-width: max(0.3px, calc(var(--px) * 2.4px)); }
+.sch-item.hl .s-junction { fill: var(--sch-hl) !important; }
+.sch-item.hl .t-label, .sch-item.hl .t-glabel { fill: var(--sch-hl); }
+.sch-selboxes rect { fill: color-mix(in srgb, var(--sch-sel) 8%, transparent); stroke: color-mix(in srgb, var(--sch-sel) 55%, transparent); stroke-width: max(0.1px, calc(var(--px) * 1px)); stroke-dasharray: calc(var(--px) * 4px) calc(var(--px) * 3px); }
+.sch-dangling circle, .sch-dangling rect { fill: none; stroke: var(--sch-open); stroke-width: max(0.15px, calc(var(--px) * 1.4px)); }
+.sch-ghost { opacity: 0.6; pointer-events: none; }
+.sch-drawing { fill: none; stroke-width: max(0.1524px, calc(var(--px) * 1.6px)); stroke-dasharray: calc(var(--px) * 6px) calc(var(--px) * 4px); pointer-events: none; }
+.sch-drawing.wire { stroke: var(--sch-wire); }
+.sch-drawing.bus { stroke: var(--sch-bus); stroke-width: max(0.4572px, calc(var(--px) * 3px)); }
+.sch-drawing.line { stroke: var(--sch-note); }
+.sch-cursor path { stroke: var(--sch-sel); stroke-width: calc(var(--px) * 1px); opacity: 0.7; }
+.sch-box { fill: color-mix(in srgb, var(--sch-bus) 8%, transparent); stroke: var(--sch-bus); stroke-width: calc(var(--px) * 1px); }
+.sch-box.crossing { fill: color-mix(in srgb, var(--sch-wire) 8%, transparent); stroke: var(--sch-wire); stroke-dasharray: calc(var(--px) * 5px) calc(var(--px) * 3px); }
+.sch-marker path { stroke: #00000059; stroke-width: calc(var(--px) * 1px); }
+.sch-marker.error path { fill: #e5484d; }
+.sch-marker.warning path { fill: #f5a524; }
+.sch-marker.info path, .sch-marker.exclusion path { fill: #8b95a5; }
+.sch-focus { fill: none; stroke: var(--sch-sel); stroke-width: calc(var(--px) * 2px); animation: sch-ping 1.2s var(--pcb-ease) 2; }
+@keyframes sch-ping { from { opacity: 1; } to { opacity: 0.2; } }
+
+/* zoom and coordinates */
+.sch-zoom { position: absolute; right: 12px; bottom: 12px; display: flex; align-items: center; gap: 4px; padding: 4px 4px 4px 12px; border-radius: 10px; background: var(--surface-0); box-shadow: var(--shadow-1); font-size: var(--fs-xs); }
+.sch-coords { min-width: 120px; color: var(--muted); font: 500 11px var(--font-mono); font-variant-numeric: tabular-nums; }
+.sch-zoompct { min-width: 44px; color: var(--text-2); font: 500 11px var(--font-mono); text-align: center; font-variant-numeric: tabular-nums; }
+.sch-gridtoggle { display: flex; align-items: center; gap: 4px; margin-right: 4px; color: var(--text-2); }
+
+/* pickers over the canvas */
+.sch-picker { position: absolute; top: 12px; left: 12px; display: flex; flex-direction: column; gap: 8px; width: 300px; max-height: calc(100% - 24px); padding: 12px; border-radius: var(--r-lg); background: var(--surface-0); box-shadow: var(--shadow-2, var(--shadow-1)), inset 0 0 0 1px var(--border); }
+.sch-picker.small { width: 260px; }
+.sch-picker h5 { margin: 8px 0 4px; color: var(--muted); font-size: var(--fs-xs); font-weight: 600; }
+.sch-picker-scroll { min-height: 0; overflow: auto; margin: 0 -4px; padding: 0 4px; }
+.sch-picker-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.sch-picker-grid button { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 4px 6px; border: 0; border-radius: var(--r-sm); background: var(--surface-1); color: var(--text); font: 500 11px/14px var(--font-ui); text-align: center; cursor: pointer; }
+.sch-picker-grid button svg { width: 40px; height: 26px; color: var(--text-2); }
+.sch-picker-grid button span { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.sch-picker-grid button:hover, .sch-libresults button:hover, .sch-power-list button:hover { background: var(--surface-3); }
+.sch-picker-grid button.on, .sch-libresults button.on, .sch-power-list button.on { background: var(--text); color: var(--surface-0); }
+.sch-picker-grid button.on svg { color: inherit; }
+.sch-libresults { margin: 0; padding: 0; list-style: none; }
+.sch-libresults button { display: block; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; }
+.sch-libresults small { display: block; overflow: hidden; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; text-overflow: ellipsis; }
+.sch-libresults button.on small, .sch-libresults button.on .muted { color: inherit; opacity: 0.75; }
+.sch-power-list { display: flex; flex-direction: column; gap: 2px; }
+.sch-power-list button { display: flex; align-items: center; gap: 12px; padding: 6px 8px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.sch-power-list button span { display: flex; flex-direction: column; }
+.sch-power-list strong { font: 600 var(--fs-sm) var(--font-mono); }
+.sch-power-list small { color: var(--muted); font-size: var(--fs-xs); }
+.sch-power-list button.on small { color: inherit; opacity: 0.75; }
+.sch-power-custom { display: flex; gap: 4px; padding-top: 8px; border-top: 1px solid var(--border); }
+.sch-power-custom input { flex: 1; min-width: 0; height: 32px; padding: 0 8px; border: 0; border-radius: var(--r-sm); background: var(--surface-3); color: var(--text); font: 500 var(--fs-sm) var(--font-mono); }
+
+/* inspector */
+.sch-inspector { display: flex; flex-direction: column; gap: 4px; }
+.sch-inspector section + section { margin-top: 16px; }
+.sch-libid { margin: -4px 0 8px; color: var(--muted); font: 400 11px var(--font-mono); word-break: break-all; }
+.sch-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; color: var(--muted); font-size: var(--fs-xs); }
+.sch-field input, .sch-field select, .sch-field textarea { width: 100%; min-height: 32px; padding: 4px 8px; border: 0; border-radius: var(--r-sm); background: var(--surface-3); color: var(--text); font: 500 var(--fs-sm) var(--font-mono); }
+.sch-field textarea { resize: vertical; font-family: var(--font-ui); }
+.sch-field input:focus, .sch-field select:focus, .sch-field textarea:focus { outline: 2px solid var(--brand); outline-offset: -2px; }
+.sch-field-row { display: flex; align-items: flex-end; gap: 8px; }
+.sch-field-row .sch-field { flex: 1; min-width: 0; }
+.sch-show { margin-bottom: 16px; }
+.sch-flags { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 8px; font-size: var(--fs-sm); }
+.sch-flags label { display: flex; align-items: center; gap: 8px; }
+.sch-more summary { margin: 4px 0 8px; color: var(--text-2); font-size: var(--fs-sm); cursor: pointer; }
+.sch-pins, .sch-parts, .sch-counts { margin: 0; padding: 0; list-style: none; }
+.sch-pins li { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 24px; font-size: var(--fs-xs); }
+.sch-pins .num { color: var(--muted); font: 500 11px var(--font-mono); }
+.sch-pins .name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.sch-pins code { overflow: hidden; max-width: 120px; padding: 0 4px; border-radius: 4px; background: var(--surface-3); color: var(--text-2); font: 500 11px/18px var(--font-mono); white-space: nowrap; text-overflow: ellipsis; }
+.sch-pins li.open code { background: var(--warn-bg); color: var(--warn-text); }
+.sch-parts li button { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 4px 8px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; }
+.sch-parts li button:hover { background: var(--surface-1); }
+.sch-parts strong { min-width: 40px; font: 600 12px var(--font-mono); }
+.sch-parts span { overflow: hidden; color: var(--text-2); white-space: nowrap; text-overflow: ellipsis; }
+.sch-counts li { font-size: var(--fs-sm); line-height: 22px; }
+.sch-live { margin: 0 0 8px; color: var(--text-2); font-size: var(--fs-sm); line-height: 20px; }
+.sch-live.warn { color: var(--warn-text); }
+.sch-net code { padding: 0 4px; border-radius: 4px; background: var(--surface-3); font: 600 12px/20px var(--font-mono); }
+.sch-net p { margin: 0 0 8px; }
+.sch-erc ul { margin: 0; padding: 0; list-style: none; }
+.sch-erc li { margin-bottom: 8px; padding: 8px; border-radius: var(--r-sm); background: var(--surface-1); border-left: 3px solid #8b95a5; }
+.sch-erc li.error { border-left-color: #e5484d; }
+.sch-erc li.warning { border-left-color: #f5a524; }
+.sch-erc li button { display: block; width: 100%; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; }
+.sch-erc li button:hover strong { text-decoration: underline; text-underline-offset: 3px; }
+.sch-erc li small { display: block; margin-top: 2px; color: var(--muted); font-size: var(--fs-xs); }
+.sch-erc li p { margin: 4px 0 0; color: var(--text-2); font-size: var(--fs-xs); line-height: 16px; }
+
+/* The editors fit the room they are given, not the window: a side panel or a small screen leaves less.
+   Narrow: the details go under the drawing. Short (a phone on its side): they stay beside it. */
+.sch-editor { container: editor / size; }
+@container editor (max-width: 860px) {
+  .sch-editor.sch-editor .sch-work { grid-template-columns: 48px minmax(0, 1fr); grid-template-rows: minmax(180px, 1fr) minmax(110px, 34%); }
+  .sch-work > .sch-inspector { grid-column: 1 / -1; min-height: 0; overflow-y: auto; border-radius: var(--r-lg); background: var(--surface-0); box-shadow: inset 0 0 0 1px var(--border); }
+  .sch-canvas { min-height: 0; }
+}
+@container editor (min-width: 480px) and (max-width: 940px) and (max-height: 420px) {
+  .sch-commands { flex-wrap: nowrap; min-height: 0; padding: 2px 6px; overflow-x: auto; scrollbar-width: none; }
+  .sch-commands > * { flex: none; }
+  .sch-commands .btn, .sch-commands .btn.small, .sch-zoom .btn.small { min-height: 34px; height: 34px; }
+  .sch-hint, .sch-coords { display: none; }
+  .sch-zoom { right: 4px; bottom: 4px; padding: 2px 2px 2px 8px; }
+  .sch-editor.sch-editor .sch-work { grid-template-columns: 44px minmax(0, 1fr) minmax(180px, 32%); grid-template-rows: minmax(0, 1fr); gap: 4px; }
+  .sch-work > .sch-inspector { grid-column: auto; }
+  .sch-canvas-col { gap: 4px; }
+  .sch-options { height: 38px; }
+  .sch-options .sch-opt :is(select, input:not([type='checkbox'])), .sch-zoom select { min-height: 0; height: 32px; }
+  .brd-editor .brd-statusbar { display: none; }
+}
+@container editor (max-width: 640px) {
+  .sch-commands { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .sch-commands > * { flex: none; }
+  .sch-grow, .sch-hint { display: none; }
+  .sch-options { gap: 10px; padding: 0 8px; }
+  .sch-picker { width: calc(100% - 24px); }
+  .sch-coords { display: none; }
+  .sch-gridtoggle input { width: 16px; height: 16px; }
+  .sch-zoom { right: 6px; bottom: 6px; padding-left: 6px; }
+  .sch-status-note { left: 8px; right: 8px; width: auto; transform: none; }
+}
+@container editor (max-width: 400px) {
+  .sch-gridtoggle, .sch-zoompct { display: none; }
+  .brd-editor .brd-statusbar { display: none; }
+}
+@media (pointer: coarse) { .sch-options .sch-opt :is(select, input:not([type='checkbox'])) { min-height: 0; height: 36px; } .sch-parts li button { min-height: 36px; align-items: center; } }
+@media (prefers-reduced-motion: reduce) {
+  .sch-focus { animation: none; }
+}
