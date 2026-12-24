@@ -68,7 +68,7 @@ jobs:
 
       - name: Install production dependencies and restart PM2
         run: |
-          ssh -i ~/.ssh/deploy_key ${{ secrets.SERVER_USER }}@${{ secrets.SERVER_HOST }} << 'EOF'
+          ssh -i ~/.ssh/deploy_key ${{ secrets.SERVER_USER }}@${{ secrets.SERVER_HOST }} 'bash -s' << 'EOF'
             set -euo pipefail
             cd /opt/tariro-studio
             npm ci --omit=dev --ignore-scripts -w @tariro-studio/server
