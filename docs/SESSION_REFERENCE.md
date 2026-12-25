@@ -883,8 +883,8 @@ EasyEDA. Tariro's own code; nothing of EasyEDA's (code, icons, name, parts) is u
 - **Works in the browser**, on projects kept in the person's account: schematic and board editors, autorouter,
   libraries, quick checks, "Make the PCB", autosave, History, import, BOM, positions and project downloads, on
   phones too. How it is built: "The PCB Designer online" in `docs/PCB_DESIGNER.md`.
-- **The live server needs the libraries once:** `deploy/pcb-libraries.sh` (see `deploy/README.md`). Tested on local
-  archives only, never with the real download.
+- **The live server has the libraries** (installed 25 December 2026 with the GitHub action "Install part libraries"; see
+  `deploy/README.md`).
 - **Try it here:** serve with `TARIRO_WEB_ROOT`, `TARIRO_PARTS_DATA` and `TARIRO_PCB_LIBRARIES` set, then
   `node scripts/online-pcb-flow.mjs <address> <token file> <pictures folder>`. Give it a quiet computer: with an
   engine test running, the pages load too slowly for it.
@@ -892,7 +892,6 @@ EasyEDA. Tariro's own code; nothing of EasyEDA's (code, icons, name, parts) is u
   typecheck, the browser walk-through, and five of the six Electron PCB tests. The sixth is the "template project…"
   test that already failed (section 19): the engine's DRC is slower than its 90 seconds. `npx eslint .` reports one older
   error, `module` in `deploy/ecosystem.config.cjs`.
-- **To decide:** the libraries' licence asks for credit where people see them, and the interface never names KiCad.
-  A line on the website's terms page would do both.
+- **Credit for the libraries:** on the website's terms page, "Our work belongs to us". The app itself still names no KiCad.
 - **Next, stage 2:** the engine on the server (zone filling, Gerbers, 3D, full checks). It needs the server's
   processors, memory and disk first.

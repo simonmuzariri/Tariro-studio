@@ -167,7 +167,7 @@ offline; it does not call a language model.
 * No new npm dependencies: three.js (MIT, already used) for 3D, fflate (MIT, already used) for zips.
 
 * **Online**, Omorfo's server hands out the KiCad libraries themselves, so CC-BY-SA asks for credit where
-  people can see it. That page does not exist yet.
+  people can see it: the terms page of the website ("Our work belongs to us") gives it.
 
 ## Tests
 

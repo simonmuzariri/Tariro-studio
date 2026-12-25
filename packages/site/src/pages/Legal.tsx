@@ -383,6 +383,9 @@ const TERMS: Section[] = [
       <>
         <p>Tariro Studio, the Tariro name, logo and character, the lessons and the artwork belong to Omorfo Tech Labs. You may use Tariro Studio to learn, teach and make your own projects. You may not copy, sell, change or hand out the software itself without our written agreement.</p>
         <p>Tariro Studio includes open-source software made by others. Each piece keeps its own licence, and nothing here takes away the rights that licence gives you.</p>
+        <p>
+          The symbol and footprint libraries in the PCB Designer are the <a href="https://gitlab.com/kicad/libraries">KiCad libraries</a>, made by the KiCad community and shared under the <a href="https://creativecommons.org/licenses/by-sa/4.0/">Creative Commons BY-SA 4.0 licence</a>, with an <a href="https://www.kicad.org/libraries/license/">exception for designs made with them</a>. We change only how a part is packed for the browser, not the part itself. The boards you design with them are yours, and you do not have to credit anyone. The libraries come without a warranty, so check a part against its datasheet.
+        </p>
       </>
     ),
   },
