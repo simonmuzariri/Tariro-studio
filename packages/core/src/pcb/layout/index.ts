@@ -5,3 +5,5 @@ export * from './connectivity.js';
 export * from './drc.js';
 export * from './router.js';
 export * from './sync.js';
+export * from './fill.js';
+export * from './plot.js';

@@ -9,8 +9,11 @@
  *   mask has a faint grain and a satin finish, and the silkscreen is rougher than the mask;
  * - the board edge is FR-4, the pads and plated holes tinned metal;
  * - solder fillets with cut lead ends under each through-hole pad of a fitted part;
- * - parts with no 3D model of their own whose pads sit in 2.54 mm rows (a module such as the ESP32
- *   DevKitC) get black pin sockets, as the board would be built.
+ * - parts with no 3D model of their own get Tariro's (ownBoard.ts); as a workbench part, a module
+ *   whose pads sit in 2.54 mm rows (the ESP32 DevKitC) gets black pin sockets for the real one instead.
+ *
+ * With no engine (online, or a computer without it) the board is made here too: the same drawings,
+ * cut and drilled by ownBoard.ts.
  *
  * The same model is shown in the PCB Designer's 3D view and exported (GLB, metres, Y up, front +Z, the
  * skill's output contract with `pin_*` anchors) as a part for the workbench.
@@ -22,10 +25,12 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { mergeGeometries, mergeVertices, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { readBoard, type BoardBenchPin, type BoardFacts, type BoardFootprint, type PadFinish } from '@tariro-studio/core';
+import { pcbLayout as B, readBoard, type BoardBenchPin, type BoardFacts, type BoardFootprint, type PadFinish } from '@tariro-studio/core';
+import { bareBoard, partBodies } from './ownBoard';
 
 export interface BoardData {
-  glb: Uint8Array;
+  /** The engine's model; without one the board is made here. */
+  glb?: Uint8Array;
   /** Layer drawings by canonical name (F.Cu, B.Cu, F.Mask, B.Mask, F.SilkS, B.SilkS). */
   layers: Record<string, string>;
   /** The .kicad_pcb text. */
@@ -464,6 +469,17 @@ function materialsWithMetalness(glb: Uint8Array): Set<string> {
 
 // ───────────────────────── building it
 
+async function engineScene(glb: Uint8Array) {
+  const buffer = glb.buffer.slice(glb.byteOffset, glb.byteOffset + glb.byteLength) as ArrayBuffer;
+  const gltf = await new GLTFLoader().parseAsync(buffer, '');
+  const json = gltf.parser.json as { meshes?: Array<{ name?: string }> };
+  const meshName = (o: THREE.Object3D): string | undefined => {
+    const assoc = gltf.parser.associations.get(o) as { meshes?: number } | undefined;
+    return assoc?.meshes !== undefined ? json.meshes?.[assoc.meshes]?.name : undefined;
+  };
+  return { scene: gltf.scene as THREE.Group, metalGiven: materialsWithMetalness(glb), meshName };
+}
+
 export async function buildBoardModel(data: BoardData, opts: BoardModelOptions = {}): Promise<BoardModel> {
   let facts: BoardFacts | null;
   try {
@@ -471,15 +487,8 @@ export async function buildBoardModel(data: BoardData, opts: BoardModelOptions =
   } catch {
     facts = null;
   }
-  const buffer = data.glb.buffer.slice(data.glb.byteOffset, data.glb.byteOffset + data.glb.byteLength) as ArrayBuffer;
-  const gltf = await new GLTFLoader().parseAsync(buffer, '');
-  const metalGiven = materialsWithMetalness(data.glb);
-  const json = gltf.parser.json as { meshes?: Array<{ name?: string }> };
-  const meshName = (o: THREE.Object3D): string | undefined => {
-    const assoc = gltf.parser.associations.get(o) as { meshes?: number } | undefined;
-    return assoc?.meshes !== undefined ? json.meshes?.[assoc.meshes]?.name : undefined;
-  };
-  const scene = gltf.scene;
+  const view = B.buildBoardView(B.parseBoard(data.board));
+  const { scene, metalGiven, meshName } = data.glb ? await engineScene(data.glb) : { scene: bareBoard(view), metalGiven: new Set<string>(), meshName: (o: THREE.Object3D) => o.name };
   scene.updateMatrixWorld(true);
   const refs = new Set((facts?.footprints ?? []).map((f) => f.ref));
   const partNodes: THREE.Object3D[] = [];
@@ -660,6 +669,17 @@ export async function buildBoardModel(data: BoardData, opts: BoardModelOptions =
     root.add(node);
   }
   for (const mat of originals) mat.dispose();
+
+  // Parts the engine has no model for get Tariro's own; on the workbench a module's place is its sockets.
+  const engineFitted = new Set(partNodes.map((p) => p.name));
+  const socketed = new Set(opts.forExport ? (facts?.footprints ?? []).filter((f) => !engineFitted.has(f.ref) && !f.boardOnly && !f.hasModel && padRows(f).length > 1).map((f) => f.ref) : []);
+  const boardOnly = new Set((facts?.footprints ?? []).filter((f) => f.boardOnly).map((f) => f.ref));
+  for (const g of await partBodies(view, (f) => !engineFitted.has(f.ref) && !socketed.has(f.ref) && !boardOnly.has(f.ref))) {
+    // Seated on the board as it is here, whatever thickness the file says.
+    g.position.y = g.position.y > 0 ? top : bottom;
+    root.add(g);
+    partNodes.push(g);
+  }
 
   const fitted = new Set(partNodes.map((p) => p.name));
   if (facts) {

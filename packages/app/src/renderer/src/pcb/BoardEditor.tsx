@@ -14,7 +14,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { PCB_CATALOGUE, pcbLayout as B, type DesignRules, type PcbProjectInfo, type SExpr } from '@tariro-studio/core';
-import { ArrowLeftRight, Copy, Eye, Lock, Maximize, Redo2, RotateCcw, Save, Trash2, Undo2, Wand2, ZoomIn, ZoomOut } from '../ui/icons';
+import { ArrowLeftRight, Box, Copy, Eye, Lock, Maximize, Redo2, RotateCcw, Save, Trash2, Undo2, Wand2, ZoomIn, ZoomOut } from '../ui/icons';
 import { Busy, Conflict, DetailsButton, Note, isError, usePcbHost } from './ui';
 import PartPicture from './PartPicture';
 import type { DrawingPanels, DropTarget, PlaceRequest } from './placing';
@@ -35,7 +35,7 @@ interface Chosen {
 }
 /** Tools that work on the copper: the board shows its layers while one is in hand. */
 const COPPER_TOOLS: Tool[] = ['route', 'via', 'zone', 'keepout'];
-const LOOK = 'tariro.pcb.look';
+const LOOK = 'tariro.pcb.view';
 /** Room at the top of the canvas for the tool's options. */
 const TOP = 40;
 type RouteMode = 'walkaround' | 'highlight' | 'free';
@@ -186,6 +186,11 @@ export default function BoardEditor(props: {
   onOpenFullEditor(): void;
   onEngineAutoroute(): void;
   onGoRules(): void;
+  /** The board as it is now, each time it changes: the 3D window follows it. */
+  onBoard(root: SExpr[]): void;
+  /** The 3D window is open. */
+  threeD: boolean;
+  onThreeD(): void;
   probe: BoardProbe | null;
   onProbe(refs: string[]): void;
   /** Asked from the schematic: bring the board up to date once it is open. */
@@ -224,8 +229,8 @@ export default function BoardEditor(props: {
       return {};
     }
   });
-  /** The board as it will look, or the layers it is made of. */
-  const [look, setLook] = useState<'real' | 'layers'>(() => (localStorage.getItem(LOOK) === 'layers' ? 'layers' : 'real'));
+  /** The layers the board is made of, to route on, or the board as it will look. */
+  const [look, setLook] = useState<'real' | 'layers'>(() => (localStorage.getItem(LOOK) === 'real' ? 'real' : 'layers'));
   useEffect(() => localStorage.setItem(LOOK, look), [look]);
   const [showBodies, setShowBodies] = useState(true);
   /** Counts the pictures of parts that have come in, so the board is drawn again with them. */
@@ -634,18 +639,29 @@ export default function BoardEditor(props: {
   const fillZones = useCallback(async () => {
     const d = live.current.doc;
     if (!d) return;
-    if (!kicadReady) return setStatus({ kind: 'warn', text: online ? 'Projects kept online do not have the PCB engine that fills zones yet. Your zones are saved with the board, and fill when you open the project in Tariro Studio on a computer.' : 'Filling zones needs the PCB engine.' });
     setBusy('Filling the zones…');
-    const r = await window.studio.pcb.fillZones(project.id, B.boardText(d));
+    // Drawn before the work starts: here in the page it holds the screen for a moment.
+    await new Promise((r) => setTimeout(r, 30));
+    let r: { text: string } | { error: string };
+    if (kicadReady || online) r = await window.studio.pcb.fillZones(project.id, B.boardText(d));
+    else
+      try {
+        const here = B.fillZones(d, { edgeClearance: rules.edgeClearanceMm, clearance: Math.max(rules.minClearanceMm, rules.netclass.clearanceMm) });
+        r = { text: B.boardText(here.root) };
+      } catch (err) {
+        r = { error: `The zones could not be filled: ${(err as Error).message}` };
+      }
     setBusy(null);
     if (isError(r)) return setStatus({ kind: 'error', text: r.error });
     try {
-      commit(B.parseBoard(r.text));
-      setStatus({ kind: 'ok', text: 'Zones filled.' });
+      const root = B.parseBoard(r.text);
+      commit(root);
+      const empty = B.buildBoardView(root).zones.filter((z) => !z.keepout && !z.filled.length).map((z) => z.name || z.net || 'one with no net');
+      setStatus(empty.length ? { kind: 'warn', text: `Filled, but no copper fits in: ${empty.join(', ')}. A zone needs a pad or via of its net inside it, and room around other copper.` } : { kind: 'ok', text: 'Zones filled.' });
     } catch (err) {
       setStatus({ kind: 'error', text: (err as Error).message });
     }
-  }, [kicadReady, online, project.id, commit]);
+  }, [kicadReady, online, project.id, commit, rules]);
 
   const applyPlan = useCallback(
     async (plan: { plan: B.BoardUpdatePlan; nl: B.SyncNetlist }, removeExtra: boolean) => {
@@ -1122,6 +1138,11 @@ export default function BoardEditor(props: {
   }, [routing, preview, pts, cursor, tool, drag, via, world, clearance, active, colours, drawLayer, outlineShape, held]);
   const real = look === 'real' && active !== 'B.Cu' && !COPPER_TOOLS.includes(tool);
 
+  const { onBoard } = props;
+  useEffect(() => {
+    if (doc) onBoard(doc);
+  }, [doc, onBoard]);
+
   const markers = useMemo(() => (drc ? drc.violations.filter((x) => x.code !== 'unconnected_items').slice(0, 2000).map((x) => ({ at: x.at, severity: x.severity })) : []), [drc]);
   const frame = useRef(0);
   useEffect(() => {
@@ -1274,6 +1295,10 @@ export default function BoardEditor(props: {
             </button>
           ))}
         </div>
+        <button type="button" className={`btn small${props.threeD ? ' on' : ''}`} aria-pressed={props.threeD} onClick={props.onThreeD} data-tip="The board in 3D, in a window beside your work: it follows what you change" data-testid="brd-3d">
+          <Box className="icon sm" />
+          3D window
+        </button>
         <label className="brd-select" data-tip="The copper layer you route and place on" data-keys="PgUp PgDn">
           <span className="brd-swatch" style={{ background: layerColour(active, colours) }} />
           <select value={active} onChange={(e) => setActive(e.target.value)} data-testid="brd-layer" aria-label="Active layer">

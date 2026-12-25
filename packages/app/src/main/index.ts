@@ -152,7 +152,10 @@ let allowClose = false;
 
 const TSP_FILTER = [{ name: 'Tariro Studio project', extensions: ['tsp'] }];
 const failure = (err: unknown) => ({ error: err instanceof Error ? err.message : String(err) });
-const focusedWindow = () => BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+/** Windows the app's page opened for itself (the 3D board): drawn by that page, never the app's main one. */
+const sideWindows = new Set<BrowserWindow>();
+const mainWindows = () => BrowserWindow.getAllWindows().filter((w) => !sideWindows.has(w));
+const focusedWindow = () => mainWindows().find((w) => w.isFocused()) ?? mainWindows()[0];
 
 /** .tsp paths handed to us by the OS ("Open with", double-click, second instance). */
 const tspArgs = (argv: string[]) => argv.filter((a) => a.toLowerCase().endsWith('.tsp') && existsSync(a));
@@ -680,7 +683,20 @@ function createMainWindow(): BrowserWindow {
   win.webContents.on('will-navigate', (event, url) => {
     if (!isTrustedSender(url)) event.preventDefault();
   });
-  win.webContents.setWindowOpenHandler(({ url }) => {
+  // One window of its own: the 3D board, empty when it opens and filled by the page that opened it.
+  win.webContents.on('did-create-window', (w) => {
+    sideWindows.add(w);
+    w.removeMenu();
+    w.webContents.on('will-navigate', (e) => e.preventDefault());
+    w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    w.on('closed', () => sideWindows.delete(w));
+  });
+  win.on('closed', () => {
+    for (const w of [...sideWindows]) if (!w.isDestroyed()) w.destroy();
+  });
+  win.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    if ((url === '' || url === 'about:blank') && frameName === 'tariro-3d')
+      return { action: 'allow', overrideBrowserWindowOptions: { title: '3D board', frame: true, titleBarStyle: 'default', minWidth: 320, minHeight: 260, backgroundColor: '#171b20', webPreferences: { preload: undefined, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, spellcheck: false } } };
     // https links; and the Tariro Online server the learner chose, which may be plain http on a school
     // network (its Google or GitHub sign-in starts there, and its terms and privacy policy are there).
     const online = onlineOrigin();
@@ -696,13 +712,13 @@ function createMainWindow(): BrowserWindow {
 app.on('open-file', (e, path) => {
   // macOS "Open with" / double-click.
   e.preventDefault();
-  if (projects && BrowserWindow.getAllWindows().length) requestOpen(path);
+  if (projects && mainWindows().length) requestOpen(path);
   else pendingOpen.push(path);
 });
 
 app.on('second-instance', (_e, argv) => {
   for (const p of tspArgs(argv)) requestOpen(p);
-  const [win] = BrowserWindow.getAllWindows();
+  const [win] = mainWindows();
   if (win) {
     if (win.isMinimized()) win.restore();
     win.focus();

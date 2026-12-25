@@ -64,6 +64,9 @@ export interface BrdGraphic {
   textSize?: number;
   angle?: number;
   mirror?: boolean;
+  /** Where the text sits about its point: left, right, top, bottom (the middle otherwise). */
+  justify?: string[];
+  upright?: boolean;
   /** The footprint it belongs to. */
   fp?: string;
   locked?: boolean;
@@ -320,8 +323,12 @@ function textOf(e: SExpr[], fpAt: Pt | undefined, fpAngle: number, fp?: string, 
   const p = fpAt ? add(fpAt, rot(local, fpAngle)) : local;
   const font = child(effects ?? [], 'font');
   const size = numAt(child(font ?? [], 'size'), 1) ?? 1;
-  const mirror = !!child(effects ?? [], 'justify')?.some((x) => isAtom(x) && x.atom === 'mirror');
-  return { uuid: uuidOf(e), kind: 'text', layer: atomAt(child(e, 'layer'), 1) ?? '', pts: [p], closed: false, width: numAt(child(font ?? [], 'thickness'), 1) ?? size * 0.15, filled: false, text, textSize: size, angle: numAt(at, 3) ?? 0, mirror, ...(fp ? { fp } : {}) };
+  const just = (child(effects ?? [], 'justify') ?? []).slice(1).filter(isAtom).map((x) => x.atom);
+  const mirror = just.includes('mirror');
+  const justify = just.filter((j) => j !== 'mirror');
+  // A part's texts stay readable however it is turned, unless the file says not to.
+  const upright = !!fpAt && !yes(child(e, 'unlocked'));
+  return { uuid: uuidOf(e), kind: 'text', layer: atomAt(child(e, 'layer'), 1) ?? '', pts: [p], closed: false, width: numAt(child(font ?? [], 'thickness'), 1) ?? size * 0.15, filled: false, text, textSize: size, angle: numAt(at, 3) ?? 0, mirror, ...(justify.length ? { justify } : {}), ...(upright ? { upright } : {}), ...(fp ? { fp } : {}) };
 }
 
 /** Chain loose outline pieces into closed loops (pieces meet within `tol`). */

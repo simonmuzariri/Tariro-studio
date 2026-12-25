@@ -5,6 +5,8 @@
  * The viewer gives it a studio: image-based lighting (tinned pads, leads and the satin mask reflect),
  * filmic tone mapping, a key light with a soft shadow, a fill and a rim. It draws only when something
  * changes, which keeps a small computer cool. Clicking a part names it (its reference designator).
+ * When the board changes under it, the new one takes the old one's place and the view stays as it was.
+ * It works in the page or in a window of its own (it listens to the window it is drawn in).
  */
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
@@ -20,9 +22,15 @@ export interface Board3DOptions {
   parts: boolean;
 }
 
-export default function Board3D({ data, view, dark, options = { parts: true } }: { data: BoardData; view: View3D; dark: boolean; options?: Board3DOptions }) {
+const ALL: Board3DOptions = { parts: true };
+
+export default function Board3D({ data, view, dark, options = ALL, pxPerMm = 18 }: { data: BoardData; view: View3D; dark: boolean; options?: Board3DOptions; /** How finely the board is painted: less for one redrawn as it is edited. */ pxPerMm?: number }) {
   const host = useRef<HTMLDivElement>(null);
-  const api = useRef<{ setView(v: View3D): void; setOptions(o: Board3DOptions): void; setDark(d: boolean): void } | null>(null);
+  const api = useRef<{ setView(v: View3D): void; setOptions(o: Board3DOptions): void; setDark(d: boolean): void; load(d: BoardData): void } | null>(null);
+  const now = useRef({ view, options, pxPerMm });
+  useEffect(() => {
+    now.current = { view, options, pxPerMm };
+  });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
   const [picked, setPicked] = useState<string | null>(null);
@@ -30,11 +38,11 @@ export default function Board3D({ data, view, dark, options = { parts: true } }:
   useEffect(() => {
     const el = host.current;
     if (!el) return;
-    let live = true;
-    setBusy(true);
-    setError(null);
+    const win = el.ownerDocument.defaultView ?? window;
+    /** Counts the boards asked for: only the last one asked for is shown. */
+    let asked = 0;
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
+    renderer.setPixelRatio(Math.min(2, win.devicePixelRatio));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
@@ -83,7 +91,8 @@ export default function Board3D({ data, view, dark, options = { parts: true } }:
     controls.addEventListener('change', invalidate);
 
     const setView = (v: View3D) => {
-      const d = size * 1.6;
+      // Further back in a window taller than it is wide, so the whole board is in it.
+      const d = (size * 1.75) / Math.min(1, camera.aspect * 1.2);
       const dir = v === 'top' ? new THREE.Vector3(0, 1, 0.0001) : v === 'bottom' ? new THREE.Vector3(0, -1, 0.0001) : new THREE.Vector3(0.5, 0.9, 1).normalize();
       camera.position.copy(centre).addScaledVector(dir, d);
       camera.up.set(0, v === 'iso' ? 1 : 0, v === 'top' ? -1 : v === 'bottom' ? 1 : 0);
@@ -101,53 +110,65 @@ export default function Board3D({ data, view, dark, options = { parts: true } }:
       (ground.material as THREE.ShadowMaterial).opacity = d ? 0.5 : 0.24;
       invalidate();
     };
-    api.current = { setView, setOptions, setDark };
-
-    buildBoardModel(data, { pxPerMm: 18, maxTexture: Math.min(4096, renderer.capabilities.maxTextureSize) })
-      .then((m) => {
-        if (!live) return m.dispose();
-        model = m;
-        scene.add(m.root);
-        const box = new THREE.Box3().setFromObject(m.root);
-        box.getCenter(centre);
-        size = box.getSize(new THREE.Vector3()).length() || 0.1;
-        camera.near = size / 400;
-        camera.far = size * 60;
-        camera.updateProjectionMatrix();
-        controls.minDistance = size * 0.08;
-        controls.maxDistance = size * 8;
-        const aniso = renderer.capabilities.getMaxAnisotropy();
-        m.root.traverse((o) => {
-          const mesh = o as THREE.Mesh;
-          if (!mesh.isMesh) return;
-          for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
-            const std = mat as THREE.MeshStandardMaterial;
-            for (const t of [std.map, std.normalMap, std.roughnessMap]) if (t) t.anisotropy = aniso;
+    const load = (data: BoardData) => {
+      const mine = ++asked;
+      buildBoardModel(data, { pxPerMm: now.current.pxPerMm, maxTexture: Math.min(4096, renderer.capabilities.maxTextureSize) })
+        .then(async (m) => {
+          if (mine !== asked) return m.dispose();
+          const first = !model;
+          const box = new THREE.Box3().setFromObject(m.root);
+          box.getCenter(centre);
+          size = box.getSize(new THREE.Vector3()).length() || 0.1;
+          camera.near = size / 400;
+          camera.far = size * 60;
+          camera.updateProjectionMatrix();
+          controls.minDistance = size * 0.08;
+          controls.maxDistance = size * 8;
+          const aniso = renderer.capabilities.getMaxAnisotropy();
+          m.root.traverse((o) => {
+            const mesh = o as THREE.Mesh;
+            if (!mesh.isMesh) return;
+            for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+              const std = mat as THREE.MeshStandardMaterial;
+              for (const t of [std.map, std.normalMap, std.roughnessMap]) if (t) t.anisotropy = aniso;
+            }
+          });
+          // Ground just under the board; lights and the shadow camera fitted to it.
+          ground.scale.setScalar(size * 6);
+          ground.position.set(centre.x, box.min.y - size * 0.004, centre.z);
+          key.position.copy(centre).add(new THREE.Vector3(size * 0.55, size * 1.6, size * 0.85));
+          key.target.position.copy(centre);
+          const sc = key.shadow.camera;
+          sc.left = sc.bottom = -size;
+          sc.right = sc.top = size;
+          sc.near = size * 0.1;
+          sc.far = size * 4;
+          sc.updateProjectionMatrix();
+          fill.position.copy(centre).add(new THREE.Vector3(-size, size * 0.6, -size * 0.4));
+          rim.position.copy(centre).add(new THREE.Vector3(-size * 0.3, size * 0.5, -size * 1.4));
+          under.position.copy(centre).add(new THREE.Vector3(0, -size * 2, size * 0.4));
+          // The graphics card gets its programs ready beside the page's work, not in the middle of it.
+          // Not for ever: where that takes long, the board is drawn all the same.
+          await Promise.race([renderer.compileAsync(m.root, camera, scene).catch(() => undefined), new Promise((r) => setTimeout(r, 2500))]);
+          if (mine !== asked) return m.dispose();
+          if (model) {
+            scene.remove(model.root);
+            model.dispose();
           }
+          model = m;
+          scene.add(m.root);
+          if (first) setView(now.current.view);
+          setOptions(now.current.options);
+          setError(null);
+          setBusy(false);
+        })
+        .catch((e: unknown) => {
+          if (mine !== asked) return;
+          setBusy(false);
+          setError(`The 3D model could not be read: ${e instanceof Error ? e.message : String(e)}`);
         });
-        // Ground just under the board; lights and the shadow camera fitted to it.
-        ground.scale.setScalar(size * 6);
-        ground.position.set(centre.x, box.min.y - size * 0.004, centre.z);
-        key.position.copy(centre).add(new THREE.Vector3(size * 0.55, size * 1.6, size * 0.85));
-        key.target.position.copy(centre);
-        const sc = key.shadow.camera;
-        sc.left = sc.bottom = -size;
-        sc.right = sc.top = size;
-        sc.near = size * 0.1;
-        sc.far = size * 4;
-        sc.updateProjectionMatrix();
-        fill.position.copy(centre).add(new THREE.Vector3(-size, size * 0.6, -size * 0.4));
-        rim.position.copy(centre).add(new THREE.Vector3(-size * 0.3, size * 0.5, -size * 1.4));
-        under.position.copy(centre).add(new THREE.Vector3(0, -size * 2, size * 0.4));
-        setView(view);
-        setOptions(options);
-        setBusy(false);
-      })
-      .catch((e: unknown) => {
-        if (!live) return;
-        setBusy(false);
-        setError(`The 3D model could not be read: ${e instanceof Error ? e.message : String(e)}`);
-      });
+    };
+    api.current = { setView, setOptions, setDark, load };
 
     // Click a part to see its reference designator.
     const ray = new THREE.Raycaster();
@@ -176,12 +197,12 @@ export default function Board3D({ data, view, dark, options = { parts: true } }:
       camera.updateProjectionMatrix();
       invalidate();
     };
-    const ro = new ResizeObserver(resize);
+    const ro = new (win as unknown as typeof globalThis).ResizeObserver(resize);
     ro.observe(el);
     resize();
     let frame = 0;
     const loop = () => {
-      frame = requestAnimationFrame(loop);
+      frame = win.requestAnimationFrame(loop);
       // Damping keeps moving for a moment after the mouse lets go; update() reports it through 'change'.
       controls.update();
       if (!needs) return;
@@ -190,8 +211,8 @@ export default function Board3D({ data, view, dark, options = { parts: true } }:
     };
     loop();
     return () => {
-      live = false;
-      cancelAnimationFrame(frame);
+      asked = -1;
+      win.cancelAnimationFrame(frame);
       ro.disconnect();
       renderer.domElement.removeEventListener('pointerdown', onDown);
       renderer.domElement.removeEventListener('pointerup', onUp);
@@ -204,9 +225,11 @@ export default function Board3D({ data, view, dark, options = { parts: true } }:
       renderer.domElement.remove();
       api.current = null;
     };
-    // The view and options are applied separately below; a new model rebuilds the scene.
+    // The studio is set up once; the board, view and options are put into it below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data]);
+  }, []);
+
+  useEffect(() => api.current?.load(data), [data]);
 
   useEffect(() => api.current?.setView(view), [view]);
   useEffect(() => api.current?.setOptions(options), [options]);

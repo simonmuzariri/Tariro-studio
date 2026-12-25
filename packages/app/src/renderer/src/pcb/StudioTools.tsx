@@ -3,10 +3,13 @@
  * manufacturing wizard. Every number shown comes from the PCB engine (its board statistics, DRC and
  * file writers); the wizard says "ready" only when every required check passed.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { designRuleProblems, type AutorouteResult, type AutorouterStatus, type BoardInfo, type DesignRules, type PcbProjectInfo, type ReadinessReport } from '@tariro-studio/core';
-import { CircleAlert, CircleCheck, CircleDot, FolderOpen, Info, LoaderCircle, Ruler, Search, Wand2 as Wand } from '../ui/icons';
+import { CircleAlert, CircleCheck, CircleDot, Download, Eye, FolderOpen, Info, LoaderCircle, Ruler, Search, Wand2 as Wand } from '../ui/icons';
 import { Busy, Note, isError, usePcbHost } from './ui';
+import type { GerberSource } from './GerberViewer';
+
+const GerberViewer = lazy(() => import('./GerberViewer'));
 
 type Net = { name: string; pads: number; pour: boolean; routed: boolean };
 const n1 = (v: number | null | undefined, unit = 'mm') => (v === null || v === undefined ? 'unknown' : `${+v.toFixed(3)} ${unit}`);
@@ -401,12 +404,29 @@ export function RulesTab({ project, revision, kicadReady, editing, onEdit }: { p
 const STEPS = ['Measuring the board', 'Running the design rules check', 'Making the Gerber and drill files', 'Making the assembly files', 'Packaging'];
 
 export function ManufacturingWizard({ project, kicadReady, editing, log, onGo }: { project: PcbProjectInfo; kicadReady: boolean; editing: boolean; log: string[]; onGo(tab: 'checks' | 'board' | 'rules'): void }) {
+  const { online } = usePcbHost();
   const [report, setReport] = useState<ReadinessReport | { error: string } | 'busy' | null>(null);
   const [startLog, setStartLog] = useState(0);
+  /** What the Gerber viewer shows: the package, null while it is fetched, or nothing yet (it asks for files). */
+  const [viewing, setViewing] = useState<{ title: string; sources: GerberSource[] | null } | null>(null);
+  const look = async () => {
+    setViewing({ title: '', sources: null });
+    const p = await window.studio.pcb.packageFile(project.id);
+    if (isError(p)) {
+      setViewing(null);
+      return setReport(p);
+    }
+    setViewing({ title: p.name, sources: [p] });
+  };
   const run = async () => {
     setStartLog(log.length);
     setReport('busy');
     setReport(await window.studio.pcb.manufacturing(project.id, null));
+  };
+  const download = async () => {
+    const p = await window.studio.pcb.packageFile(project.id);
+    if (isError(p)) return setReport(p);
+    void window.studio.media.save(p.name, p.bytes);
   };
   const steps = log
     .slice(startLog)
@@ -427,9 +447,9 @@ export function ManufacturingWizard({ project, kicadReady, editing, log, onGo }:
       <div className="pcb-fab">
         <div>
           <h3>Manufacturing package</h3>
-          <p>Checks the board (outline, DRC, unrouted connections, layers, holes), writes the Gerber, drill, BOM, pick-and-place and IPC-D-356 files, and packs them in one zip with a readiness report.</p>
+          <p>Checks the board (outline, DRC, unrouted connections, layers, holes), writes the Gerber, drill, BOM{online ? ' and pick-and-place' : ', pick-and-place and IPC-D-356'} files, and packs them in one zip with a readiness report.</p>
         </div>
-        <button type="button" className="btn primary" disabled={!kicadReady || !project.hasBoard || report === 'busy'} onClick={() => void run()} data-testid="pcb-wizard-run">
+        <button type="button" className="btn primary" disabled={!(kicadReady || online) || !project.hasBoard || report === 'busy'} onClick={() => void run()} data-testid="pcb-wizard-run">
           {report === 'busy' ? 'Checking' : report ? 'Check and make again' : 'Check and make the package'}
         </button>
       </div>
@@ -455,7 +475,7 @@ export function ManufacturingWizard({ project, kicadReady, editing, log, onGo }:
             {report.ready ? <CircleCheck className="icon" aria-hidden="true" /> : <CircleAlert className="icon" aria-hidden="true" />}
             <div>
               <strong>{report.ready ? 'Ready for manufacturing' : `Not ready: ${plural(failed.length, 'check')} failed`}</strong>
-              <span>{report.ready ? 'Every required check passed. Look over the Gerbers in a viewer before you order.' : 'Fix what failed and make the package again. The files below are marked NOT READY.'}</span>
+              <span>{report.ready ? 'Every required check passed. Look over the Gerbers before you order.' : 'Fix what failed and make the package again. The files below are marked NOT READY.'}</span>
             </div>
           </div>
           <ul className="pcb-checklist">
@@ -488,13 +508,35 @@ export function ManufacturingWizard({ project, kicadReady, editing, log, onGo }:
                   <li key={f}>{f}</li>
                 ))}
               </ul>
-              <button type="button" className="btn small" onClick={() => void window.studio.pcb.reveal(project.id, 'fabrication')}>
-                <FolderOpen className="icon sm" aria-hidden="true" />
-                Open the fabrication folder
-              </button>
+              <div className="pcb-row wrap">
+                <button type="button" className="btn small primary" onClick={() => void download()} data-testid="pcb-package-download">
+                  <Download className="icon sm" aria-hidden="true" />
+                  {online ? 'Download the package' : 'Save a copy'}
+                </button>
+                <button type="button" className="btn small" onClick={() => void look()} data-testid="pcb-package-look">
+                  <Eye className="icon sm" aria-hidden="true" />
+                  Look at the Gerbers
+                </button>
+                {!online && (
+                  <button type="button" className="btn small" onClick={() => void window.studio.pcb.reveal(project.id, 'fabrication')}>
+                    <FolderOpen className="icon sm" aria-hidden="true" />
+                    Open the fabrication folder
+                  </button>
+                )}
+              </div>
             </section>
           )}
         </div>
+      )}
+      {(!report || report === 'busy' || isError(report)) && (
+        <button type="button" className="pcb-link" onClick={() => setViewing({ title: '', sources: [] })} data-testid="pcb-gerber-any">
+          Look at Gerber files you already have
+        </button>
+      )}
+      {viewing && (
+        <Suspense fallback={null}>
+          <GerberViewer title={viewing.title} sources={viewing.sources} onClose={() => setViewing(null)} />
+        </Suspense>
       )}
     </section>
   );

@@ -459,6 +459,17 @@ test('PCB: board editor: route by hand, autoroute, fill the ground plane, check,
   await expect(page.getByTestId('brd-status')).toContainText('Routed', { timeout: 60_000 });
   await page.getByTestId('brd-fill').click();
   await expect(page.getByTestId('brd-status')).toContainText('Zones filled', { timeout: 120_000 });
+
+  // The 3D window follows the board beside the layout, and goes out to a real window and back.
+  await page.getByTestId('brd-3d').click();
+  const inPage = page.getByTestId('pcb-window-3d');
+  await expect(inPage.getByTestId('pcb-3d-canvas')).toHaveAttribute('data-ready', 'yes', { timeout: 60_000 });
+  const [own] = await Promise.all([page.waitForEvent('popup'), page.getByTestId('pcb-win-out').click()]);
+  await expect(own.getByTestId('pcb-3d-canvas')).toHaveAttribute('data-ready', 'yes', { timeout: 60_000 });
+  await expect(inPage).toHaveCount(0);
+  await own.getByTestId('pcb-win-back').click();
+  await expect(inPage).toBeVisible();
+  await page.getByTestId('pcb-win-close').click();
   await expect.poll(async () => (await board((h) => h.counts()))!.unrouted, { timeout: 10_000 }).toBe(0);
   const drc = (await board((h) => h.drc()))!;
   expect(drc.codes.filter((c) => ['clearance', 'shorting_items', 'unconnected_items', 'copper_edge_clearance', 'track_width'].includes(c))).toEqual([]);

@@ -1,14 +1,19 @@
 /**
  * The PCB Designer without a computer's own files: projects are kept in the person's Tariro Online
- * account, so a board started in one browser opens in any other. Drawing, the netlist, the checks
- * made here and the parts lists run in the page; the server keeps the files, their earlier versions
- * and the component libraries. The engine's own jobs (zone filling, Gerbers, the 3D model) are not
- * offered here.
+ * account, so a board started in one browser opens in any other. Everything a board needs runs in the
+ * page: drawing, the netlist, the checks, filling zones, the 3D board, the Gerber and drill files and
+ * the manufacturing package. The server keeps the files, their earlier versions and the component
+ * libraries. Only the engine's extra formats (STEP, ODB++, IPC-2581), imports from other tools and
+ * ray-traced pictures stay with the desktop app.
  */
 import { zipSync, strToU8 } from 'fflate';
 import {
   bomCsv,
   designRuleProblems,
+  fillRulesOf,
+  gerberFiles,
+  manufacturingPackage,
+  pcbLayout as B,
   designTextProblem,
   footprintSvg,
   positionsCsv,
@@ -45,7 +50,7 @@ interface DesignFile {
   base: string;
 }
 
-const NOT_HERE = 'This needs the PCB engine, which projects kept online do not have yet. Download the project (Export) and open it in Tariro Studio on a computer.';
+const NOT_HERE = 'This is only in Tariro Studio on a computer. Download the project (Export) and open it there.';
 const SIGN_IN = 'Sign in to Tariro Online to keep PCB projects in your account and work on them anywhere.';
 
 const IMPORT_MAX = 60 * 1024 * 1024;
@@ -166,6 +171,25 @@ export function onlinePcb(save: Save): Pcb {
 
   const off = (problem: string): KicadStatus => ({ found: false, version: null, major: null, location: null, editors: false, libraries: { symbols: null, footprints: null, models: null }, root: '', problem });
   const listing = async (): Promise<Listing> => ((await ready()) ? api<Listing>('GET', '/api/pcb') : { folders: [], projects: [], recent: [], libraries: false });
+  const logs = new Set<(e: { line: string }) => void>();
+  /** Tell the screen what is being done, and let it draw before the next piece of work. */
+  const step = async (s: string) => {
+    logs.forEach((fn) => fn({ line: `step: ${s}` }));
+    await new Promise((r) => setTimeout(r, 20));
+  };
+  /** The manufacturing package last made for a project, to download or send with an order. */
+  const packages = new Map<string, { name: string; bytes: Uint8Array; ready: boolean }>();
+  const zipOf = (files: Record<string, string | Uint8Array>) => zipSync(Object.fromEntries(Object.entries(files).map(([n, t]) => [n, typeof t === 'string' ? strToU8(t) : t])));
+  /** The schematic read, or null when the project has none. */
+  const schematicOf = async (id: string) => {
+    try {
+      const d = await design(id);
+      return { design: await readSchematicDesign(d.root, d.project, d.read), netlist: await schematicNetlist(d.root, d.project, d.read) };
+    } catch (e) {
+      if (e instanceof OnlineError && e.status === 404) return null;
+      throw e;
+    }
+  };
   const never = async () => ({ error: NOT_HERE });
   const manual = async () => ({ phase: 'manual' as const, models: false });
   const none = () => () => {};
@@ -228,7 +252,7 @@ export function onlinePcb(save: Save): Pcb {
     files: (id) => attempt(() => api<PcbFile[]>('GET', at(id, '/files'))),
     openEditor: async () => ({ ok: false, message: NOT_HERE }),
     preview: never,
-    model3d: never,
+    model3d: (id) => attempt(async () => B.boardDrawings((await file(id, '@board')).text)),
     render: never,
 
     check: (id, kind) =>
@@ -254,6 +278,7 @@ export function onlinePcb(save: Save): Pcb {
         const base = projectFileBase(p.name);
         let name: string;
         let bytes: Uint8Array;
+        let warnings: string[] = [];
         if (kind === 'project-zip') {
           const files = await api<PcbFile[]>('GET', at(id, '/files'));
           const zip: Record<string, Uint8Array> = {};
@@ -267,11 +292,27 @@ export function onlinePcb(save: Save): Pcb {
         } else if (kind === 'pos') {
           name = `${base}-positions.csv`;
           bytes = strToU8(positionsCsv((await file(id, '@board')).text));
+        } else if (kind === 'gerbers' || kind === 'drill' || kind === 'fabrication') {
+          const [board, pro] = await Promise.all([file(id, '@board'), file(id, '@project')]);
+          const made = gerberFiles(board.text, base, fillRulesOf(pro.text), new Date().toISOString(), kind === 'drill' ? 'drill' : undefined);
+          warnings = made.warnings;
+          if (kind === 'drill' && !Object.keys(made.files).length) throw new Error('The board has no holes to drill.');
+          name = `${base}-${kind}.zip`;
+          bytes = zipOf(made.files);
+          if (kind === 'fabrication') {
+            const s = await schematicOf(id).catch((e: unknown) => (warnings.push(`There is no bill of materials: ${failure(e).error}`), null));
+            bytes = zipOf({ [`${base}-gerbers.zip`]: bytes, [`${base}-positions.csv`]: positionsCsv(board.text), ...(s ? { [`${base}-bom.csv`]: bomCsv(s.design) } : {}) });
+          }
+        } else if (kind === 'svg') {
+          const root = B.parseBoard((await file(id, '@board')).text);
+          const view = B.buildBoardView(root);
+          name = `${base}-drawings.zip`;
+          bytes = zipOf(Object.fromEntries(B.boardLayers(view).map((l) => [`${base}-${l.replace('.', '_')}.svg`, B.layerSvg(B.layerPlot(view, root, l), B.boardBox(view))])));
         } else throw new Error(NOT_HERE);
         const r = await save(name, bytes);
         if (!r) return null;
         if ('error' in r) throw new Error(r.error);
-        return { dir: '', files: [r.path], warnings: [] };
+        return { dir: '', files: [r.path], warnings };
       }),
     reveal: async () => false,
 
@@ -306,7 +347,12 @@ export function onlinePcb(save: Save): Pcb {
         return { file: f.name, text: f.text, project: f.base };
       }),
     boardWrite: (id, text) => written(id, '@board', 'kicad_pcb', text),
-    fillZones: never,
+    fillZones: (id, text) =>
+      attempt(async () => {
+        const rules = fillRulesOf((await file(id, '@project')).text);
+        const r = B.fillZones(B.parseBoard(text), rules);
+        return { text: B.boardText(r.root) };
+      }),
 
     snapshots: async (id) => {
       await saving.get(id)?.catch(() => undefined);
@@ -335,15 +381,30 @@ export function onlinePcb(save: Save): Pcb {
     autoroute: never,
     autorouteApply: never,
     autorouteDiscard: async () => false,
-    manufacturing: never,
-    packageFile: never,
+    manufacturing: (id, capabilities) =>
+      attempt(async () => {
+        packages.delete(id);
+        const p = await project(id);
+        if (!p) throw new Error('That project was not found.');
+        const base = projectFileBase(p.name);
+        const [board, pro, s] = await Promise.all([file(id, '@board'), file(id, '@project'), schematicOf(id).catch(failure)]);
+        const made = await manufacturingPackage({ base, board: board.text, project: pro.text, design: s && 'design' in s ? s.design : null, netlist: !s ? { error: 'This project has no schematic.' } : 'error' in s ? s : s.netlist, capabilities, now: new Date().toISOString() }, step);
+        const { ready } = made.report;
+        const name = `${base}-manufacturing${ready ? '' : '-NOT-READY'}.zip`;
+        packages.set(id, { name, bytes: zipOf(made.files), ready });
+        return { ...made.report, zip: name };
+      }),
+    packageFile: async (id) => packages.get(id) ?? { error: 'Make the manufacturing package first.' },
 
     onChanged: (cb) => {
       listeners.add(cb);
       return () => void listeners.delete(cb);
     },
     onEditor: none,
-    onLog: none,
+    onLog: (cb) => {
+      logs.add(cb);
+      return () => void logs.delete(cb);
+    },
     onEngineSetup: none,
   };
 }

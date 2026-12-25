@@ -347,7 +347,7 @@ export const ipcContract = {
   'pcb:preview': { args: z.tuple([PcbProjectId, z.enum(['schematic', 'board-front', 'board-back'])]), result: OrFailure(z.object({ svgs: z.array(z.string().max(40 * 1024 * 1024)) })) },
   /** The board as a 3D model (glTF binary), exported by KiCad with the parts' 3D models. */
   /** The board in 3D: the engine's model, its copper, mask and silkscreen drawings (for the board's textures) and the board file. */
-  'pcb:model3d': { args: z.tuple([PcbProjectId]), result: OrFailure(z.object({ glb: Bytes, layers: z.record(z.string(), z.string().max(40 * 1024 * 1024)), board: z.string().max(64 * 1024 * 1024) })) },
+  'pcb:model3d': { args: z.tuple([PcbProjectId]), result: OrFailure(z.object({ glb: Bytes.optional(), layers: z.record(z.string(), z.string().max(40 * 1024 * 1024)), board: z.string().max(64 * 1024 * 1024) })) },
   /** KiCad's ray-traced picture of the board (KiCad 9 or later). */
   'pcb:render': { args: z.tuple([PcbProjectId, z.enum(['top', 'bottom', 'front', 'back', 'left', 'right'])]), result: OrFailure(z.object({ png: Bytes })) },
   'pcb:check': { args: z.tuple([PcbProjectId, z.enum(['erc', 'drc'])]), result: OrFailure(CheckReportSchema) },
@@ -602,7 +602,8 @@ export interface StudioBridge {
     files(id: string): Promise<PcbFile[] | { error: string }>;
     openEditor(id: string, editor: PcbEditor): Promise<{ ok: boolean; message: string }>;
     preview(id: string, kind: 'schematic' | 'board-front' | 'board-back'): Promise<{ svgs: string[] } | { error: string }>;
-    model3d(id: string): Promise<{ glb: Uint8Array; layers: Record<string, string>; board: string } | { error: string }>;
+    /** No `glb` where there is no engine: the board and its parts are then built in the page. */
+    model3d(id: string): Promise<{ glb?: Uint8Array; layers: Record<string, string>; board: string } | { error: string }>;
     render(id: string, side: 'top' | 'bottom' | 'front' | 'back' | 'left' | 'right'): Promise<{ png: Uint8Array } | { error: string }>;
     check(id: string, kind: 'erc' | 'drc'): Promise<CheckReport | { error: string }>;
     netlist(id: string): Promise<{ netlist: Netlist; review: ReviewFinding[] } | { error: string }>;

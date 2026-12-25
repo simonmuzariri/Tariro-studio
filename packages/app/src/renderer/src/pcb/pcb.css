@@ -424,3 +424,56 @@
   .pcb-head > .btn, .pcb-side-head .btn { width: 40px; height: 40px; }
   .pcb-content.canvas .pcb-stage { min-height: 0; }
 }
+
+/* ── the 3D board in a window of its own, over the layout or out on the desktop ── */
+.pcb-win { position: fixed; z-index: 8; display: flex; flex-direction: column; overflow: hidden; border-radius: var(--r-lg); background: var(--surface-0); box-shadow: 0 0 0 1px var(--border), 0 16px 40px -12px #0b101a59; }
+.pcb-win.full { inset: 0; border-radius: 0; }
+:root:not([data-platform='mobile']) .pcb-win.full { top: var(--titlebar-h); }
+.pcb-win-head { display: flex; flex: none; align-items: center; gap: 8px; height: 48px; padding: 0 4px 0 12px; border-bottom: 1px solid var(--border); background: var(--surface-0); color: var(--text); font-size: var(--fs-sm); cursor: move; touch-action: none; user-select: none; }
+.pcb-win-head strong { font-weight: 600; }
+.pcb-win.full .pcb-win-head, .pcb-win-out .pcb-win-head { cursor: default; }
+.pcb-win-head .segmented.small { height: 28px; }
+.pcb-win-grow { flex: 1; }
+.pcb-win { container-type: inline-size; }
+@container (max-width: 460px) {
+  .pcb-win-head { gap: 4px; padding-left: 8px; }
+  .pcb-win-head > strong { display: none; }
+}
+.pcb-win-body { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.pcb-win-body > .pcb-note { margin: 8px; }
+.pcb-win-body > .pcb-busy { margin: 12px; }
+.pcb-win-body .pcb-3d { min-height: 0; border-radius: 0; box-shadow: none; }
+.pcb-win-size { position: absolute; right: 0; bottom: 0; width: 20px; height: 20px; cursor: nwse-resize; touch-action: none; }
+.pcb-win-size::after { content: ''; position: absolute; right: 5px; bottom: 5px; width: 8px; height: 8px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); border-bottom-right-radius: 2px; }
+.pcb-win-out { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--surface-0); }
+/* A phone, upright or on its side, has no room beside the work: the 3D board takes the whole screen. */
+@media (max-width: 700px), (max-height: 500px) {
+  .pcb-win { inset: 0 !important; width: auto !important; height: auto !important; border-radius: 0; }
+  .pcb-win-size, .pcb-win-take, .pcb-win-full { display: none; }
+  .pcb-win-head { cursor: default; }
+}
+
+/* ── the Gerber viewer: the files themselves, over the whole designer ── */
+.gbv-name { overflow: hidden; min-width: 0; color: var(--text-2); font: 500 var(--fs-xs) var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
+.gbv .segmented button { white-space: nowrap; }
+.gbv-open { position: relative; cursor: pointer; white-space: nowrap; }
+.gbv-open input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.gbv-open:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+.gbv-work { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) auto; min-height: 0; }
+.gbv-canvas { position: relative; overflow: hidden; background: #101317; cursor: grab; touch-action: none; }
+.gbv-canvas:active { cursor: grabbing; }
+.gbv-canvas canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.gbv-canvas > .pcb-note, .gbv-canvas > .pcb-busy { position: absolute; top: 16px; left: 16px; max-width: calc(100% - 32px); padding: 8px 12px; border-radius: var(--r-sm); background: var(--surface-0); }
+.gbv-layers { width: 264px; overflow-y: auto; padding: 12px; border-left: 1px solid var(--border); background: var(--surface-0); font-size: var(--fs-sm); }
+.gbv-layers p { margin: 0 0 8px 8px; font-size: var(--fs-sm); color: var(--muted); font-variant-numeric: tabular-nums; }
+.gbv-layers ul { margin: 0 0 12px; padding: 0; list-style: none; }
+.gbv-layers label { display: grid; grid-template-columns: auto 12px minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px; border-radius: var(--r-sm); cursor: pointer; }
+.gbv-layers label:hover { background: var(--surface-1); }
+.gbv-layers label > span:nth-of-type(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gbv-layers small { color: var(--muted); font-variant-numeric: tabular-nums; }
+@media (max-width: 700px) {
+  .gbv-work { grid-template-rows: minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr); }
+  .gbv-layers { width: auto; max-height: 36vh; border-top: 1px solid var(--border); border-left: 0; }
+  .gbv-name { display: none; }
+  .gbv-open span { display: none; }
+}

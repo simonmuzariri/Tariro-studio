@@ -917,3 +917,22 @@ parts, and parts that look as real as the workbench's. How it is built: "The win
 - **Checked:** every unit suite, typecheck, the browser walk-through, the PCB screens at nine sizes
   (`responsive-sweep.mjs`), light and dark. The desktop "template project…" test (section 19) was not run again.
   `npx eslint .` reports the one older error. Not tried on a real phone.
+
+## 23. 3D parts, the 3D window, and Gerber and drill files online (25 December 2026)
+
+What the user asked for: the parts in the 3D view; the PCB layout as its own screen for routing; a separate 3D window;
+Gerber and drill files online, so that the online version is "a full working PCB designing tool".
+
+- **No engine on the server.** Zone filling, Gerbers, drill files, the package and the 3D board are Tariro's own
+  TypeScript in the page, with no new dependency. The table is in "The PCB Designer online" in `docs/PCB_DESIGNER.md`.
+- **3D window:** beside the layout, live, or out in its own window. The 3D view tab works online too.
+- **PCB layout opens on Layers.** *Real* is one press away.
+- **Gerber viewer:** in Export, for the package or any files.
+- **Desktop without the engine:** filling zones and 3D now work; making the files there still needs the engine.
+- **First opening of the 3D view:** the 4.9 second freeze on an old graphics chip is now under 1 second
+  (`compileAsync`).
+- **Checked:** core, server, extensions and app unit suites, typecheck, lint, both browser walk-throughs, the new screens at
+  nine sizes, and three Electron PCB tests (schematic, board, 3D). **Not passed:** the engine test "a generated assistant
+  design…" hit the engine's own DRC time limit on a busy computer (it passed earlier the same day; that code did not
+  change). Not run: the Electron "template project…", "assistant designs…" and "library search…" tests. Not tried on a
+  real phone, and no board ordered from these files yet.

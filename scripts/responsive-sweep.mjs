@@ -4,13 +4,15 @@
 //
 //   npm run build:web -w @tariro-studio/app && node scripts/responsive-sweep.mjs <folder> [device,device] [screen,screen]
 //
+// GL=1 draws with the graphics card: quicker, where there is one.
 // The PCB editors need the desktop's PCB engine, so they are shown with a stand-in for it (a generated board).
 import { chromium } from 'playwright-core';
 import { createServer } from 'node:http';
+import { Buffer } from 'node:buffer';
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
-import { generateKicadProject, templateDesign } from '../packages/core/dist/index.js';
+import { generateKicadProject, gerberFiles, templateDesign } from '../packages/core/dist/index.js';
 
 const OUT = resolve(process.argv[2] ?? 'responsive-shots');
 const only = (i) => (process.argv[i] ? new Set(process.argv[i].split(',')) : null);
@@ -45,7 +47,10 @@ const files = generateKicadProject(templateDesign('esp32-starter', 'Sweep')).fil
 const fileOf = (ext) => files[Object.keys(files).find((f) => f.endsWith(ext))];
 const pcb = { board: fileOf('.kicad_pcb'), sch: fileOf('.kicad_sch') };
 
-const launch = () => chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+/** What the Gerber viewer is given to open. */
+const gerbers = Object.entries(gerberFiles(pcb.board, 'Sweep', { edgeClearance: 0.5, clearance: 0.2 }, '2026-01-01T00:00:00Z').files).map(([name, text]) => ({ name, mimeType: 'application/octet-stream', buffer: Buffer.from(text) }));
+
+const launch = () => chromium.launch({ executablePath: '/usr/bin/google-chrome', args: process.env.GL ? ['--use-angle=gl', '--enable-gpu', '--ignore-gpu-blocklist'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 
 const mockPcb = ({ board, sch }) => {
   const project = { id: 'sweep', name: 'Sweep', folder: '', path: '/Sweep', modifiedAt: new Date().toISOString(), hasSchematic: true, hasBoard: true, external: false };
@@ -141,6 +146,19 @@ const SCREENS = {
       },
     ]),
   ),
+  'board-3d-window': async (page) => {
+    await pcbProject(page);
+    await page.getByTestId('pcb-tab-board').click();
+    await page.getByTestId('brd-3d').click();
+    await page.getByTestId('pcb-window-3d').waitFor();
+  },
+  'pcb-gerbers': async (page) => {
+    await pcbProject(page);
+    await page.getByTestId('pcb-tab-export').click();
+    await page.getByTestId('pcb-gerber-any').click();
+    await page.getByTestId('pcb-gerber-open').setInputFiles(gerbers);
+    await page.locator('.gbv-layers').waitFor();
+  },
   'board-route': async (page) => {
     await pcbProject(page);
     await page.getByTestId('pcb-tab-board').click();

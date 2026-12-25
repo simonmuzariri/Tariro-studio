@@ -48,8 +48,8 @@ requirements, marked as it stands in Tariro Studio's PCB Designer. Internal docu
 time it opens, so nobody downloads KiCad separately. Windows and macOS: not yet.
 
 **Online (25 December 2026):** everything marked **Built** also works in the web app, on projects kept in the
-person's account. **Built (engine)** does not, except ERC, DRC, the BOM and positions, which have quick versions made
-in the page. The engine on Omorfo's server is stage 2 (not built). See "The PCB Designer online" in
+person's account. Of what is **Built (engine)**, these are made in the page too: zone filling, Gerber and drill files,
+the manufacturing package, the 3D view, layer SVGs, quick ERC and DRC, the BOM and positions. See "The PCB Designer online" in
 `docs/PCB_DESIGNER.md`.
 
 ## 1. The workflow
@@ -203,7 +203,7 @@ Every calculator shows its method, its assumptions and warnings for out-of-range
 | DXF | **Planned** |
 | Readiness wizard: never "ready" unless every required check passes | **Built** |
 | Board size, layers, smallest track and hole | **Built (engine)** |
-| Gerber and drill viewer | **Planned** (acceptance step 16) |
+| Gerber and drill viewer | **Built**: Export, for the package or any files |
 | BOM: generation, grouping, quantities, CSV | **Built (engine)** |
 | Supplier part numbers, prices, stock | **Planned**: needs a real supplier connection; nothing is invented |
 | Editable BOM, substitutions, duplicate detection | **Planned** |
@@ -253,7 +253,7 @@ Planned: context menus, dockable panels, customizable toolbars, a simulation wor
 | 13. 3D | Built (engine) |
 | 14. BOM | Built (engine) |
 | 15. Gerber and drill | Built (engine) |
-| 16. Look at them in a Gerber viewer | **Planned** |
+| 16. Look at them in a Gerber viewer | **Built** |
 | 17. Pick-and-place and assembly documents | Partial (positions yes, assembly drawings no) |
 
 Not yet done: one Electron test that runs all seventeen steps in a row. Today's tests cover steps
@@ -261,8 +261,8 @@ Not yet done: one Electron test that runs all seventeen steps in a row. Today's 
 
 ## Next, in order
 
-0. The engine on Omorfo's server for the online PCB Designer: zone filling, full checks, Gerbers, 3D.
-1. A Gerber and drill viewer (step 16), reading the files the wizard makes.
+0. Optional: the engine on Omorfo's server, for STEP, ODB++, IPC-2581 and its full checks online. The rest no longer needs it.
+1. A first real order made from the online Gerber files, to prove them with a manufacturer.
 2. SPICE simulation: the netlist exists; ngspice (BSD) as a separate program, like the engine.
 3. Differential pairs and push-and-shove in the in-app router.
 4. Footprint and symbol editors in the app.

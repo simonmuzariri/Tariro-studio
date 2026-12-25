@@ -3,7 +3,7 @@
  * finding what is under the pointer. Layers are drawn back to front with the active copper layer on
  * top, each in its own colour; a highlighted net dims everything else.
  */
-import { pcbLayout as B } from '@tariro-studio/core';
+import { textStrokes, pcbLayout as B } from '@tariro-studio/core';
 import type { TopPicture } from './partPictures';
 
 type Pt = B.Pt;
@@ -191,20 +191,15 @@ export function drawBoard(ctx: CanvasRenderingContext2D, st: DrawState) {
     const sel = isSel(st, g.uuid) || (g.fp ? isSel(st, g.fp) : false);
     const c = sel ? '#ffffff' : st.hover === g.uuid ? '#fff8c8' : colour;
     if (g.kind === 'text' && g.text) {
-      ctx.save();
-      const p = g.pts[0]!;
-      ctx.translate(p.x, p.y);
-      let a = g.angle ?? 0;
-      if (a > 90 || a <= -90) a = B.normDeg(a + 180);
-      ctx.rotate((-a * Math.PI) / 180);
-      if (g.mirror) ctx.scale(-1, 1);
-      const size = g.textSize ?? 1;
-      ctx.font = `600 ${size * 1.25}px system-ui, sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = c;
-      ctx.fillText(g.text, 0, 0);
-      ctx.restore();
+      // The same strokes the Gerber files are written with, so the screen shows what is printed.
+      ctx.strokeStyle = c;
+      ctx.lineWidth = Math.max(g.width, px);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (const pts of textStrokes(g)) {
+        polyline(ctx, pts);
+        ctx.stroke();
+      }
     } else if (g.kind === 'dimension' && g.pts.length >= 2) {
       const [a, b] = g.pts as [Pt, Pt];
       ctx.strokeStyle = c;

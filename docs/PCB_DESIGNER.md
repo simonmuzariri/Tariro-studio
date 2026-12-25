@@ -77,9 +77,25 @@ are Tariro's own code, so they run in the page; the server only keeps files and 
   goes to History either way.
 * **One press from schematic to board:** "Make the PCB" numbers the parts, saves, puts every part on the
   board with its connections, and arranges them inside the outline (a new one if there is none).
-* **Not online yet:** zone filling, Gerber and drill files, the 3D view and the engine's full ERC and DRC. They
-  need the engine on the server (stage 2: `kicad-cli` in a container, one job at a time). Until then people
-  download the project and open it in the desktop app.
+* **From layout to manufacturer, in the page** (no engine, nothing extra on the server); the table below says how.
+* **Only on the desktop:** STEP, ODB++, IPC-2581, IPC-D-356, the schematic PDF, imports from other board tools,
+  ray-traced pictures, Freerouting, and the engine's own full ERC and DRC (online has the quick ones).
+
+| Made in the page | Where |
+| --- | --- |
+| Zone filling: a fine grid finds the free copper, its edges are simplified, then thermal spokes and islands. Follows the net classes' clearances, pads' own clearances, holes, keepouts and priorities | `core/pcb/layout/fill.ts` |
+| What is on each layer (pads, tracks, mask openings, paste, print, outline) and every hole: the 3D board, the layer drawings and the Gerbers all start from this | `core/pcb/layout/plot.ts` |
+| Gerber X2 files, their job file, Excellon drill files (plated and not) | `core/pcb/gerber.ts` |
+| Reading Gerber and drill files back | `core/pcb/gerber-read.ts` |
+| The manufacturing package with its readiness report. Zones are poured again first | `core/pcb/fabricate.ts` |
+| Tariro's own line letters for text on the board (screen, 3D and files are the same) | `core/pcb/stroke-font.ts` |
+| The 3D board without an engine: body, holes, and each part from its footprint | `app/…/pcb/ownBoard.ts`, `boardModel.ts` |
+| Gerber viewer, for the package or anyone's files | `app/…/pcb/GerberViewer.tsx` |
+
+* **Checked against KiCad (December 2026):** copper, masks, paste, outline and holes are the same as its Gerbers on the
+  starter boards and match on its demo boards, apart from the letters. The fills are nearly the same, a little
+  further from other nets, without shorts. KiCad's DRC accepts the filled LED board (its DRC of larger ones is too
+  slow here to have been run). No board has been ordered from a manufacturer with these files yet.
 * **Checked against KiCad (December 2026):** the netlist is the same as `kicad-cli`'s on 32 demo designs, and
   the quick ERC's errors (pin not connected, pin not driven, power not driven, pin conflicts) are equal on 7.
 
@@ -90,6 +106,16 @@ get `DrawingPanels` (`placing.ts`): the part to place, whether their details sho
 a part dragged from the panel follows the pointer over the canvas (`begin`, `over`, `drop`, `cancel`). Dragging uses
 pointer events, so it works by touch. Under 1100 px the side panel lies over the work, and hides while a part is dragged.
 A fitted drawing is fitted again when a panel folds; any other view keeps its middle.
+
+## The 3D window
+
+*3D window* on the PCB layout opens the board in 3D beside the drawing (`Board3DWindow.tsx`). It follows the board as
+it is edited, half a second after a change and before it is saved, and keeps the view. It moves by its title, resizes
+by its corner, and fills the screen on a phone. One button takes it out into a real window for a second screen; the
+desktop app allows that one window by name (`main/index.ts`, `tariro-3d`) and closes it with the app. The 3D view tab
+is still there. On the desktop it shows Tariro's board at once, then the engine's with the makers' models when it is ready.
+
+The layout opens on *Layers*, for routing; *Real* shows it as it will look.
 
 ## Pictures of parts
 
@@ -193,6 +219,10 @@ offline; it does not call a language model.
   `packages/server/test/pcb.test.ts` — the PCB Designer online.
 * `scripts/online-pcb-flow.mjs` — the same in a real browser against a running server: draw, make the board,
   route, check, export, two pages at once, History, offline, import, a phone.
+* `packages/core/test/pcb-fab.test.ts` — zone filling, layers, Gerber and drill files, reading them back, the package.
+* `scripts/online-pcb-make.mjs` — in a real browser: route, fill, the 3D window (floating and on its own), the 3D view,
+  the package, each download, the Gerber viewer. `GL=1` uses the graphics card; add `phone` for a phone.
+* `scripts/pcb-fab-compare.mjs` — our fills, Gerbers and drill files against KiCad's for a board file.
 
 * `packages/core/test/pcb-layout.test.ts` — the board editor's engine: geometry, reading boards (pads in board
   coordinates, outline loops), turning and flipping parts (checked against KiCad's Python: 88 pads, 0.0 mm),

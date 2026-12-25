@@ -5,7 +5,8 @@ import { topPicture, type PictureOf, type TopPicture } from './partPictures';
 /** What each footprint is pictured from: worked out once for each footprint object (an edit makes a new one). */
 const known = new WeakMap<B.BrdFootprint, PictureOf & { id: string }>();
 
-function describe(f: B.BrdFootprint): PictureOf & { id: string } {
+/** What a footprint's part is pictured from, seen from its own side (one on the back is turned over). */
+export function pictureOf(f: B.BrdFootprint): PictureOf & { id: string } {
   const have = known.get(f);
   if (have) return have;
   // Back into the footprint's own frame, unturned.
@@ -13,7 +14,7 @@ function describe(f: B.BrdFootprint): PictureOf & { id: string } {
   const [c, s] = [Math.cos(a), Math.sin(a)];
   const local = (p: B.Pt) => {
     const [x, y] = [p.x - f.at.x, p.y - f.at.y];
-    return { x: x * c - y * s, y: x * s + y * c };
+    return { x: x * c - y * s, y: (x * s + y * c) * (f.side === 'bottom' ? -1 : 1) };
   };
   const pads: LookPad[] = f.pads
     .filter((p) => p.kind !== 'np_thru_hole')
@@ -36,6 +37,6 @@ function describe(f: B.BrdFootprint): PictureOf & { id: string } {
 /** A part's body from above, about the footprint's own position; undefined while it is being made. */
 export function bodyPictures(f: B.BrdFootprint, ready: () => void): TopPicture | null | undefined {
   if (f.side !== 'top' || f.dnp) return null;
-  const d = describe(f);
+  const d = pictureOf(f);
   return topPicture(d, Math.round(f.angle * 10) / 10, d.id, ready);
 }
