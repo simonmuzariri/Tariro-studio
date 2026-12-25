@@ -316,7 +316,7 @@ export function Home() {
             <Link to="/account" className="btn primary" data-testid="home-signup">
               Create a free account
             </Link>
-            <Link to="/account" className="btn on-dark">
+            <Link to="/signin" className="btn on-dark">
               Sign in
             </Link>
           </div>
