@@ -39,7 +39,7 @@ export interface ProjectSummary {
 /** The sign-in services, in the order their buttons are shown. */
 export const SERVICES = { google: 'Google', facebook: 'Facebook', github: 'GitHub' } as const;
 export type Service = keyof typeof SERVICES;
-type Providers = Record<Service, boolean> & { reset: boolean };
+type Providers = Record<Service, boolean> & { reset: boolean } & { /** False: from 13, people sign up only with one of the services. */ passwordSignup?: boolean };
 
 const TOKEN_KEY = 'tariro.online.token';
 const SERVER_KEY = 'tariro.online.server';
@@ -219,7 +219,7 @@ export const online = {
   },
   async loadProviders(): Promise<void> {
     const p = await api<Providers>('GET', '/api/auth/providers').catch(() => null);
-    if (p) set({ providers: { google: !!p.google, github: !!p.github, facebook: !!p.facebook, reset: !!p.reset } });
+    if (p) set({ providers: { google: !!p.google, github: !!p.github, facebook: !!p.facebook, reset: !!p.reset, passwordSignup: p.passwordSignup !== false } });
   },
   /**
    * Sign in with Google, Facebook or GitHub. In a browser the page goes there and comes back. The desktop and

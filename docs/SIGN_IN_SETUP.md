@@ -2,10 +2,35 @@
 
 **Tariro Studio online is only for people who are signed in.** Opening `/app/` signed out goes to the sign-in page and back again afterwards, and the server gives none of the app's files to anyone else. The rest of the site (docs, shop, downloads) is open, and the installed desktop and Android apps work without an account.
 
+## The live site: studio.omorfotech.co.zw
+
+Each company needs someone from Omorfo Tech Labs to register Tariro Studio once. That gives two keys, an ID and a secret. Add them to GitHub, and the next deploy puts them on the server.
+
+| | Register at | Address to send people back to |
+|---|---|---|
+| Google | https://console.cloud.google.com/auth/clients | `https://studio.omorfotech.co.zw/api/auth/google/callback` |
+| Facebook | https://developers.facebook.com/apps | `https://studio.omorfotech.co.zw/api/auth/facebook/callback` |
+| GitHub | https://github.com/settings/developers | `https://studio.omorfotech.co.zw/api/auth/github/callback` |
+
+The steps for each are in sections 2 to 4 below, with `tariro.example.org` read as `studio.omorfotech.co.zw`. Then, in this repository on GitHub:
+
+1. Open **Settings → Secrets and variables → Actions → New repository secret**, and add each pair:
+   - `TARIRO_GOOGLE_CLIENT_ID` and `TARIRO_GOOGLE_CLIENT_SECRET`
+   - `TARIRO_FACEBOOK_CLIENT_ID` and `TARIRO_FACEBOOK_CLIENT_SECRET`
+   - `TARIRO_GITHUB_CLIENT_ID` and `TARIRO_GITHUB_CLIENT_SECRET`
+2. Open **Actions → Deploy Tariro Studio → Run workflow**, on `master`.
+3. Open https://studio.omorfotech.co.zw/account. The buttons for the pairs you added are there.
+
+They can be added one at a time. Never put a secret in a file in the repository, a chat or an email.
+
+## The ways to sign in
+
+**Once any of the three is set, that is how people of 13 and over sign up.** The username and password form is then only for under-13s, with a class code. Accounts that already have a password still sign in with it. On a server with none of the three, such as a school's own, everyone signs up with a username.
+
 Tariro accounts can sign in six ways:
 
 - **A username** and password, as before. This is the only way for under-13s and class seats.
-- **An email address** and password. The email is optional at sign-up, for 13 and over.
+- **An email address** and password, on a server with none of the three services. The email is optional at sign-up, for 13 and over.
 - **Google**, for 13 and over, once its keys are set.
 - **Facebook**, for 13 and over, once its keys are set.
 - **GitHub**, for 13 and over, once its keys are set.
@@ -26,12 +51,13 @@ This is the address people type to reach the site, with no slash at the end. Goo
 ## 2. Google
 
 1. Open the [Google Cloud console](https://console.cloud.google.com/), and make a project for Tariro, or choose one.
-2. Under **APIs & Services → OAuth consent screen**:
-   - Choose External.
-   - Give the app name (Tariro Studio), a support email, the logo, and the addresses of the privacy policy (`/privacy`) and the terms (`/terms`).
-   - Add the scopes `openid`, `email` and `profile`.
-   - Publish it when you are ready. While it is in testing, only the test users you list can sign in.
-3. Under **APIs & Services → Credentials**, choose **Create credentials → OAuth client ID**, with the type **Web application**.
+2. Open **Google Auth Platform** and set it up:
+   - App name (Tariro Studio) and a support email.
+   - Audience: **External**.
+   - Under **Branding**: the home page, the privacy policy (`/privacy`), the terms (`/terms`) and the site's domain. Google shows the name and logo to people only after it has verified the brand, which you ask for there.
+   - Under **Data access**: only `openid` and `email`. Tariro asks for nothing else.
+   - Under **Audience**, press **Publish app**. While it is in testing, only the test users you list can sign in.
+3. Under **Clients**, choose **Create client**, with the type **Web application**.
    - **Authorised redirect URI:** `https://tariro.example.org/api/auth/google/callback`
 4. Copy the client ID and the secret into:
 
@@ -55,7 +81,7 @@ TARIRO_GITHUB_CLIENT_SECRET=…
 
 ## 4. Facebook
 
-1. Open [Meta for Developers](https://developers.facebook.com/apps/) and create an app that signs people in with **Facebook Login**.
+1. Open [Meta for Developers](https://developers.facebook.com/apps/) and create an app with the use case **Authenticate and request data from users with Facebook Login**.
 2. In the app's settings for Facebook Login, under **Valid OAuth Redirect URIs**, add:
    - `https://tariro.example.org/api/auth/facebook/callback`
 3. Make sure the app may ask for the `public_profile` and `email` permissions.
@@ -67,7 +93,7 @@ TARIRO_FACEBOOK_CLIENT_ID=…
 TARIRO_FACEBOOK_CLIENT_SECRET=…
 ```
 
-6. Switch the app to **Live**. Until then only people with a role in the Meta app can sign in. Meta may ask to verify the business first.
+6. Publish the app (Meta has also called this switching it to **Live**). Until then only people with a role in the Meta app can sign in. Meta may ask to verify the business first.
 
 Some Facebook accounts share no email (they joined with a phone number, or said no). They can still sign in; Tariro just has no email for them.
 

@@ -6,7 +6,7 @@ It needs the repository secrets `SERVER_HOST`, `SERVER_USER` and `SERVER_SSH_KEY
 | On the server | What it holds |
 |---|---|
 | `/opt/tariro-studio` | The built server, web app and website. Replaced by every deploy. |
-| `/opt/tariro-data` | The database, `downloads/` (installers) and `env` (secrets). Never touched by a deploy. Back it up. |
+| `/opt/tariro-data` | The database, `downloads/` (installers) and `env` (secrets). A deploy changes only the sign-in keys in `env`. Back it up. |
 
 The server runs under PM2 as `tariro-server` on `127.0.0.1:8787`, behind nginx (`nginx.conf`).
 
@@ -29,6 +29,8 @@ TARIRO_PARTS_DATA=/opt/tariro-data node packages/server/dist/cli.js add-account 
 
 ## Optional settings
 
-Put these in `/opt/tariro-data/env`, then run `pm2 restart tariro-server`: `TARIRO_GOOGLE_CLIENT_ID` and `_SECRET`,
-`TARIRO_GITHUB_CLIENT_ID` and `_SECRET`, `TARIRO_SMTP_URL`, `TARIRO_MAIL_FROM`, `ANTHROPIC_API_KEY`
+The Google, Facebook and GitHub sign-in keys come from the repository's secrets: each deploy writes them into a marked
+block of `/opt/tariro-data/env` (`sign-in-keys.sh`). Add or change them in GitHub, then run the deploy again.
+
+Put these in `/opt/tariro-data/env` yourself, then run `pm2 restart tariro-server`: `TARIRO_SMTP_URL`, `TARIRO_MAIL_FROM`, `ANTHROPIC_API_KEY`
 (the code agent also needs `@anthropic-ai/sdk` installed). See `docs/SIGN_IN_SETUP.md`.

@@ -30,7 +30,7 @@ beforeAll(async () => {
   await new Promise<void>((ok) => provider.listen(0, '127.0.0.1', ok));
   prov = `http://127.0.0.1:${(provider.address() as AddressInfo).port}`;
   const p = { clientId: 'cid', clientSecret: 'secret', authorizeUrl: `${prov}/authorize`, tokenUrl: `${prov}/token` };
-  server = createTariroServer({ store, claude: async () => 'not set up', auth: { google: { ...p, apiUrl: `${prov}/userinfo` }, github: { ...p, apiUrl: prov }, facebook: { ...p, apiUrl: prov }, mailer } }).server;
+  server = createTariroServer({ store, claude: async () => 'not set up', auth: { google: { ...p, apiUrl: `${prov}/userinfo` }, github: { ...p, apiUrl: prov }, facebook: { ...p, apiUrl: prov }, mailer, passwordSignup: true } }).server;
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -84,7 +84,7 @@ describe('email and password', () => {
     expect(twice.data['error']).toMatch(/already uses that email/);
   });
   it('resets a forgotten password with an emailed link, once', async () => {
-    expect((await call('GET', '/api/auth/providers')).data).toEqual({ google: true, github: true, facebook: true, email: true, reset: true });
+    expect((await call('GET', '/api/auth/providers')).data).toEqual({ google: true, github: true, facebook: true, email: true, reset: true, passwordSignup: true });
     // The same answer for an email no account has (nothing is sent).
     expect((await call('POST', '/api/password/forgot', { email: 'nobody@example.org' })).status).toBe(200);
     expect(mail).toHaveLength(0);
@@ -214,5 +214,30 @@ describe('the SMTP sender', () => {
     expect(got.some((l) => l.startsWith('AUTH'))).toBe(false);
     await expect(m.send('a@b.org\r\nBcc: x@y.org', 'Hi', 'Body')).rejects.toThrow(/Not one email address/);
     await new Promise<void>((ok) => smtp.close(() => ok()));
+  });
+});
+
+describe('a server with a sign-in service', () => {
+  it('takes only under-13s with a username and password', async () => {
+    const s = createTariroServer({ store: new Store(), claude: async () => 'off', auth: { google: { clientId: 'c', clientSecret: 's' } } });
+    await new Promise<void>((ok) => s.server.listen(0, '127.0.0.1', ok));
+    const at = `http://127.0.0.1:${(s.server.address() as AddressInfo).port}`;
+    const post = async (path: string, body: unknown) => {
+      const r = await fetch(at + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      return { status: r.status, error: ((await r.json()) as { error?: string }).error };
+    };
+    try {
+      expect(await (await fetch(at + '/api/auth/providers')).json()).toMatchObject({ google: true, facebook: false, passwordSignup: false });
+      const teacher = await s.online.signUp({ name: 'the-teacher', password: 'long enough pw', kind: 'educator', dob: yearsAgo(40) });
+      const { code } = s.online.createClass(teacher, 'One');
+      const who = { password: 'long enough pw', classCode: code };
+      for (const b of [{ name: 'a-teen', kind: 'student', dob: yearsAgo(15) }, { name: 'a-teacher', kind: 'educator', dob: yearsAgo(30) }, { name: 'a-school', kind: 'school', schoolName: 'High' }])
+        expect(await post('/api/signup', { ...who, ...b })).toEqual({ status: 400, error: 'From 13, sign up with Google, Facebook or GitHub.' });
+      expect((await post('/api/accounts', { name: 'side-door', password: 'long enough pw' })).status).toBe(403);
+      expect((await post('/api/signup', { ...who, name: 'a-child', kind: 'student', dob: yearsAgo(10) })).status).toBe(201);
+      expect((await post('/api/sessions', { name: 'the-teacher', password: 'long enough pw' })).status).toBe(201);
+    } finally {
+      await new Promise<void>((ok) => s.server.close(() => ok()));
+    }
   });
 });

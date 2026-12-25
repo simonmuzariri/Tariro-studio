@@ -432,6 +432,7 @@ export const DOCS: DocPage[] = [
       <>
         <p className="lead">On a site run by a Tariro server, an account keeps projects online and connects students to their teacher’s class. Tariro Studio in the browser needs one. The installed app works without it.</p>
         <h2>Accounts</h2>
+        <p>From 13, you sign up with Google, Facebook or GitHub where the site offers them. Otherwise, you choose a username and password.</p>
         <table>
           <tbody>
             <tr>

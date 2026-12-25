@@ -6,8 +6,8 @@ import type { Server } from 'node:http';
 import { askAgent, checkRequest, claudeFromEnv, type ClaudeClient } from './agent.js';
 import { deleteAccount, previewDeletion } from './deletion.js';
 import { Live } from './live.js';
-import { Online, PROJECT_MAX_BYTES, type Kind } from './online.js';
-import { authFromEnv, authRoutes, type AuthOptions } from './auth.js';
+import { ageOn, Online, PROJECT_MAX_BYTES, type Kind } from './online.js';
+import { authFromEnv, authRoutes, passwordSignup, type AuthOptions } from './auth.js';
 import { mailerFromEnv } from './mail.js';
 import { Bytes, createPartsServer, type Route, type ServerOptions } from './server.js';
 import { StoreError, type Account } from './store.js';
@@ -38,6 +38,9 @@ export function onlineRoutes(online: Online, live: Live, opts: OnlineOptions = {
       /^\/api\/signup$/,
       async ({ body }) => {
         const b = (await body()) as Record<string, unknown>;
+        const dob = str(b['dob'], 10);
+        const child = b['kind'] === 'student' && (!dob || ageOn(dob, new Date()) < 13);
+        if (opts.auth && !passwordSignup(opts.auth) && !child) throw new StoreError(400, 'From 13, sign up with Google, Facebook or GitHub.');
         const a = await online.signUp({
           name: str(b['name'], 40),
           password: str(b['password'], 300),
@@ -328,7 +331,7 @@ export function createTariroServer(opts: ServerOptions & OnlineOptions): { serve
   const online = new Online(opts.store);
   const live = new Live(online);
   const auth = opts.auth ?? { ...authFromEnv(), ...(mailerFromEnv() ? { mailer: mailerFromEnv()! } : {}) };
-  const server = createPartsServer({ ...(auth.publicUrl ? { publicUrl: auth.publicUrl } : {}), ...opts, online: true, routes: [...onlineRoutes(online, live, opts), ...authRoutes(online, auth), ...(opts.routes ?? [])] });
+  const server = createPartsServer({ ...(auth.publicUrl ? { publicUrl: auth.publicUrl } : {}), ...opts, ...(passwordSignup(auth) ? {} : { openSignup: false }), online: true, routes: [...onlineRoutes(online, live, { ...opts, auth }), ...authRoutes(online, auth), ...(opts.routes ?? [])] });
   live.attach(server);
   server.on('close', () => live.close());
   return { server, online, live };

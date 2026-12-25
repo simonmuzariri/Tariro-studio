@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
-import { account, ApiError, appReturn, navigate, openApp, useAccount, useTitle } from '../lib';
+import { account, ApiError, appReturn, navigate, openApp, useAccount, useSearch, useTitle } from '../lib';
 import { AccountForm, FinishForm, Icons, Link, ResetForm } from '../ui';
 
 /** What the address asks for: a sign-in with Google, Facebook or GitHub coming back, finishing a new account, or a reset link. */
 function useAccountStep() {
-  const q = new URLSearchParams(location.search);
+  const q = new URLSearchParams(useSearch());
   return { signin: q.get('signin'), finish: q.get('finish'), reset: q.get('reset') };
 }
 

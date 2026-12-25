@@ -112,3 +112,11 @@
 @media (max-width: 350px) {
   .btn.ol-provider { gap: 0; font-size: 0; }
 }
+
+/* Where Google, Facebook and GitHub are the way in, they stand one above the other. */
+.si-provider-row.stack { grid-auto-flow: row; grid-auto-columns: auto; gap: 12px; }
+.si-provider-row.stack .btn.ol-provider { height: 48px; gap: 12px; border-radius: 24px; font-size: 16px; font-weight: 600; }
+.btn.si-young { height: 44px; border-radius: 22px; background: transparent; box-shadow: inset 0 0 0 1px var(--border-strong); color: var(--text-2); font: 500 15px var(--si-font); }
+.btn.si-young:hover:not(:disabled) { background: var(--surface-0); color: var(--text); }
+.si-or { margin: 0; text-align: center; color: var(--text-2); font-size: 14px; }
+.si-card .link-btn.si-back { justify-self: center; font-size: 14px; }

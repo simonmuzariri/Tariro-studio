@@ -23,6 +23,16 @@ export function usePath(): string {
     () => location.pathname,
   );
 }
+/** What follows the ? in the address: a page that reads it is drawn again when it changes. */
+export function useSearch(): string {
+  return useSyncExternalStore(
+    (fn) => {
+      routeListeners.add(fn);
+      return () => routeListeners.delete(fn);
+    },
+    () => location.search,
+  );
+}
 /** Links inside the site go through the router; /app/, /downloads/ and others load normally. */
 export function onLinkClick(e: React.MouseEvent<HTMLAnchorElement>): void {
   const href = e.currentTarget.getAttribute('href') ?? '';
@@ -59,6 +69,8 @@ export interface Providers {
   github: boolean;
   facebook: boolean;
   email: boolean;
+  /** False: from 13, people sign up only with one of the services above. */
+  passwordSignup?: boolean;
   /** Can a forgotten password be reset with an emailed link? */
   reset: boolean;
 }

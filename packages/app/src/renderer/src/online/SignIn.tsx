@@ -122,8 +122,8 @@ const FacebookMark = () => (
 );
 const MARKS: Record<Service, () => ReactNode> = { google: GoogleMark, facebook: FacebookMark, github: GitHubMark };
 
-/** Google, Facebook and GitHub side by side, for those the server has set up (13 and over). */
-function ProviderButtons() {
+/** Google, Facebook and GitHub for those the server has set up: side by side, or one above the other where they lead (13 and over). */
+function ProviderButtons({ stack }: { stack?: boolean }) {
   const { providers, waiting } = useOnline();
   const { note, run } = useNote();
   const on = (Object.keys(SERVICES) as Service[]).filter((p) => providers[p]);
@@ -140,21 +140,23 @@ function ProviderButtons() {
   const names = on.map((p) => SERVICES[p]).join(', ').replace(/, ([^,]*)$/, ' and $1');
   return (
     <div className="ol-providers">
-      <div className="si-provider-row">
+      <div className={`si-provider-row${stack ? ' stack' : ''}`}>
         {on.map((p) => {
           const Mark = MARKS[p];
           return (
             <button key={p} type="button" className="btn ol-provider" onClick={() => void run(() => online.signInWith(p))} aria-label={`Continue with ${SERVICES[p]}`} data-testid={`ol-${p}`}>
               <Mark />
-              {SERVICES[p]}
+              {stack ? `Continue with ${SERVICES[p]}` : SERVICES[p]}
             </button>
           );
         })}
       </div>
       <Note note={note} />
-      <small className="ol-muted">
-        {names} {on.length > 1 ? 'are' : 'is'} for 13 and over
-      </small>
+      {!stack && (
+        <small className="ol-muted">
+          {names} {on.length > 1 ? 'are' : 'is'} for 13 and over
+        </small>
+      )}
     </div>
   );
 }
@@ -211,12 +213,14 @@ function Auth({ sub, onClassCode }: { sub?: string | undefined; onClassCode: (co
   const [f, setF] = useState({ name: '', password: '', dob: '', display: '', classCode: linkClassCode, schoolName: '', email: '' });
   const [forgot, setForgot] = useState(false);
   const [shown, setShown] = useState(false);
-  const { server } = useOnline();
+  const [young, setYoung] = useState(false);
+  const { server, providers } = useOnline();
+  const services = providers.passwordSignup === false;
   const { note, setNote, run } = useNote();
   const field = (k: keyof typeof f) => ({ value: f[k], onChange: (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value }) });
   const child = kind === 'student' && f.dob !== '' && yearsSince(f.dob) < 13;
   const up = mode === 'up';
-  const switchTo = (m: 'in' | 'up') => (setMode(m), setNote(null), setShown(false));
+  const switchTo = (m: 'in' | 'up') => (setMode(m), setYoung(false), setNote(null), setShown(false));
   const submit = (e: FormEvent) => {
     e.preventDefault();
     void run(() =>
@@ -234,10 +238,49 @@ function Auth({ sub, onClassCode }: { sub?: string | undefined; onClassCode: (co
     );
   };
   if (forgot) return <Forgot onBack={() => setForgot(false)} />;
+  const agree = (
+    <p className="si-agree" data-testid="ol-agree">
+      By creating an account you agree to the{' '}
+      <a href={`${server}/terms`} target="_blank" rel="noopener">
+        terms
+      </a>{' '}
+      and{' '}
+      <a href={`${server}/privacy`} target="_blank" rel="noopener">
+        privacy policy
+      </a>
+      . Under 18? Ask a parent or guardian first.
+    </p>
+  );
+  const other = (
+    <p className="si-switch">
+      {up ? 'Have an account?' : 'New to Tariro?'}{' '}
+      <button type="button" className="link-btn" onClick={() => switchTo(up ? 'in' : 'up')} data-testid={up ? 'ol-mode-in' : 'ol-mode-up'}>
+        {up ? 'Sign in' : 'Create an account'}
+      </button>
+    </p>
+  );
+  if (up && services && !young)
+    return (
+      <div className="ol-auth" data-testid="ol-signup-services">
+        <Title sub="We get your email address from them, never your password">Create an account</Title>
+        <ProviderButtons stack />
+        {agree}
+        <button type="button" className="btn si-young" onClick={() => (setYoung(true), setKind('student'))} data-testid="ol-young">
+          Under 13? Join with a class code
+        </button>
+        {other}
+      </div>
+    );
   return (
     <form className={`ol-auth${up ? ' wide' : ''}`} onSubmit={submit} data-testid="ol-auth">
-      <Title sub={sub ?? (up ? 'For your projects, classes and live lessons' : 'Your projects and classes are where you left them')}>{up ? 'Create an account' : 'Sign in'}</Title>
-      {up && (
+      <Title sub={sub ?? (up && services ? 'Your teacher gives you the class code. No email needed' : up ? 'For your projects, classes and live lessons' : 'Your projects and classes are where you left them')}>{up ? 'Create an account' : 'Sign in'}</Title>
+      {!up && services && (
+        <>
+          <ProviderButtons stack />
+          <p className="si-or">Or with a username</p>
+        </>
+      )}
+      {up && !services && (
         <fieldset className="si-kinds">
           <legend className="si-sr">I am a</legend>
           <div className="si-kind-row">
@@ -294,7 +337,7 @@ function Auth({ sub, onClassCode }: { sub?: string | undefined; onClassCode: (co
             <small>Only for the age rules</small>
           </label>
         )}
-        {up && !child && (
+        {up && !services && !child && (
           <label className="ol-field">
             Email (optional)
             <input {...field('email')} type="email" autoComplete="email" maxLength={254} data-testid="ol-email" />
@@ -303,17 +346,17 @@ function Auth({ sub, onClassCode }: { sub?: string | undefined; onClassCode: (co
         )}
         {up && kind === 'student' && (
           <label className="ol-field">
-            {child ? 'Class code' : 'Class code (optional)'}
+            {child || services ? 'Class code' : 'Class code (optional)'}
             <input
               value={f.classCode}
               onChange={(e) => (field('classCode').onChange(e), onClassCode(e.target.value))}
               maxLength={12}
               autoCapitalize="characters"
               className="si-code"
-              required={child}
+              required={child || services}
               data-testid="ol-classcode"
             />
-            <small>{child ? 'Under 13, you join through your teacher’s class. No email needed' : 'If your teacher gave you one'}</small>
+            <small>{child || services ? 'Under 13, you join through your teacher’s class. No email needed' : 'If your teacher gave you one'}</small>
           </label>
         )}
       </div>
@@ -323,29 +366,17 @@ function Auth({ sub, onClassCode }: { sub?: string | undefined; onClassCode: (co
         </button>
       )}
       <Note note={note} />
-      {up && (
-        <p className="si-agree" data-testid="ol-agree">
-          By creating an account you agree to the{' '}
-          <a href={`${server}/terms`} target="_blank" rel="noopener">
-            terms
-          </a>{' '}
-          and{' '}
-          <a href={`${server}/privacy`} target="_blank" rel="noopener">
-            privacy policy
-          </a>
-          . Under 18? Ask a parent or guardian first.
-        </p>
-      )}
+      {up && agree}
       <button type="submit" className="btn primary" data-testid="ol-submit">
         {up ? 'Create account' : 'Sign in'}
       </button>
-      <ProviderButtons />
-      <p className="si-switch">
-        {up ? 'Have an account?' : 'New to Tariro?'}{' '}
-        <button type="button" className="link-btn" onClick={() => switchTo(up ? 'in' : 'up')} data-testid={up ? 'ol-mode-in' : 'ol-mode-up'}>
-          {up ? 'Sign in' : 'Create an account'}
+      {!services && <ProviderButtons />}
+      {up && services && (
+        <button type="button" className="link-btn si-back" onClick={() => (setYoung(false), setNote(null))} data-testid="ol-young-back">
+          13 or over? Go back
         </button>
-      </p>
+      )}
+      {other}
     </form>
   );
 }

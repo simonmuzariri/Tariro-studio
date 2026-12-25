@@ -68,7 +68,7 @@ p { margin: 0; }
 .btn[disabled] { opacity: 0.5; cursor: not-allowed; }
 .link-btn { all: unset; color: var(--text-2); font-weight: 600; cursor: pointer; }
 .link-btn:hover { color: var(--text); }
-.auth .form > .link-btn { justify-self: center; }
+.auth .form > .link-btn:not(.forgot) { justify-self: center; }
 .auth .form > .link-btn.quiet { font-size: 14px; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
 .gone { padding: 16px 20px; border-radius: var(--r-md); background: #fff; color: var(--text-2); font-size: 15px; overflow-wrap: anywhere; }
 .gone b { color: var(--text); }
@@ -455,3 +455,10 @@ main + .foot { border-top: 1px solid var(--ink-line); }
   .legal th, .legal td { display: block; width: auto; padding-inline: 0; }
   .legal th { padding-bottom: 0; border-bottom: 0; }
 }
+
+/* Where Google, Facebook and GitHub are the way in, they stand one above the other. */
+.provider-row.stack { grid-auto-flow: row; grid-auto-columns: auto; gap: 12px; }
+.provider-row.stack .btn.provider { height: 48px; gap: 12px; border-radius: 24px; font-size: 16px; font-weight: 600; }
+.auth .form > .btn.young { height: 44px; border-radius: 22px; background: transparent; color: var(--text-2); font-size: 15px; }
+.auth .form > .btn.young:hover { background: var(--surface); color: var(--text); }
+.auth-or { text-align: center; color: var(--text-2); font-size: 14px; }

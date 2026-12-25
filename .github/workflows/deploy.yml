@@ -50,7 +50,7 @@ jobs:
           cp -r packages/site/dist release/packages/site/dist
           mkdir -p release/packages/app/out
           cp -r packages/app/out/web release/packages/app/out/web
-          cp deploy/ecosystem.config.cjs release/deploy/
+          cp deploy/ecosystem.config.cjs deploy/sign-in-keys.sh release/deploy/
 
       - name: Configure SSH key
         run: |
@@ -66,6 +66,24 @@ jobs:
             --exclude='node_modules' \
             release/ ${{ secrets.SERVER_USER }}@${{ secrets.SERVER_HOST }}:/opt/tariro-studio/
 
+      # Keys added under Settings → Secrets and variables → Actions reach the server here. They go over SSH's
+      # input, never on a command line, and are never printed.
+      - name: Set the sign-in keys
+        env:
+          TARIRO_GOOGLE_CLIENT_ID: ${{ secrets.TARIRO_GOOGLE_CLIENT_ID }}
+          TARIRO_GOOGLE_CLIENT_SECRET: ${{ secrets.TARIRO_GOOGLE_CLIENT_SECRET }}
+          TARIRO_FACEBOOK_CLIENT_ID: ${{ secrets.TARIRO_FACEBOOK_CLIENT_ID }}
+          TARIRO_FACEBOOK_CLIENT_SECRET: ${{ secrets.TARIRO_FACEBOOK_CLIENT_SECRET }}
+          TARIRO_GITHUB_CLIENT_ID: ${{ secrets.TARIRO_GITHUB_CLIENT_ID }}
+          TARIRO_GITHUB_CLIENT_SECRET: ${{ secrets.TARIRO_GITHUB_CLIENT_SECRET }}
+        run: |
+          for s in GOOGLE FACEBOOK GITHUB; do
+            id="TARIRO_${s}_CLIENT_ID"; secret="TARIRO_${s}_CLIENT_SECRET"
+            i="$(printf '%s' "${!id}" | tr -d '[:space:]')"; k="$(printf '%s' "${!secret}" | tr -d '[:space:]')"
+            if [ -n "$i" ] && [ -n "$k" ]; then printf '%s=%s\n%s=%s\n' "$id" "$i" "$secret" "$k"
+            elif [ -n "$i$k" ]; then echo "::warning::$s has only one of its two keys, so its button stays hidden." >&2; fi
+          done | ssh -i ~/.ssh/deploy_key ${{ secrets.SERVER_USER }}@${{ secrets.SERVER_HOST }} 'bash /opt/tariro-studio/deploy/sign-in-keys.sh /opt/tariro-data/env'
+
       - name: Install production dependencies and restart PM2
         run: |
           ssh -i ~/.ssh/deploy_key ${{ secrets.SERVER_USER }}@${{ secrets.SERVER_HOST }} 'bash -s' << 'EOF'
@@ -75,7 +93,7 @@ jobs:
             pm2 startOrReload deploy/ecosystem.config.cjs --update-env
             pm2 save
             for i in $(seq 1 30); do
-              curl -fs http://127.0.0.1:8787/api/health && exit 0
+              curl -fs http://127.0.0.1:8787/api/health && curl -fs http://127.0.0.1:8787/api/auth/providers && exit 0
               sleep 1
             done
             pm2 logs tariro-server --lines 50 --nostream

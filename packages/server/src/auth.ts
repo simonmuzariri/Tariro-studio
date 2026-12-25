@@ -46,6 +46,11 @@ export interface AuthOptions {
   google?: OAuthProvider;
   github?: OAuthProvider;
   facebook?: OAuthProvider;
+  /**
+   * May people of 13 and over sign up with a username and a password? By default only on a server with no
+   * sign-in service (a school's own, say): where there is one, they use it. Under-13s always can, with a class code.
+   */
+  passwordSignup?: boolean;
   /** Sends reset links; without it, resets are not offered. */
   mailer?: Mailer;
   now?: () => number;
@@ -65,10 +70,11 @@ export function authFromEnv(env: NodeJS.ProcessEnv = process.env): Omit<AuthOpti
 
 /** Where each service signs people in, and what Tariro asks it for: who they are and their email. */
 const ENDPOINTS: Record<OAuthProviderName, { authorize: string; token: string; api: string; scope: string }> = {
-  google: { authorize: 'https://accounts.google.com/o/oauth2/v2/auth', token: 'https://oauth2.googleapis.com/token', api: 'https://openidconnect.googleapis.com/v1/userinfo', scope: 'openid email profile' },
-  github: { authorize: 'https://github.com/login/oauth/authorize', token: 'https://github.com/login/oauth/access_token', api: 'https://api.github.com', scope: 'read:user user:email' },
+  google: { authorize: 'https://accounts.google.com/o/oauth2/v2/auth', token: 'https://oauth2.googleapis.com/token', api: 'https://openidconnect.googleapis.com/v1/userinfo', scope: 'openid email' },
+  github: { authorize: 'https://github.com/login/oauth/authorize', token: 'https://github.com/login/oauth/access_token', api: 'https://api.github.com', scope: 'user:email' },
   facebook: { authorize: 'https://www.facebook.com/v24.0/dialog/oauth', token: 'https://graph.facebook.com/v24.0/oauth/access_token', api: 'https://graph.facebook.com/v24.0', scope: 'public_profile,email' },
 };
+export const passwordSignup = (o: AuthOptions): boolean => o.passwordSignup ?? !(o.google || o.github || o.facebook);
 const TEN_MIN = 10 * 60 * 1000;
 const rand = () => randomBytes(24).toString('base64url');
 /** Where a browser may be sent back to after signing in: this server's own pages only. */
@@ -165,7 +171,7 @@ export function authRoutes(online: Online, opts: AuthOptions): Route[] {
     [
       'GET',
       /^\/api\/auth\/providers$/,
-      () => [200, { google: !!opts.google, github: !!opts.github, facebook: !!opts.facebook, email: true, reset: !!opts.mailer }],
+      () => [200, { google: !!opts.google, github: !!opts.github, facebook: !!opts.facebook, email: true, reset: !!opts.mailer, passwordSignup: passwordSignup(opts) }],
     ],
     [
       'GET',

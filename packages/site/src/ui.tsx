@@ -160,26 +160,26 @@ const FacebookMark = () => (
 );
 const MARKS: Record<Service, () => ReactNode> = { google: GoogleMark, facebook: FacebookMark, github: GitHubMark };
 
-/** Google, Facebook and GitHub side by side, for those this server has set up. For 13 and over. */
-function ProviderButtons({ returnTo = '/account' }: { returnTo?: string }) {
+/** Google, Facebook and GitHub for those this server has set up: side by side, or one above the other where they lead. For 13 and over. */
+function ProviderButtons({ returnTo = '/account', stack }: { returnTo?: string; stack?: boolean }) {
   const { providers } = useAccount();
   const on = (Object.keys(SERVICES) as Service[]).filter((p) => providers[p]);
   if (!on.length) return null;
   const names = on.map((p) => SERVICES[p]).join(', ').replace(/, ([^,]*)$/, ' and $1');
   return (
     <div className="providers" data-testid="site-providers">
-      <div className="provider-row">
+      <div className={`provider-row${stack ? ' stack' : ''}`}>
         {on.map((p) => {
           const Mark = MARKS[p];
           return (
             <a key={p} className="btn provider" href={`/api/auth/${p}/start?return=${encodeURIComponent(returnTo)}`} aria-label={`Continue with ${SERVICES[p]}`} data-testid={`site-${p}`}>
               <Mark />
-              {SERVICES[p]}
+              {stack ? `Continue with ${SERVICES[p]}` : SERVICES[p]}
             </a>
           );
         })}
       </div>
-      <p className="muted small">{names} {on.length > 1 ? 'are' : 'is'} for 13 and over</p>
+      {!stack && <p className="muted small">{names} {on.length > 1 ? 'are' : 'is'} for 13 and over</p>}
     </div>
   );
 }
@@ -369,6 +369,7 @@ export function AccountForm({ initial = 'up', returnTo, classCode = '', onClassC
   const { online, checked, me, providers } = useAccount();
   const [mode, setMode] = useState<'in' | 'up' | 'forgot'>(initial);
   const [deleting, setDeleting] = useState(false);
+  const [young, setYoung] = useState(false);
   const [kind, setKind] = useState<AccountKind>('student');
   const [f, setF] = useState({ name: '', password: '', dob: '', display: '', classCode, schoolName: '', email: '' });
   const { errors, setErrors, field, attrs } = useFields<keyof Errors>();
@@ -405,6 +406,12 @@ export function AccountForm({ initial = 'up', returnTo, classCode = '', onClassC
         <p className="note">This copy of the site is not connected to a Tariro server. The installed Tariro Studio works without an account.</p>
       </div>
     );
+  if (!checked)
+    return (
+      <div className="form">
+        <Title>{mode === 'up' ? 'Create an account' : 'Sign in'}</Title>
+      </div>
+    );
   if (mode === 'forgot') return <ForgotForm onBack={() => (setMode('in'), setNote(null))} />;
   const age = f.dob && /^\d{4}-\d{2}-\d{2}$/.test(f.dob) ? yearsSince(f.dob) : null;
   const child = kind === 'student' && age !== null && age < 13;
@@ -430,6 +437,7 @@ export function AccountForm({ initial = 'up', returnTo, classCode = '', onClassC
     if (!f.dob) e.dob = 'Enter your date of birth.';
     else if (age === null || Date.parse(f.dob) > Date.now()) e.dob = 'Check the date.';
     else if (age > 120) e.dob = 'Check the year.';
+    else if (providers.passwordSignup === false && age >= 13) e.dob = 'From 13, go back and sign up with Google, Facebook or GitHub.';
     else if (kind === 'educator' && age < 18) e.dob = 'Educators are 18 or over. Sign up as a student instead.';
     else if (kind === 'student' && age < 13 && !f.classCode.trim()) e.classCode = 'Under 13? Ask your teacher for the class code.';
     if (f.classCode.trim() && !/^[A-Za-z0-9]{6,12}$/.test(f.classCode.trim())) e.classCode = 'A class code is 9 letters and digits.';
@@ -465,12 +473,39 @@ export function AccountForm({ initial = 'up', returnTo, classCode = '', onClassC
       setBusy(false);
     }
   };
-  const switchTo = (m: 'in' | 'up') => (setMode(m), setErrors({}), setNote(null), setShown(false));
+  const switchTo = (m: 'in' | 'up') => (setMode(m), setYoung(false), setErrors({}), setNote(null), setShown(false));
   const up = mode === 'up';
+  const services = providers.passwordSignup === false;
+  const other = (
+    <p className="auth-switch">
+      {up ? 'Have an account?' : 'New to Tariro?'}{' '}
+      <button type="button" className="link-btn" onClick={() => switchTo(up ? 'in' : 'up')} data-testid={up ? 'site-mode-in' : 'site-mode-up'}>
+        {up ? 'Sign in' : 'Create an account'}
+      </button>
+    </p>
+  );
+  if (up && services && !young)
+    return (
+      <div className="form" data-testid="site-signup-services">
+        <Title sub="We get your email address from them, never your password">Create an account</Title>
+        <ProviderButtons stack {...(returnTo ? { returnTo } : {})} />
+        <Agree />
+        <button type="button" className="btn young" onClick={() => (setYoung(true), setKind('student'))} data-testid="site-young">
+          Under 13? Join with a class code
+        </button>
+        {other}
+      </div>
+    );
   return (
     <form className={`form${up ? ' wide' : ''}`} onSubmit={(e) => void submit(e)} noValidate data-testid="site-account-form">
-      <Title sub={returnTo ? 'Tariro Studio online opens once you are signed in' : up ? 'For your projects, classes and live lessons' : 'Your projects and classes are where you left them'}>{up ? 'Create an account' : 'Sign in'}</Title>
-      {up && <KindPicker kind={kind} onPick={(k) => (setKind(k), setErrors({}))} testid="site-kind" />}
+      <Title sub={returnTo ? 'Tariro Studio online opens once you are signed in' : up && services ? 'Your teacher gives you the class code. No email needed' : up ? 'For your projects, classes and live lessons' : 'Your projects and classes are where you left them'}>{up ? 'Create an account' : 'Sign in'}</Title>
+      {!up && services && (
+        <>
+          <ProviderButtons stack {...(returnTo ? { returnTo } : {})} />
+          <p className="auth-or">Or with a username</p>
+        </>
+      )}
+      {up && !services && <KindPicker kind={kind} onPick={(k) => (setKind(k), setErrors({}))} testid="site-kind" />}
       <div className="fields">
         {field(
           'name',
@@ -492,14 +527,14 @@ export function AccountForm({ initial = 'up', returnTo, classCode = '', onClassC
           </button>
         </div>
         {up && kind !== 'school' && field('dob', 'Date of birth', <input type="date" value={f.dob} onChange={set('dob')} max={new Date().toISOString().slice(0, 10)} {...attrs('dob')} data-testid="site-dob" />, 'Only for the age rules')}
-        {up && !child && field('email', 'Email (optional)', <input type="email" value={f.email} onChange={set('email')} autoComplete="email" maxLength={254} {...attrs('email')} data-testid="site-email" />, providers.reset ? 'To sign in, and reset a lost password' : 'To sign in with, for 13 and over')}
+        {up && !services && !child && field('email', 'Email (optional)', <input type="email" value={f.email} onChange={set('email')} autoComplete="email" maxLength={254} {...attrs('email')} data-testid="site-email" />, providers.reset ? 'To sign in, and reset a lost password' : 'To sign in with, for 13 and over')}
         {up &&
           kind === 'student' &&
           field(
             'classCode',
-            child ? 'Class code' : 'Class code (optional)',
+            child || services ? 'Class code' : 'Class code (optional)',
             <input value={f.classCode} onChange={set('classCode')} maxLength={12} autoCapitalize="characters" className="code-input" {...attrs('classCode')} data-testid="site-classcode" />,
-            child ? 'Under 13, you join through your teacher’s class. No email needed' : 'If your teacher gave you one',
+            child || services ? 'Under 13, you join through your teacher’s class. No email needed' : 'If your teacher gave you one',
           )}
       </div>
       {!up && (
@@ -512,13 +547,13 @@ export function AccountForm({ initial = 'up', returnTo, classCode = '', onClassC
       <button type="submit" className="btn primary" disabled={busy || !checked} data-testid="site-account-submit">
         {busy ? 'One moment…' : up ? 'Create account' : 'Sign in'}
       </button>
-      <ProviderButtons {...(returnTo ? { returnTo } : {})} />
-      <p className="auth-switch">
-        {up ? 'Have an account?' : 'New to Tariro?'}{' '}
-        <button type="button" className="link-btn" onClick={() => switchTo(up ? 'in' : 'up')} data-testid={up ? 'site-mode-in' : 'site-mode-up'}>
-          {up ? 'Sign in' : 'Create an account'}
+      {!services && <ProviderButtons {...(returnTo ? { returnTo } : {})} />}
+      {up && services && (
+        <button type="button" className="link-btn" onClick={() => (setYoung(false), setErrors({}), setNote(null))} data-testid="site-young-back">
+          13 or over? Go back
         </button>
-      </p>
+      )}
+      {other}
     </form>
   );
 }
