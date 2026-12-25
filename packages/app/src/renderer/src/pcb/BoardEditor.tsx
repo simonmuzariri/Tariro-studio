@@ -15,7 +15,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { pcbLayout as B, type DesignRules, type LibraryEntry, type PcbProjectInfo, type SExpr } from '@tariro-studio/core';
 import { ArrowLeftRight, Copy, Eye, Lock, Maximize, Redo2, RotateCcw, Save, Search, Trash2, Undo2, Wand2, ZoomIn, ZoomOut } from '../ui/icons';
-import { Busy, isError, Note } from './ui';
+import { Busy, Conflict, Note, isError, usePcbHost } from './ui';
+import { saveOnLeave, takeDraft, useAutosave } from './saving';
 import { drawBoard, hitTest, itemsInBox, layerColour, selectionBox, type Cam, type Overlay } from './boardDraw';
 import './schematic.css';
 import './board.css';
@@ -172,15 +173,22 @@ export default function BoardEditor(props: {
   onGoRules(): void;
   probe: BoardProbe | null;
   onProbe(refs: string[]): void;
+  /** Asked from the schematic: bring the board up to date once it is open. */
+  updateRequest: boolean;
+  onUpdateTaken(): void;
 }) {
   const { project, revision, kicadReady, editing } = props;
   const readOnly = editing;
+  const { online } = usePcbHost();
+  const ready = kicadReady || online;
 
   const [doc, setDoc] = useState<SExpr[] | null>(null);
   const [saved, setSaved] = useState<SExpr[] | null>(null);
   const [past, setPast] = useState<SExpr[][]>([]);
   const [future, setFuture] = useState<SExpr[][]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
+  /** Another version of the board, saved while this one was being changed. */
+  const [conflict, setConflict] = useState<string | null>(null);
   const [status, setStatus] = useState<{ kind: 'error' | 'ok' | 'info' | 'warn'; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -272,6 +280,7 @@ export default function BoardEditor(props: {
     setPast([]);
     setFuture([]);
     setSelection([]);
+    setConflict(null);
     setLoadError(null);
   }, []);
   useEffect(() => {
@@ -280,8 +289,16 @@ export default function BoardEditor(props: {
       if (!alive) return;
       if (isError(r)) return setLoadError(r.error);
       if (r.text === diskText.current) return;
-      if (live.current.dirty) return setStatus({ kind: 'warn', text: 'The board changed on disk while you were editing here. Saving here will replace that version.' });
+      if (live.current.dirty) {
+        setStatus(null);
+        return setConflict(r.text);
+      }
       openText(r.text);
+      // What could not be saved when the board was left comes back, still to be saved.
+      const draft = takeDraft(`${project.id}|board`);
+      if (!draft || draft === r.text) return;
+      setDoc(B.parseBoard(draft));
+      setStatus({ kind: 'warn', text: 'Your last changes had not been saved. They are back here: press Save.' });
     });
     void window.studio.pcb.rules(project.id).then((r) => {
       if (alive && !isError(r)) setRules(r);
@@ -305,12 +322,14 @@ export default function BoardEditor(props: {
     }
     diskText.current = text;
     setSaved(d);
+    setStatus((s) => (s?.kind === 'error' ? null : s));
     return true;
   }, [project.id]);
+  useAutosave({ doc, dirty: dirty && !readOnly, blocked: conflict !== null || !!drag || !!busy || !!routeJob, saving, save });
   useEffect(
     () => () => {
       const { doc: d, saved: s, readOnly: ro } = live.current;
-      if (d && d !== s && !ro) void window.studio.pcb.boardWrite(project.id, B.boardText(d));
+      if (d && d !== s && !ro) saveOnLeave(`${project.id}|board`, B.boardText(d), (t) => window.studio.pcb.boardWrite(project.id, t));
     },
     [project.id],
   );
@@ -588,7 +607,7 @@ export default function BoardEditor(props: {
   const fillZones = useCallback(async () => {
     const d = live.current.doc;
     if (!d) return;
-    if (!kicadReady) return setStatus({ kind: 'warn', text: 'Filling zones needs the PCB engine.' });
+    if (!kicadReady) return setStatus({ kind: 'warn', text: online ? 'Projects kept online do not have the PCB engine that fills zones yet. Your zones are saved with the board, and fill when you open the project in Tariro Studio on a computer.' : 'Filling zones needs the PCB engine.' });
     setBusy('Filling the zones…');
     const r = await window.studio.pcb.fillZones(project.id, B.boardText(d));
     setBusy(null);
@@ -599,43 +618,56 @@ export default function BoardEditor(props: {
     } catch (err) {
       setStatus({ kind: 'error', text: (err as Error).message });
     }
-  }, [kicadReady, project.id, commit]);
+  }, [kicadReady, online, project.id, commit]);
 
-  const planUpdate = useCallback(async () => {
-    const v = live.current.view;
-    if (!v) return;
-    if (!kicadReady) return setStatus({ kind: 'warn', text: 'Reading the schematic needs the PCB engine.' });
-    setBusy('Reading the schematic…');
-    const r = await window.studio.pcb.netlist(project.id);
-    setBusy(null);
-    if (isError(r)) return setStatus({ kind: 'error', text: r.error });
-    const nl: B.SyncNetlist = {
-      components: r.netlist.components.map((c) => ({ ref: c.ref, value: c.value, footprint: c.footprint, ...(c.path ? { path: c.path } : {}), ...(c.sheetname ? { sheetname: c.sheetname } : {}), ...(c.sheetfile ? { sheetfile: c.sheetfile } : {}) })),
-      nets: r.netlist.nets.map((n) => ({ name: n.fullName ?? n.name, nodes: n.nodes.map((d) => ({ ref: d.ref, pin: d.pin, pinfunction: d.pinfunction })) })),
-    };
-    const p = B.planBoardUpdate(v, nl);
-    if (B.planIsEmpty(p) && !p.noFootprint.length) return setStatus({ kind: 'ok', text: 'The board already matches the schematic.' });
-    setPlan({ plan: p, nl });
-  }, [kicadReady, project.id]);
   const applyPlan = useCallback(
-    async (removeExtra: boolean) => {
+    async (plan: { plan: B.BoardUpdatePlan; nl: B.SyncNetlist }, removeExtra: boolean) => {
       const d = live.current.doc;
-      if (!d || !plan) return;
+      if (!d) return;
       const need = [...new Set([...plan.plan.add.map((c) => c.footprint), ...plan.plan.footprints.map((f) => f.to)])];
       const defs = new Map<string, SExpr[] | undefined>();
       setBusy('Fetching footprints…');
-      for (const id of need) {
-        const r = await window.studio.pcb.libFootprint(project.id, id);
+      // Together: over a network, one at a time would be slow.
+      const read = await Promise.all(need.map(async (id) => [id, await window.studio.pcb.libFootprint(project.id, id)] as const));
+      for (const [id, r] of read) {
         defs.set(id, isError(r) ? undefined : B.parseBoard(`(kicad_pcb ${r.text})`).find((e): e is SExpr[] => Array.isArray(e) && (e[0] as { atom: string }).atom === 'footprint'));
       }
       setBusy(null);
       const res = B.applyBoardUpdate(d, plan.plan, plan.nl, defs, { removeExtra });
-      commit(res.root, []);
+      // A new board gets an outline, with its parts inside.
+      const laid = live.current.view?.footprints.every((f) => B.boardOnlyFootprint(f)) ? B.firstLayout(res.root) : undefined;
+      commit(laid ?? res.root, []);
+      if (laid) fitted.current = false;
       setPlan(null);
-      setStatus({ kind: res.missing.length ? 'warn' : 'ok', text: `${res.log.join('. ')}.` });
+      const log = laid ? res.log.map((l) => l.replace('added below the board', 'placed inside the outline')) : res.log;
+      setStatus({ kind: res.missing.length ? 'warn' : 'ok', text: `${log.join('. ')}.${laid ? ' Move them where you want them, then route.' : ''}` });
     },
-    [plan, project.id, commit],
+    [project.id, commit],
   );
+  const planUpdate = useCallback(async () => {
+    const v = live.current.view;
+    if (!v) return;
+    if (!ready) return setStatus({ kind: 'warn', text: 'Reading the schematic needs the PCB engine.' });
+    setBusy('Reading the schematic…');
+    const r = await window.studio.pcb.netlist(project.id);
+    setBusy(null);
+    if (isError(r)) return setStatus({ kind: 'error', text: r.error });
+    const nl = B.syncNetlist(r.netlist);
+    const p = B.planBoardUpdate(v, nl);
+    if (B.planIsEmpty(p) && !p.noFootprint.length) return setStatus({ kind: 'ok', text: 'The board already matches the schematic.' });
+    // Nothing on the board yet: nothing to choose or lose.
+    if (v.footprints.every((f) => B.boardOnlyFootprint(f)) && !p.noFootprint.length) return applyPlan({ plan: p, nl }, false);
+    setPlan({ plan: p, nl });
+  }, [ready, project.id, applyPlan]);
+
+  // Asked from the schematic ("Update the PCB"): as soon as the board is open.
+  const { updateRequest, onUpdateTaken } = props;
+  const opened = !!view;
+  useEffect(() => {
+    if (!updateRequest || !opened || readOnly) return;
+    onUpdateTaken();
+    queueMicrotask(() => void planUpdate());
+  }, [updateRequest, opened, readOnly, onUpdateTaken, planUpdate]);
 
   const placeChosenFootprint = useCallback(
     (at: Pt) => {
@@ -1114,12 +1146,15 @@ export default function BoardEditor(props: {
             ))}
           </select>
         </label>
+        {!online && (
         <button type="button" className="btn small" onClick={props.onOpenFullEditor} disabled={!kicadReady} data-tip="The full PCB editor, for its push-and-shove router, differential pairs and footprint editor">
           {editing ? 'Full editor is open' : 'Full editor'}
         </button>
+        )}
       </div>
 
       {readOnly && <Note kind="info">The full PCB editor has this board open, so editing here is paused. Save and close it there to continue here.</Note>}
+      {conflict !== null && <Conflict what="board" onLoad={() => openText(conflict)} onKeep={() => setConflict(null)} />}
 
       <div className="sch-work">
         <div className="sch-tools" role="toolbar" aria-label="Board tools" aria-orientation="vertical">
@@ -1274,7 +1309,7 @@ export default function BoardEditor(props: {
                 )}
               </div>
             )}
-            {plan && <UpdateDialog plan={plan.plan} onApply={(rm) => void applyPlan(rm)} onCancel={() => setPlan(null)} />}
+            {plan && <UpdateDialog plan={plan.plan} onApply={(rm) => void applyPlan(plan, rm)} onCancel={() => setPlan(null)} />}
             <div className="sch-zoom">
               <span className="sch-coords" aria-live="off" data-testid="brd-coords">
                 {cursor ? `X ${fmt(rel(cursor).x)}  Y ${fmt(rel(cursor).y)}` : ' '}
@@ -1892,6 +1927,7 @@ const OZ: Array<[string, number]> = [
   ['2 oz (70 µm)', 0.07],
 ];
 function BoardPanel({ view, rules, readOnly, run, onGoRules, onArrange, onEngineAutoroute, kicadReady }: { view: B.BoardView; rules: DesignRules; readOnly: boolean; run: Run; onGoRules(): void; onArrange(): void; onEngineAutoroute(): void; kicadReady: boolean }) {
+  const { online } = usePcbHost();
   const copperNow = view.copper.length;
   const dielNow = view.stackup.filter((l) => l.type === 'core' || l.type === 'prepreg');
   const [layers, setLayers] = useState(copperNow);
@@ -1982,9 +2018,11 @@ function BoardPanel({ view, rules, readOnly, run, onGoRules, onArrange, onEngine
         <button type="button" className="btn small" onClick={onArrange} disabled={readOnly} data-testid="brd-arrange">
           Arrange parts inside the outline
         </button>
-        <button type="button" className="btn small" onClick={onEngineAutoroute} disabled={!kicadReady}>
-          Engine autorouter (Freerouting)
-        </button>
+        {!online && (
+          <button type="button" className="btn small" onClick={onEngineAutoroute} disabled={!kicadReady}>
+            Engine autorouter (Freerouting)
+          </button>
+        )}
       </div>
     </section>
   );

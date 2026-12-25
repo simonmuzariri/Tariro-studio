@@ -15,6 +15,8 @@
  * site (TARIRO_SITE_ROOT, packages/site/dist, served at /), and then only for people who are signed in;
  * otherwise at /, where the app asks for a sign-in itself. TARIRO_DOWNLOADS is a folder
  * of installers served at /downloads/.
+ * TARIRO_PCB_LIBRARIES is the component libraries for the PCB Designer online (a folder with symbols/ and
+ * footprints/; pcb-libraries in the data folder unless it is set). Without them only the starter parts work.
  * ANTHROPIC_API_KEY, with @anthropic-ai/sdk installed beside the server, turns the code agent on.
  *
  * It listens on 127.0.0.1:8787 unless HOST and PORT say otherwise. Put it behind HTTPS (a reverse proxy
@@ -49,10 +51,13 @@ if (command === 'serve') {
   const webRoot = process.env['TARIRO_WEB_ROOT'];
   const siteRoot = process.env['TARIRO_SITE_ROOT'];
   const downloadsRoot = process.env['TARIRO_DOWNLOADS'];
-  const { server } = createTariroServer({ store, openSignup: process.env['TARIRO_PARTS_OPEN_SIGNUP'] !== '0', ...(webRoot ? { webRoot } : {}), ...(siteRoot ? { siteRoot } : {}), ...(downloadsRoot ? { downloadsRoot } : {}) });
+  const pcbLibraries = process.env['TARIRO_PCB_LIBRARIES'] ?? join(dataDir, 'pcb-libraries');
+  const { server, online } = createTariroServer({ store, pcbLibraries, openSignup: process.env['TARIRO_PARTS_OPEN_SIGNUP'] !== '0', ...(webRoot ? { webRoot } : {}), ...(siteRoot ? { siteRoot } : {}), ...(downloadsRoot ? { downloadsRoot } : {}) });
   server.listen(port, host, () =>
-    console.log(`Tariro server on http://${host}:${port} (data in ${dataDir}${siteRoot ? `; site from ${siteRoot}` : ''}${webRoot ? `; app from ${webRoot}${siteRoot ? ' at /app/' : ''}` : ''}${downloadsRoot ? `; downloads from ${downloadsRoot}` : ''})`),
+    console.log(`Tariro server on http://${host}:${port} (data in ${dataDir}${siteRoot ? `; site from ${siteRoot}` : ''}${webRoot ? `; app from ${webRoot}${siteRoot ? ' at /app/' : ''}` : ''}${downloadsRoot ? `; downloads from ${downloadsRoot}` : ''}${online.pcb.libraries ? `; component libraries from ${pcbLibraries}` : '; no component libraries'})`),
   );
+  // The first library search reads every library: done ahead, so nobody waits for it.
+  setTimeout(() => void online.pcb.libraries?.allSymbols(), 5000).unref();
   const stop = () => server.close(() => (store.close(), process.exit(0)));
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);

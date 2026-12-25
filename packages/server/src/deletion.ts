@@ -63,6 +63,7 @@ export function deletionLines(online: Online, a: Account): { lines: string[]; ke
   const count = (sql: string) => (online.store.db.prepare(sql).get(a.id) as { n: number }).n;
   const plan = planFor(online, a.id);
   const projects = count('SELECT COUNT(*) AS n FROM projects WHERE owner_id = ? AND deleted = 0');
+  const boards = count('SELECT COUNT(*) AS n FROM pcb_projects WHERE owner_id = ?');
   const posts = count('SELECT COUNT(*) AS n FROM forum_posts WHERE author_id = ?');
   const parts = count('SELECT COUNT(*) AS n FROM parts WHERE owner_id = ?');
   const school = online.store.db.prepare('SELECT name FROM schools WHERE owner_id = ?').get(a.id) as { name: string } | undefined;
@@ -70,6 +71,7 @@ export function deletionLines(online: Online, a: Account): { lines: string[]; ke
   const lines = [
     'Your username, sign-in details and personal details',
     ...(projects ? [`${plural(projects, 'project')} saved online, with every version`] : []),
+    ...(boards ? [`${plural(boards, 'PCB project')} online, with ${boards === 1 ? 'its' : 'their'} history`] : []),
     ...(posts ? [`${plural(posts, 'forum post')}`] : []),
     ...(parts ? [`${plural(parts, 'part')} in the shared parts library`] : []),
     ...(open.length ? [`${open.length === 1 ? 'The class' : 'The classes'} ${list(open.map((c) => c.name))}. To keep a class, add a co-teacher to it first`] : []),
@@ -151,6 +153,9 @@ function erase(online: Online, id: number, nobody: number): void {
   // Projects, with their versions and gallery places.
   run('UPDATE projects SET copied_from = NULL WHERE copied_from IN (SELECT id FROM projects WHERE owner_id = ?)', id);
   run('DELETE FROM projects WHERE owner_id = ?', id);
+  // PCB projects, with their files and history, and the folders they were in.
+  run('DELETE FROM pcb_projects WHERE owner_id = ?', id);
+  run('DELETE FROM pcb_folders WHERE owner_id = ?', id);
 
   // The parts library. A published part's id stays taken, so nobody else can publish an "update" to it.
   run('DELETE FROM reports WHERE part_id IN (SELECT id FROM parts WHERE owner_id = ?)', id);

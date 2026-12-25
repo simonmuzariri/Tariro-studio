@@ -7,11 +7,11 @@
  * folder. Processes get no shell, a time limit, and are stopped with their children on timeout.
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
-import { footprintFromFile, symbolFromLibrary, type KicadLibraries, type KicadStatus, type LibraryEntry, type PcbEditor, type SExpr } from '@tariro-studio/core';
+import { LibraryIndex, type KicadStatus, type LibraryFolder, type PcbEditor } from '@tariro-studio/core';
 
 const FLATPAK_ID = 'org.kicad.KiCad';
 const isWin = process.platform === 'win32';
@@ -253,131 +253,34 @@ export function runProcess(l: Launcher, args: string[], opts: { timeoutMs: numbe
 
 // ───────────────────────── libraries ─────────────────────────
 
-const SYMBOL_LINE = /^\t\(symbol "((?:[^"\\]|\\.)+)"/;
-const DESCRIPTION = /^\t\t\(property "Description" "((?:[^"\\]|\\.)*)"/;
-const KI_DESCRIPTION = /^\t\t\(property "ki_description" "((?:[^"\\]|\\.)*)"/;
+/** A folder of the engine's libraries on this computer. */
+const libraryFolder = (dir: string | null): LibraryFolder | null =>
+  dir ? {
+    list: (sub) => {
+      const d = sub ? join(dir, sub) : dir;
+      return existsSync(d) ? readdirSync(d) : [];
+    },
+    read: (name) => {
+      const file = join(dir, name);
+      return existsSync(file) ? readFileSync(file, 'utf8') : undefined;
+    },
+    readLater: (name) => readFile(join(dir, name), 'utf8'),
+  } : null;
 
-/** Reads the KiCad standard libraries on demand: names for search, and definitions to copy into projects. */
-export class LibraryIndex implements KicadLibraries {
-  private symbolIndex: LibraryEntry[] | undefined;
-  private readonly symbolFiles = new Map<string, string>();
-
+/** The engine's libraries on this computer, and where each library is (the engine draws previews from them). */
+export class InstalledLibraries extends LibraryIndex {
   constructor(
     private readonly symbolsDir: string | null,
     private readonly footprintsDir: string | null,
-  ) {}
-
-  symbolLibraries(): string[] {
-    if (!this.symbolsDir) return [];
-    return readdirSync(this.symbolsDir)
-      .filter((f) => f.endsWith('.kicad_sym'))
-      .map((f) => f.slice(0, -'.kicad_sym'.length))
-      .sort();
+  ) {
+    super(libraryFolder(symbolsDir), libraryFolder(footprintsDir));
   }
-
-  footprintLibraries(): string[] {
-    if (!this.footprintsDir) return [];
-    return readdirSync(this.footprintsDir)
-      .filter((f) => f.endsWith('.pretty'))
-      .map((f) => f.slice(0, -'.pretty'.length))
-      .sort();
-  }
-
   /** A library's file path, only for a library name that exists in the folder (no path tricks). */
   symbolFile(lib: string): string | undefined {
-    if (!this.symbolsDir || !this.symbolLibraries().includes(lib)) return undefined;
-    return join(this.symbolsDir, `${lib}.kicad_sym`);
+    return this.symbolsDir && this.symbolLibraries().includes(lib) ? join(this.symbolsDir, `${lib}.kicad_sym`) : undefined;
   }
   footprintDir(lib: string): string | undefined {
-    if (!this.footprintsDir || !this.footprintLibraries().includes(lib)) return undefined;
-    return join(this.footprintsDir, `${lib}.pretty`);
-  }
-
-  private readSymbols(lib: string): string | undefined {
-    let text = this.symbolFiles.get(lib);
-    if (text === undefined) {
-      const file = this.symbolFile(lib);
-      if (!file) return undefined;
-      text = readFileSync(file, 'utf8');
-      // Keep the few libraries the designs use; the index keeps only names.
-      if (this.symbolFiles.size > 12) this.symbolFiles.clear();
-      this.symbolFiles.set(lib, text);
-    }
-    return text;
-  }
-
-  private symbolIndexing: Promise<LibraryEntry[]> | undefined;
-
-  /**
-   * Every symbol's name and description. The first call reads all the libraries (KiCad 10 has
-   * over 200, ~15 s): asynchronously, one file at a time, so the app never freezes.
-   */
-  allSymbols(): Promise<LibraryEntry[]> {
-    if (this.symbolIndex) return Promise.resolve(this.symbolIndex);
-    this.symbolIndexing ??= (async () => {
-      const out: LibraryEntry[] = [];
-      for (const lib of this.symbolLibraries()) {
-        let text: string;
-        try {
-          text = await readFile(this.symbolFile(lib)!, 'utf8');
-        } catch {
-          continue;
-        }
-        let current: LibraryEntry | undefined;
-        for (const line of text.split('\n')) {
-          const m = SYMBOL_LINE.exec(line);
-          if (m) {
-            current = { lib, name: m[1]!, description: '' };
-            out.push(current);
-            continue;
-          }
-          if (current && !current.description) {
-            const d = DESCRIPTION.exec(line) ?? KI_DESCRIPTION.exec(line);
-            if (d) current.description = d[1]!;
-          }
-        }
-      }
-      this.symbolIndex = out;
-      return out;
-    })();
-    return this.symbolIndexing;
-  }
-
-  private footprintIndex: LibraryEntry[] | undefined;
-  /** Every footprint's name in every library (file names only: quick to list, cached). */
-  allFootprints(): LibraryEntry[] {
-    this.footprintIndex ??= this.footprintLibraries().flatMap((lib) => this.footprints(lib));
-    return this.footprintIndex;
-  }
-
-  footprints(lib: string): LibraryEntry[] {
-    const dir = this.footprintDir(lib);
-    if (!dir) return [];
-    return readdirSync(dir)
-      .filter((f) => f.endsWith('.kicad_mod'))
-      .map((f) => ({ lib, name: f.slice(0, -'.kicad_mod'.length), description: '' }));
-  }
-
-  symbol(lib: string, name: string): SExpr[] | undefined {
-    const text = this.readSymbols(lib);
-    if (!text) return undefined;
-    try {
-      return symbolFromLibrary(text, name);
-    } catch {
-      return undefined;
-    }
-  }
-
-  footprint(lib: string, name: string): SExpr[] | undefined {
-    const dir = this.footprintDir(lib);
-    if (!dir || /[\\/]|\.\./.test(name)) return undefined;
-    const file = join(dir, `${name}.kicad_mod`);
-    if (!existsSync(file) || statSync(file).size > 4 * 1024 * 1024) return undefined;
-    try {
-      return footprintFromFile(readFileSync(file, 'utf8'));
-    } catch {
-      return undefined;
-    }
+    return this.footprintsDir && this.footprintLibraries().includes(lib) ? join(this.footprintsDir, `${lib}.pretty`) : undefined;
   }
 }
 
@@ -402,7 +305,7 @@ const EDITOR_PROGRAM: Record<PcbEditor, string> = {
 
 export class KicadService {
   private install: KicadInstall | undefined | null = null;
-  private libs: LibraryIndex | undefined;
+  private libs: InstalledLibraries | undefined;
   private readonly editors = new Map<string, ChildProcess>();
 
   constructor(private readonly events: EditorEvents) {}
@@ -411,12 +314,12 @@ export class KicadService {
   locate(refresh = false): KicadInstall | undefined {
     if (refresh || this.install === null) {
       this.install = findKicad();
-      this.libs = this.install ? new LibraryIndex(this.install.symbols, this.install.footprints) : undefined;
+      this.libs = this.install ? new InstalledLibraries(this.install.symbols, this.install.footprints) : undefined;
     }
     return this.install ?? undefined;
   }
 
-  libraries(): LibraryIndex | undefined {
+  libraries(): InstalledLibraries | undefined {
     this.locate();
     return this.libs;
   }

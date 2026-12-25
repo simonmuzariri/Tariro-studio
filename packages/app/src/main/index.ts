@@ -567,12 +567,7 @@ const handlers: HandlerMap = {
   'pcb:lib-search': (kind, library, query) =>
     pcbTry(async () => {
       const libs = kicad.libraries();
-      if (!libs) return { libraries: [], entries: [], truncated: false };
-      const q = query.trim().toLowerCase();
-      const libraries = kind === 'symbol' ? libs.symbolLibraries() : libs.footprintLibraries();
-      let entries = kind === 'symbol' ? (library || q ? (await libs.allSymbols()).filter((e) => !library || e.lib === library) : []) : library ? libs.footprints(library) : q ? libs.allFootprints() : [];
-      if (q) entries = entries.filter((e) => `${e.lib}:${e.name} ${e.description}`.toLowerCase().includes(q));
-      return { libraries, entries: entries.slice(0, 300), truncated: entries.length > 300 };
+      return libs ? libs.search(kind, library, query) : { libraries: [], entries: [], truncated: false };
     }),
   'pcb:lib-preview': (kind, library, name) =>
     pcbTry(async () => {

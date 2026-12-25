@@ -13,6 +13,7 @@ import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { decodeProject, encodeProject, type BuildResult, type Project, type RecentProject, type RecoverableProject, type StoredProject, type StudioBridge } from '@tariro-studio/core';
+import { onlinePcb } from './onlinePcb';
 
 const NEEDS_COMPUTER = 'Uploading to a board needs Tariro Studio on a computer (Windows or Linux) with the board plugged in. On this device you can build, simulate and save your programs.';
 const MAX_VERSIONS = 30;
@@ -428,65 +429,8 @@ export const webBridge: StudioBridge = {
                     : 'video/webm',
       ),
   },
-  // KiCad runs as a program on a computer, not in a browser or on a phone: the PCB Designer here
-  // offers the Electronics Assistant and KiCad project downloads only (see PcbDesigner.tsx).
-  pcb: (() => {
-    const msg = 'The PCB Designer needs the Tariro Studio desktop app on Windows, macOS or Linux.';
-    const fail = async () => ({ error: msg });
-    return {
-      status: async () => ({ found: false, version: null, major: null, location: null, editors: false, libraries: { symbols: null, footprints: null, models: null }, root: '', problem: msg }),
-      engineSetupState: async () => ({ phase: 'manual' as const, models: false }),
-      engineSetup: async () => ({ phase: 'manual' as const, models: false }),
-      engineSetupCancel: async () => ({ phase: 'manual' as const, models: false }),
-      engineInstallFlatpak: async () => ({ phase: 'manual' as const, models: false }),
-      list: async () => ({ root: '', folders: [], projects: [] }),
-      recent: async () => [],
-      create: fail,
-      createFromDesign: fail,
-      createFolder: fail,
-      move: fail,
-      trash: fail,
-      import: fail,
-      importBoard: fail,
-      openDialog: fail,
-      open: fail,
-      files: fail,
-      openEditor: async () => ({ ok: false, message: msg }),
-      preview: fail,
-      model3d: fail,
-      render: fail,
-      check: fail,
-      netlist: fail,
-      exportFiles: fail,
-      reveal: async () => false,
-      libSearch: fail,
-      libPreview: fail,
-      schematicRead: fail,
-      schematicWrite: fail,
-      libSymbol: fail,
-      starterPart: fail,
-      boardRead: fail,
-      boardWrite: fail,
-      libFootprint: fail,
-      fillZones: fail,
-      snapshots: async () => [],
-      restore: fail,
-      boardInfo: fail,
-      rules: fail,
-      setRules: fail,
-      autorouter: async () => ({ available: false, problem: msg, version: null }),
-      autorouteNets: fail,
-      autoroute: fail,
-      autorouteApply: fail,
-      autorouteDiscard: async () => false,
-      manufacturing: fail,
-      packageFile: fail,
-      onChanged: none,
-      onEditor: none,
-      onLog: none,
-      onEngineSetup: none,
-    };
-  })(),
+  // PCB projects are kept in the person's Tariro Online account (see onlinePcb.ts).
+  pcb: onlinePcb((name, bytes) => deliver(name, bytes, name.endsWith('.zip') ? 'application/zip' : 'text/csv')),
   serial: {
     list: async () => [],
     open: async () => ({ open: false, error: 'The Serial Monitor needs a computer with the board on a USB cable.' }),

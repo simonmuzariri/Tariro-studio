@@ -53,11 +53,35 @@ only covers part of the PCB editor. The file-watching loop above gives the same 
 see it here" workflow for both editors. Adding it later fits in `KicadService` without changing
 the renderer.
 
-**Browser and Android builds.** KiCad cannot run there. `webBridge.ts` reports that, and the
-PCB Designer still offers the AI Assistant, whose designs download as a KiCad project zip
-(generated in the page by `core`). A hosted KiCad service (a server running `kicad-cli` in a
-container behind Tariro Online) would be the route to checks and exports on those platforms; it
-is not built.
+**Browser and Android builds.** KiCad cannot run there, so the PCB Designer works on projects kept in
+the person's Tariro Online account; see "The PCB Designer online" below.
+
+## The PCB Designer online
+
+Signed in to Tariro Online, the web app has the same schematic and board editors as the desktop app. They
+are Tariro's own code, so they run in the page; the server only keeps files and serves the libraries.
+
+| Piece | Where |
+| --- | --- |
+| Storage: projects, folders, design files with a revision each, History (last 25 versions, one every five minutes of work), trash is final, a size limit per account; only the owner can open a project | `server/src/pcb.ts` (`/api/pcb/…`) |
+| Component libraries: search, one symbol or footprint at a time | `core/pcb/library-index.ts`; the folder `TARIRO_PCB_LIBRARIES`, filled by `deploy/pcb-libraries.sh` |
+| The bridge: `window.studio.pcb` over that API, so the screens are shared with the desktop app | `app/…/platform/onlinePcb.ts` |
+| Netlist read from the schematic (all sheets, buses, power) | `core/pcb/netlist.ts` |
+| Quick ERC and DRC, the board compared with its schematic, board facts, BOM and positions CSV | `core/pcb/quick-checks.ts` |
+| Pictures of library parts | `core/pcb/library-drawing.ts` |
+| Import of a project zip, a board or a schematic | `core/pcb/project-import.ts` |
+| Autosave, and work kept when the connection drops | `app/…/pcb/saving.ts` |
+
+* **Two tabs or devices on one design:** a save names the revision it was made from. If the file changed
+  meanwhile, the editor says so and offers to load the saved version or keep this one; what is replaced
+  goes to History either way.
+* **One press from schematic to board:** "Make the PCB" numbers the parts, saves, puts every part on the
+  board with its connections, and arranges them inside the outline (a new one if there is none).
+* **Not online yet:** zone filling, Gerber and drill files, the 3D view and the engine's full ERC and DRC. They
+  need the engine on the server (stage 2: `kicad-cli` in a container, one job at a time). Until then people
+  download the project and open it in the desktop app.
+* **Checked against KiCad (December 2026):** the netlist is the same as `kicad-cli`'s on 32 demo designs, and
+  the quick ERC's errors (pin not connected, pin not driven, power not driven, pin conflicts) are equal on 7.
 
 ## Finding KiCad
 
@@ -142,7 +166,15 @@ offline; it does not call a language model.
   Without it the autorouter says how to install it.
 * No new npm dependencies: three.js (MIT, already used) for 3D, fflate (MIT, already used) for zips.
 
+* **Online**, Omorfo's server hands out the KiCad libraries themselves, so CC-BY-SA asks for credit where
+  people can see it. That page does not exist yet.
+
 ## Tests
+
+* `packages/core/test/pcb-netlist.test.ts`, `pcb-quick-checks.test.ts`, `pcb-project-import.test.ts` and
+  `packages/server/test/pcb.test.ts` — the PCB Designer online.
+* `scripts/online-pcb-flow.mjs` — the same in a real browser against a running server: draw, make the board,
+  route, check, export, two pages at once, History, offline, import, a phone.
 
 * `packages/core/test/pcb-layout.test.ts` — the board editor's engine: geometry, reading boards (pads in board
   coordinates, outline loops), turning and flipping parts (checked against KiCad's Python: 88 pads, 0.0 mm),

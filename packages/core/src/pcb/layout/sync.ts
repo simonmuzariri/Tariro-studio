@@ -9,8 +9,9 @@
  * changed footprints are swapped in place, pad nets are set, and a net that was only renamed is
  * renamed on its tracks, vias and zones too.
  */
+import type { Netlist } from '../checks.js';
 import { head, L, type SExpr } from '../sexpr.js';
-import { buildBoardView, deleteItems, moveItems, placeFootprint, replaceEls, setFootprintField, setPadNets, setTrackProps, setZone, type BoardView, type BrdFootprint } from './board.js';
+import { addGraphic, buildBoardView, deleteItems, moveItems, placeFootprint, replaceEls, setFootprintField, setPadNets, setTrackProps, setZone, type BoardView, type BrdFootprint } from './board.js';
 import { emptyBox, growBox, type Box, type Pt } from './geometry.js';
 
 export interface SyncComponent {
@@ -19,6 +20,8 @@ export interface SyncComponent {
   footprint: string;
   /** "/<sheet uuids>/<symbol uuid>" when known. */
   path?: string;
+  /** Every unit's link, for a part drawn as several units: the board may name any of them. */
+  paths?: string[];
   sheetname?: string;
   sheetfile?: string;
   dnp?: boolean;
@@ -33,6 +36,12 @@ export interface SyncNetlist {
   components: SyncComponent[];
   nets: SyncNet[];
 }
+/** A schematic's netlist as the board update reads it. */
+export const syncNetlist = (n: Netlist): SyncNetlist => ({
+  components: n.components.map((c) => ({ ref: c.ref, value: c.value, footprint: c.footprint, ...(c.path ? { path: c.path } : {}), ...(c.paths ? { paths: c.paths } : {}), ...(c.sheetname ? { sheetname: c.sheetname } : {}), ...(c.sheetfile ? { sheetfile: c.sheetfile } : {}) })),
+  nets: n.nets.map((x) => ({ name: x.fullName ?? x.name, nodes: x.nodes.map((d) => ({ ref: d.ref, pin: d.pin, pinfunction: d.pinfunction })) })),
+});
+
 export interface BoardUpdatePlan {
   add: SyncComponent[];
   remove: BrdFootprint[];
@@ -72,7 +81,7 @@ export function planBoardUpdate(view: BoardView, nl: SyncNetlist): BoardUpdatePl
     }
     if (fp.value !== c.value) plan.values.push({ fp, to: c.value });
     if (fp.lib !== c.footprint) plan.footprints.push({ fp, to: c.footprint, comp: c });
-    if (c.path && fp.path !== c.path) plan.links.push({ fp, path: c.path });
+    if (c.path && fp.path !== c.path && !c.paths?.includes(fp.path ?? '')) plan.links.push({ fp, path: c.path });
   }
   for (const f of view.footprints) if (!inSchematic.has(f.ref) && !boardOnlyFootprint(f)) plan.remove.push(f);
   // Pads of parts that stay (and keep their footprint).
@@ -238,6 +247,46 @@ export function applyBoardUpdate(root: SExpr[], plan: BoardUpdatePlan, nl: SyncN
   }
   if (missing.length) log.push(`Not found in the footprint libraries: ${missing.join(', ')}`);
   return { root, log, missing, added };
+}
+
+/**
+ * A first layout for a board whose parts have just come from the schematic: they are arranged inside
+ * its outline, or, when it has none, inside a new one big enough for them with room to route.
+ * Undefined when they do not fit the outline that is there.
+ */
+export function firstLayout(root: SExpr[]): SExpr[] | undefined {
+  const view = buildBoardView(root);
+  const parts = view.footprints.filter((f) => !boardOnlyFootprint(f));
+  if (view.outline.open.length || !parts.length) return undefined;
+  const ids = parts.map((f) => f.uuid);
+  const loop = view.outline.loops[0];
+  if (loop) {
+    // Roomy first; closer together if that does not fit.
+    for (const gap of [4, 2.5, 1]) {
+      const moves = arrangeFootprints(view, ids, loop.reduce((b, p) => growBox(b, p), emptyBox()), gap);
+      if (moves.size < ids.length) continue;
+      let r = root;
+      for (const [id, d] of moves) r = moveItems(r, view, [id], d);
+      return r;
+    }
+    return undefined;
+  }
+  const area = parts.reduce((s, f) => s + (f.box.x1 - f.box.x0 + 3) * (f.box.y1 - f.box.y0 + 3), 0);
+  // Boards are usually wider than tall: 4 to 3.
+  for (let size = Math.sqrt(area * 1.4), tries = 0; tries < 24; size *= 1.12, tries++) {
+    const w = Math.max(20, Math.ceil(size * 1.155));
+    const h = Math.max(15, Math.ceil(size / 1.155));
+    // Around the middle of the sheet, on whole millimetres.
+    const box = { x0: Math.round(148 - w / 2), y0: Math.round(105 - h / 2), x1: 0, y1: 0 };
+    box.x1 = box.x0 + w;
+    box.y1 = box.y0 + h;
+    const moves = arrangeFootprints(view, ids, box, 3);
+    if (moves.size < ids.length) continue;
+    let r = root;
+    for (const [id, d] of moves) r = moveItems(r, view, [id], d);
+    return addGraphic(r, { kind: 'poly', layer: 'Edge.Cuts', pts: [{ x: box.x0, y: box.y0 }, { x: box.x1, y: box.y0 }, { x: box.x1, y: box.y1 }, { x: box.x0, y: box.y1 }], width: 0.1 }).root;
+  }
+  return undefined;
 }
 const width = (pts: Pt[]) => Math.max(...pts.map((p) => p.x)) - Math.min(...pts.map((p) => p.x));
 

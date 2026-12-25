@@ -15,6 +15,8 @@ export const KicadStatusSchema = z.object({
   /** Where Tariro keeps PCB projects. */
   root: z.string(),
   problem: z.string().optional(),
+  /** The projects are kept online (the web and phone apps): editing, libraries and quick checks work, the engine's own jobs do not. */
+  online: z.boolean().optional(),
 });
 export type KicadStatus = z.infer<typeof KicadStatusSchema>;
 
@@ -82,7 +84,7 @@ export const CheckReportSchema = z.object({
   ruleErrors: z.number().int(),
 });
 export const NetlistSchema = z.object({
-  components: z.array(z.object({ ref: z.string(), value: z.string(), footprint: z.string(), libId: z.string(), description: z.string(), path: z.string().optional(), sheetname: z.string().optional(), sheetfile: z.string().optional() })),
+  components: z.array(z.object({ ref: z.string(), value: z.string(), footprint: z.string(), libId: z.string(), description: z.string(), path: z.string().optional(), paths: z.array(z.string()).optional(), sheetname: z.string().optional(), sheetfile: z.string().optional() })),
   nets: z.array(z.object({ name: z.string(), fullName: z.string().optional(), nodes: z.array(z.object({ ref: z.string(), pin: z.string(), pinfunction: z.string(), pintype: z.string() })) })),
 });
 export const ReviewFindingSchema = z.object({ severity: z.enum(['error', 'warning', 'info']), rule: z.string(), message: z.string(), refs: z.array(z.string()) });

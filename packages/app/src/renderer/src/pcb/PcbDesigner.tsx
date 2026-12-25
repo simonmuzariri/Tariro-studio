@@ -48,7 +48,8 @@ import PartGlyph from './PartGlyph';
 import pcbIcon from '../assets/pcb/pcb-designer.png';
 import schematicIcon from '../assets/pcb/schematic.png';
 import assistantIcon from '../assets/pcb/assistant.png';
-import { Busy, isError, Note } from './ui';
+import { useOnline } from '../online/api';
+import { Busy, isError, Note, PcbHost, usePcbHost } from './ui';
 import { AutoroutePanel, ManufacturingWizard, RulesTab } from './StudioTools';
 import SchematicEditor, { type PlaceRequest } from './SchematicEditor';
 import BoardEditor, { type BoardProbe } from './BoardEditor';
@@ -124,6 +125,14 @@ export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose:
   const [probe, setProbe] = useState<(BoardProbe & { from: 'schematic' | 'board' }) | null>(null);
   const probeFrom = (from: 'schematic' | 'board') => (refs: string[]) => setProbe((p) => ({ refs, from, n: (p?.n ?? 0) + 1 }));
   const kicadReady = !!status?.found && !status.problem;
+  /** The projects are in the person's Tariro Online account (the web and phone apps). */
+  const isOnline = !!status?.online;
+  const host = useMemo(() => ({ online: isOnline }), [isOnline]);
+  const tabs = isOnline ? TABS.filter(([id]) => id !== '3d') : TABS;
+  /** "Update the PCB" was pressed in the schematic: the board does it once it is open. */
+  const [updateBoard, setUpdateBoard] = useState(false);
+  const onUpdateTaken = useCallback(() => setUpdateBoard(false), []);
+  const account = useOnline();
 
   const refreshList = useCallback(async () => {
     setList(await window.studio.pcb.list());
@@ -134,7 +143,8 @@ export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose:
     void window.studio.pcb.status(false).then(setStatus);
     void window.studio.pcb.list().then(setList);
     void window.studio.pcb.recent().then(setRecent);
-  }, []);
+    // Online, whose projects these are follows who is signed in.
+  }, [account.available, account.token, account.server]);
 
   useEffect(() => {
     const offEditor = window.studio.pcb.onEditor((e) =>
@@ -165,12 +175,32 @@ export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose:
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  // A project without a schematic or board gets one when it is first saved: the views that need it open up.
+  const currentId = current && !(current.hasBoard && current.hasSchematic) ? current.id : null;
+  useEffect(() => {
+    if (!currentId) return;
+    let alive = true;
+    void window.studio.pcb.list().then((l) => {
+      const now = l.projects.find((p) => p.id === currentId);
+      if (alive && now) setCurrent((c) => (c?.id === now.id && (c.hasBoard !== now.hasBoard || c.hasSchematic !== now.hasSchematic) ? now : c));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [currentId, tab]);
+
+  /** Counted, so an answer that comes late never undoes what was pressed after it. */
+  const openPressed = useRef(0);
+  const tabPressed = useRef(0);
   const openProject = useCallback(
     async (id: string, goTo: Tab = 'overview') => {
+      const mine = ++openPressed.current;
+      const tabs = tabPressed.current;
       const r = await window.studio.pcb.open(id);
+      if (mine !== openPressed.current) return;
       if (isError(r)) return setMessage({ kind: 'error', text: r.error });
       setCurrent(r);
-      setTab(goTo);
+      if (tabs === tabPressed.current) setTab(goTo);
       setRevision((x) => x + 1);
       setMessage(null);
       void refreshList();
@@ -201,10 +231,11 @@ export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose:
     const r = await window.studio.pcb.import('');
     if (!r) return;
     if (isError(r)) return setMessage({ kind: 'error', text: r.error });
-    setMessage({ kind: 'ok', text: `Imported "${r.name}" into the projects folder` });
+    setMessage({ kind: 'ok', text: isOnline ? `Imported "${r.name}" into your account` : `Imported "${r.name}" into the projects folder` });
     opened(r);
   };
   function opened(p: PcbProjectInfo, goTo: Tab = 'overview') {
+    openPressed.current++;
     setCurrent(p);
     setTab(goTo);
     setRevision((x) => x + 1);
@@ -213,6 +244,7 @@ export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose:
   const openEditors = current ? (['schematic', 'pcb'] as const).filter((e) => editors.has(`${current.id}:${e}`)) : [];
 
   return (
+    <PcbHost.Provider value={host}>
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <section className="modal ai-panel pcb-panel" role="dialog" aria-label="PCB Designer" data-testid="pcb-panel">
         <header className="ai-head pcb-head">
@@ -253,6 +285,7 @@ export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose:
                   }}
                   onNew={() => {
                     doneWithSide();
+                    openPressed.current++;
                     setCurrent(null);
                     setTab('overview');
                   }}
@@ -281,7 +314,7 @@ export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose:
           )}
           <div className="pcb-main">
             <div className="pcb-tabs" role="tablist" aria-label="Views">
-              {TABS.map(([id, label]) => {
+              {tabs.map(([id, label]) => {
                 const needsProject = id !== 'overview' && id !== 'assistant' && id !== 'calc';
                 return (
                   <button
@@ -293,6 +326,7 @@ export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose:
                     disabled={needsProject && !current}
                     title={needsProject && !current ? 'Open or create a project first' : undefined}
                     onClick={() => {
+                      tabPressed.current++;
                       setTab(id);
                       setMessage(null);
                     }}
@@ -358,9 +392,14 @@ export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose:
                   onPlaceTaken={() => setPlaceRequest(null)}
                   probe={probe?.from === 'board' ? probe : null}
                   onProbe={probeFrom('schematic')}
+                  onToBoard={() => {
+                    setMessage(null);
+                    setUpdateBoard(true);
+                    setTab('board');
+                  }}
                 />
               )}
-              {tab === 'board' && current && <BoardTab project={current} revision={revision} kicadReady={kicadReady} onEdit={() => void openEditor('pcb')} editing={editors.has(`${current.id}:pcb`)} log={log} routing={routing} onRouting={setRouting} onApplied={() => setRevision((x) => x + 1)} onGoRules={() => setTab('rules')} probe={probe?.from === 'schematic' ? probe : null} onProbe={probeFrom('board')} />}
+              {tab === 'board' && current && <BoardTab project={current} revision={revision} kicadReady={kicadReady} onEdit={() => void openEditor('pcb')} editing={editors.has(`${current.id}:pcb`)} log={log} routing={routing} onRouting={setRouting} onApplied={() => setRevision((x) => x + 1)} onGoRules={() => setTab('rules')} probe={probe?.from === 'schematic' ? probe : null} onProbe={probeFrom('board')} updateRequest={updateBoard} onUpdateTaken={onUpdateTaken} />}
               {tab === '3d' && current && <ThreeDTab project={current} revision={revision} kicadReady={kicadReady} dark={theme === 'dark'} onUseOnBench={onUseOnBench} />}
               {tab === 'rules' && current && <RulesTab project={current} revision={revision} kicadReady={kicadReady} editing={editors.has(`${current.id}:pcb`)} onEdit={() => void openEditor('pcb')} />}
               {tab === 'checks' && current && <ChecksTab project={current} kicadReady={kicadReady} />}
@@ -382,11 +421,11 @@ export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose:
           </div>
         </div>
         <footer className="pcb-status" data-testid="pcb-status">
-          <span className={`pcb-engine${kicadReady ? ' ok' : status === null ? '' : ' off'}`} data-testid="pcb-engine" title={kicadReady && status?.version ? `PCB engine ${status.version}` : undefined}>
+          <span className={`pcb-engine${kicadReady || isOnline ? ' ok' : status === null ? '' : ' off'}`} data-testid="pcb-engine" title={kicadReady && status?.version ? `PCB engine ${status.version}` : undefined}>
             <i className="pcb-ring" aria-hidden="true" />
-            {status === null ? 'Starting the PCB engine' : kicadReady ? 'PCB engine ready' : 'PCB engine not installed'}
+            {status === null ? 'Starting' : isOnline ? 'Saved in your account' : kicadReady ? 'PCB engine ready' : 'PCB engine not installed'}
           </span>
-          {current && (
+          {current && !isOnline && (
             <button type="button" className="pcb-status-path" onClick={() => void window.studio.pcb.reveal(current.id, 'project')} title="Show the project files">
               {current.path.replace(/^\/home\/[^/]+/, '~')}
             </button>
@@ -395,11 +434,12 @@ export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose:
             {openEditors.map((e) => (
               <span key={e}>{e === 'pcb' ? 'PCB editor open' : 'Schematic editor open'}</span>
             ))}
-            {current && <span>Saved {when(current.modifiedAt)}</span>}
+            {current && !isOnline && <span>Saved {when(current.modifiedAt)}</span>}
           </span>
         </footer>
       </section>
     </div>
+    </PcbHost.Provider>
   );
 }
 
@@ -416,6 +456,7 @@ function Explorer(props: {
   onMessage(m: { kind: 'error' | 'ok' | 'info'; text: string }): void;
 }) {
   const { list, current } = props;
+  const { online } = usePcbHost();
   const [filter, setFilter] = useState('');
   const groups = useMemo(() => {
     const f = filter.trim().toLowerCase();
@@ -441,11 +482,13 @@ function Explorer(props: {
         New project
       </button>
       <div className="pcb-explorer-actions">
-        <button type="button" className="btn small" onClick={props.onOpenElsewhere} data-tip="Open a PCB project where it is">
-          <FolderOpen className="icon sm" aria-hidden="true" />
-          Open
-        </button>
-        <button type="button" className="btn small" onClick={props.onImport} data-tip="Copy a PCB project into Tariro PCB">
+        {!online && (
+          <button type="button" className="btn small" onClick={props.onOpenElsewhere} data-tip="Open a PCB project where it is">
+            <FolderOpen className="icon sm" aria-hidden="true" />
+            Open
+          </button>
+        )}
+        <button type="button" className="btn small" onClick={props.onImport} data-tip={online ? 'Bring in a project from this device (a project .zip, a board or a schematic)' : 'Copy a PCB project into Tariro PCB'} data-testid="pcb-import">
           <Upload className="icon sm" aria-hidden="true" />
           Import
         </button>
@@ -498,7 +541,7 @@ function Explorer(props: {
             </div>
           ),
         )}
-        {!list.projects.length && <p className="pcb-empty">No projects yet. Start one from a template, or open a PCB project you already have</p>}
+        {!list.projects.length && <p className="pcb-empty">No projects yet. Start one from a template, or {online ? 'import' : 'open'} a PCB project you already have</p>}
       </div>
     </div>
   );
@@ -531,7 +574,7 @@ function KicadMissing({ status, onRefresh }: { status: KicadStatus | null; onRef
     };
   }, []);
   const ready = !!status && status.found && !status.problem;
-  if (!status) return null;
+  if (!status || status.online) return null;
   if (ready) {
     // The engine is here; the 3D part models are a separate, large download.
     if (!setup || status.libraries.models || setup.phase === 'manual') return null;
@@ -549,8 +592,13 @@ function KicadMissing({ status, onRefresh }: { status: KicadStatus | null; onRef
   if (!status.root)
     return (
       <Note kind="info">
-        <strong>On this device: the Assistant and the calculators</strong>
-        <p>Drawing schematics and boards, 3D, checks and manufacturing files are in Tariro Studio on a computer. A design the Assistant makes here downloads as a project you can open there.</p>
+        <strong>{status.problem ?? 'On this device: the Assistant and the calculators'}</strong>
+        <p>Until then the Assistant and the calculators work here, and a design the Assistant makes downloads as a project.</p>
+        {onRefresh && (
+          <button type="button" className="btn small" onClick={onRefresh}>
+            Look again
+          </button>
+        )}
       </Note>
     );
   if (setup?.phase === 'installing') return <EngineProgress setup={setup} what="PCB engine" />;
@@ -647,6 +695,7 @@ function Dashboard(props: {
     props.onCreated(r.project, r.generated);
   };
   const desktop = props.status?.root !== '';
+  const { online } = usePcbHost();
   return (
     <div className="pcb-dashboard" data-testid="pcb-dashboard">
       <KicadMissing status={props.status} onRefresh={props.onRefreshStatus} />
@@ -660,33 +709,37 @@ function Dashboard(props: {
         </button>
         {desktop && (
           <>
-            <button type="button" className="pcb-quick-item" onClick={props.onOpenElsewhere}>
-              <span className="pcb-quick-icon">
-                <FolderOpen className="icon" aria-hidden="true" />
-              </span>
-              <span>
-                <strong>Open a project</strong>
-                <span>Work on a project where it is saved</span>
-              </span>
-            </button>
+            {!online && (
+              <button type="button" className="pcb-quick-item" onClick={props.onOpenElsewhere}>
+                <span className="pcb-quick-icon">
+                  <FolderOpen className="icon" aria-hidden="true" />
+                </span>
+                <span>
+                  <strong>Open a project</strong>
+                  <span>Work on a project where it is saved</span>
+                </span>
+              </button>
+            )}
             <button type="button" className="pcb-quick-item" onClick={props.onImport}>
               <span className="pcb-quick-icon">
                 <Upload className="icon" aria-hidden="true" />
               </span>
               <span>
                 <strong>Import a project</strong>
-                <span>Copy a project into your Tariro PCB folder</span>
+                <span>{online ? 'From this device: a project .zip, a board or a schematic' : 'Copy a project into your Tariro PCB folder'}</span>
               </span>
             </button>
-            <button type="button" className="pcb-quick-item" onClick={props.onImportBoard} data-testid="pcb-import-board">
-              <span className="pcb-quick-icon">
-                <CircuitBoard className="icon" aria-hidden="true" />
-              </span>
-              <span>
-                <strong>Board from another tool</strong>
-                <span>Altium, Eagle, PADS, CADSTAR, P-CAD or Fabmaster</span>
-              </span>
-            </button>
+            {!online && (
+              <button type="button" className="pcb-quick-item" onClick={props.onImportBoard} data-testid="pcb-import-board">
+                <span className="pcb-quick-icon">
+                  <CircuitBoard className="icon" aria-hidden="true" />
+                </span>
+                <span>
+                  <strong>Board from another tool</strong>
+                  <span>Altium, Eagle, PADS, CADSTAR, P-CAD or Fabmaster</span>
+                </span>
+              </button>
+            )}
           </>
         )}
       </section>
@@ -741,9 +794,9 @@ function Dashboard(props: {
         <h3>From idea to board</h3>
         <ol className="pcb-steps">
           <li>Create a project, or ask the Assistant to design one, and open the <strong>schematic editor</strong> to draw and edit the circuit.</li>
-          <li>In <strong>PCB layout</strong> press <strong>Update from schematic</strong>, place the parts, route tracks (X) and add vias (V).</li>
-          <li>Look at the board in <strong>3D view</strong>: it follows what you saved.</li>
-          <li>Run <strong>ERC and DRC</strong> in Checks until there are no errors, then make the <strong>fabrication files</strong> in Export.</li>
+          <li>Press <strong>Make the PCB</strong>: every part goes on the board. Place them, route tracks (X) and add vias (V).</li>
+          {!online && <li>Look at the board in <strong>3D view</strong>: it follows what you saved.</li>}
+          <li>Run <strong>ERC and DRC</strong> in Checks until there are no errors{online ? '. For the 3D view and the files a manufacturer needs, download the project in Export and open it in Tariro Studio on a computer.' : <>, then make the <strong>fabrication files</strong> in Export.</>}</li>
         </ol>
       </section>
     </div>
@@ -758,12 +811,29 @@ function ProjectOverview({ project, editors, kicadReady, onEdit, onGo, onRemoved
   useEffect(() => {
     void window.studio.pcb.files(project.id).then((r) => setFiles(isError(r) ? [] : r));
   }, [project]);
+  const { online } = usePcbHost();
   const running = (e: PcbEditor) => editors.has(`${project.id}:${e}`);
   return (
     <div className="pcb-overview">
       <section className="pcb-card">
         <h3>{project.name}</h3>
-        <p className="muted">{project.path}</p>
+        {!online && <p className="muted">{project.path}</p>}
+        {online ? (
+          <>
+            <div className="pcb-row wrap">
+              <button type="button" className="btn primary" onClick={() => onGo('schematic')} data-testid="pcb-edit-schematic">
+                <img className="pcb-app-icon" src={schematicIcon} alt="" aria-hidden="true" />
+                Edit schematic
+              </button>
+              <button type="button" className="btn primary" onClick={() => onGo('board')} data-testid="pcb-edit-board">
+                <CircuitBoard className="icon sm" aria-hidden="true" />
+                Edit PCB layout
+              </button>
+            </div>
+            <p className="pcb-hint">Your work is saved to your account as you draw. Sign in on any computer, tablet or phone to carry on from there.</p>
+          </>
+        ) : (
+          <>
         <div className="pcb-row wrap">
           <button type="button" className="btn primary" disabled={!kicadReady || !project.hasSchematic} onClick={() => onEdit('schematic')} data-testid="pcb-edit-schematic">
             <img className="pcb-app-icon" src={schematicIcon} alt="" aria-hidden="true" />
@@ -782,6 +852,8 @@ function ProjectOverview({ project, editors, kicadReady, onEdit, onGo, onRemoved
           </button>
         </div>
         <p className="pcb-hint">The editors open in their own window with every tool: symbols, wires, labels, annotation, properties, footprints, layers, tracks, vias, zones and board setup. When you save there, this window updates.</p>
+          </>
+        )}
       </section>
       <div className="pcb-grid2">
         <section className="pcb-card">
@@ -793,11 +865,13 @@ function ProjectOverview({ project, editors, kicadReady, onEdit, onGo, onRemoved
             <li>
               <button type="button" className="pcb-link" onClick={() => onGo('checks')}>Run ERC and DRC</button>
             </li>
+            {!online && (
+              <li>
+                <button type="button" className="pcb-link" onClick={() => onGo('3d')}>See the board in 3D</button>
+              </li>
+            )}
             <li>
-              <button type="button" className="pcb-link" onClick={() => onGo('3d')}>See the board in 3D</button>
-            </li>
-            <li>
-              <button type="button" className="pcb-link" onClick={() => onGo('export')}>Make manufacturing files</button>
+              <button type="button" className="pcb-link" onClick={() => onGo('export')}>{online ? 'Download the project' : 'Make manufacturing files'}</button>
             </li>
           </ul>
         </section>
@@ -816,7 +890,7 @@ function ProjectOverview({ project, editors, kicadReady, onEdit, onGo, onRemoved
       <section className="pcb-card">
         {confirmTrash ? (
           <div className="pcb-row wrap">
-            <span>{project.external ? 'Remove this project from the list? Its files stay where they are.' : 'Move this project folder to the computer\'s trash? You can restore it from there.'}</span>
+            <span>{online ? 'Delete this project and all its earlier versions from your account? This cannot be undone.' : project.external ? 'Remove this project from the list? Its files stay where they are.' : 'Move this project folder to the computer\'s trash? You can restore it from there.'}</span>
             <button
               type="button"
               className="btn danger small"
@@ -826,7 +900,7 @@ function ProjectOverview({ project, editors, kicadReady, onEdit, onGo, onRemoved
                 onRemoved(isError(r) ? r.error : undefined);
               }}
             >
-              {project.external ? 'Remove from list' : 'Move to trash'}
+              {online ? 'Delete for good' : project.external ? 'Remove from list' : 'Move to trash'}
             </button>
             <button type="button" className="btn small" onClick={() => setConfirmTrash(false)}>
               Cancel
@@ -834,7 +908,7 @@ function ProjectOverview({ project, editors, kicadReady, onEdit, onGo, onRemoved
           </div>
         ) : (
           <button type="button" className="btn ghost small" onClick={() => setConfirmTrash(true)}>
-            {project.external ? 'Remove from list…' : 'Move project to trash…'}
+            {online ? 'Delete project…' : project.external ? 'Remove from list…' : 'Move project to trash…'}
           </button>
         )}
       </section>
@@ -844,12 +918,12 @@ function ProjectOverview({ project, editors, kicadReady, onEdit, onGo, onRemoved
 
 // ───────────────────────── schematic & board ─────────────────────────
 
-function BoardTab(props: { project: PcbProjectInfo; revision: number; kicadReady: boolean; onEdit(): void; editing: boolean; log: string[]; routing: boolean; onRouting(on: boolean): void; onApplied(): void; onGoRules(): void; probe: BoardProbe | null; onProbe(refs: string[]): void }) {
+function BoardTab(props: { project: PcbProjectInfo; revision: number; kicadReady: boolean; onEdit(): void; editing: boolean; log: string[]; routing: boolean; onRouting(on: boolean): void; onApplied(): void; onGoRules(): void; probe: BoardProbe | null; onProbe(refs: string[]): void; updateRequest: boolean; onUpdateTaken(): void }) {
   const { project, revision, kicadReady, onEdit, editing, routing } = props;
   return (
     <div className="pcb-stage">
       <div className={`pcb-board-work${routing ? ' with-tool' : ''}`}>
-        <BoardEditor key={project.id} project={project} revision={revision} kicadReady={kicadReady} editing={editing} onOpenFullEditor={onEdit} onEngineAutoroute={() => props.onRouting(true)} onGoRules={props.onGoRules} probe={props.probe} onProbe={props.onProbe} />
+        <BoardEditor key={project.id} project={project} revision={revision} kicadReady={kicadReady} editing={editing} onOpenFullEditor={onEdit} onEngineAutoroute={() => props.onRouting(true)} onGoRules={props.onGoRules} probe={props.probe} onProbe={props.onProbe} updateRequest={props.updateRequest} onUpdateTaken={props.onUpdateTaken} />
         {routing && kicadReady && project.hasBoard && <AutoroutePanel project={project} editing={editing} log={props.log} onClose={() => props.onRouting(false)} onApplied={props.onApplied} />}
       </div>
     </div>
@@ -1041,7 +1115,7 @@ function PartsPanel({ status, onPlace }: { status: KicadStatus | null; onPlace?:
           )}
         </>
       ) : !hasLibs ? (
-        <Note kind="info">The {kind} libraries were not found on this computer{status?.found ? '' : ' (the PCB engine is not installed)'}.</Note>
+        <Note kind="info">{status?.online ? 'The component libraries are not set up on this server yet. The starter parts work.' : `The ${kind} libraries were not found on this computer${status?.found ? '' : ' (the PCB engine is not installed)'}.`}</Note>
       ) : (
         <>
           <div className="pcb-parts-search">
@@ -1114,7 +1188,7 @@ function PartsPanel({ status, onPlace }: { status: KicadStatus | null; onPlace?:
                 </button>
               ) : (
                 <p className="pcb-hint">
-                  In the {kind === 'symbol' ? 'schematic editor press A (Add Symbol)' : 'PCB editor press A (Add Footprint)'} and search for <code>{picked.name}</code>
+                  In {kind === 'symbol' ? 'Schematic press A' : 'PCB layout press A'} and search for <code>{picked.name}</code>
                 </p>
               )}
               <button type="button" className="btn small" onClick={() => void navigator.clipboard.writeText(`${picked.lib}:${picked.name}`)}>
@@ -1166,6 +1240,8 @@ function ReportView({ report }: { report: CheckReport }) {
 }
 
 function ChecksTab({ project, kicadReady }: { project: PcbProjectInfo; kicadReady: boolean }) {
+  const { online } = usePcbHost();
+  const ready = kicadReady || online;
   const [erc, setErc] = useState<CheckReport | { error: string } | 'busy' | null>(null);
   const [drc, setDrc] = useState<CheckReport | { error: string } | 'busy' | null>(null);
   const [review, setReview] = useState<ReviewFinding[] | { error: string } | 'busy' | null>(null);
@@ -1182,15 +1258,16 @@ function ChecksTab({ project, kicadReady }: { project: PcbProjectInfo; kicadRead
   const show = (r: CheckReport | { error: string } | 'busy' | null, what: string) => (r === 'busy' ? <Busy text={`Running ${what}…`} /> : r && isError(r) ? <Note kind="error">{r.error}</Note> : r ? <ReportView report={r} /> : null);
   return (
     <div className="pcb-checks">
-      {!kicadReady && <Note kind="warn">Install the PCB engine to run the checks.</Note>}
+      {!ready && <Note kind="warn">Install the PCB engine to run the checks.</Note>}
+      {online && <p className="pcb-hint">These are quick checks, made here in the page: pins left unconnected, outputs joined, nets nothing drives or powers, clearances, holes, unrouted connections. Before ordering boards, run the full checks in Tariro Studio on a computer.</p>}
       <div className="pcb-row wrap">
-        <button type="button" className="btn primary small" disabled={!kicadReady || !project.hasSchematic || erc === 'busy'} onClick={() => void run('erc')} data-testid="pcb-run-erc">
+        <button type="button" className="btn primary small" disabled={!ready || !project.hasSchematic || erc === 'busy'} onClick={() => void run('erc')} data-testid="pcb-run-erc">
           Run ERC (schematic)
         </button>
-        <button type="button" className="btn primary small" disabled={!kicadReady || !project.hasBoard || drc === 'busy'} onClick={() => void run('drc')} data-testid="pcb-run-drc">
+        <button type="button" className="btn primary small" disabled={!ready || !project.hasBoard || drc === 'busy'} onClick={() => void run('drc')} data-testid="pcb-run-drc">
           Run DRC (board)
         </button>
-        <button type="button" className="btn small" disabled={!kicadReady || !project.hasSchematic || review === 'busy'} onClick={() => void runReview()} data-testid="pcb-run-review">
+        <button type="button" className="btn small" disabled={!ready || !project.hasSchematic || review === 'busy'} onClick={() => void runReview()} data-testid="pcb-run-review">
           <img className="pcb-app-icon" src={assistantIcon} alt="" aria-hidden="true" />
           Assistant design review
         </button>
@@ -1232,7 +1309,11 @@ const EXPORTS: Array<{ kind: PcbExportKind; name: string; description: string }>
   { kind: 'project-zip', name: 'Project (.zip)', description: 'The whole project, to open on another computer or share' },
 ];
 
+/** What the page makes by itself for a project kept online. */
+const ONLINE_EXPORTS: PcbExportKind[] = ['project-zip', 'bom', 'pos'];
+
 function ExportTab({ project, kicadReady, log, editing, onGo }: { project: PcbProjectInfo; kicadReady: boolean; log: string[]; editing: boolean; onGo(t: 'checks' | 'board' | 'rules'): void }) {
+  const { online } = usePcbHost();
   const [busy, setBusy] = useState<PcbExportKind | null>(null);
   const [result, setResult] = useState<{ kind: PcbExportKind; dir: string; files: string[]; warnings: string[] } | { error: string } | null>(null);
   const run = async (kind: PcbExportKind) => {
@@ -1244,15 +1325,21 @@ function ExportTab({ project, kicadReady, log, editing, onGo }: { project: PcbPr
   };
   return (
     <div className="pcb-export">
-      {!kicadReady && <Note kind="warn">Install the PCB engine to make manufacturing files.</Note>}
+      {!kicadReady && !online && <Note kind="warn">Install the PCB engine to make manufacturing files.</Note>}
+      {online && (
+        <Note kind="info">
+          <strong>Gerber and drill files are made in Tariro Studio on a computer</strong>
+          <p>Download the project here, then import it there: it opens exactly as you left it, and the manufacturing package checks the board and makes every file.</p>
+        </Note>
+      )}
       {(() => {
-        const disabled = (kind: PcbExportKind) => !kicadReady || !!busy || ((kind === 'bom' || kind === 'pdf') && !project.hasSchematic) || (['fabrication', 'gerbers', 'drill', 'pos', 'step', 'odb', 'ipc2581'].includes(kind) && !project.hasBoard);
+        const disabled = (kind: PcbExportKind) => !(kicadReady || online) || !!busy || ((kind === 'bom' || kind === 'pdf') && !project.hasSchematic) || (['fabrication', 'gerbers', 'drill', 'pos', 'step', 'odb', 'ipc2581'].includes(kind) && !project.hasBoard);
         return (
           <>
-            <ManufacturingWizard project={project} kicadReady={kicadReady} editing={editing} log={log} onGo={onGo} />
-            <h3 className="pcb-section-head">Single files</h3>
+            {!online && <ManufacturingWizard project={project} kicadReady={kicadReady} editing={editing} log={log} onGo={onGo} />}
+            <h3 className="pcb-section-head">{online ? 'Downloads' : 'Single files'}</h3>
             <ul className="pcb-export-list">
-              {EXPORTS.map((e) => (
+              {(online ? EXPORTS.filter((e) => ONLINE_EXPORTS.includes(e.kind)) : EXPORTS).map((e) => (
                 <li key={e.kind}>
                   <div>
                     <strong>{e.name}</strong>
@@ -1277,20 +1364,22 @@ function ExportTab({ project, kicadReady, log, editing, onGo }: { project: PcbPr
             </Note>
           ))}
           <Note kind="ok">
-            {result.files.length} file{result.files.length === 1 ? '' : 's'} written to {result.dir}
+            {online ? `Downloaded ${result.files.join(', ')}` : `${result.files.length} file${result.files.length === 1 ? '' : 's'} written to ${result.dir}`}
           </Note>
-          <ul className="pcb-files">
-            {result.files.map((f) => (
-              <li key={f}>{f}</li>
-            ))}
-          </ul>
-          {result.kind !== 'project-zip' && (
+          {!online && (
+            <ul className="pcb-files">
+              {result.files.map((f) => (
+                <li key={f}>{f}</li>
+              ))}
+            </ul>
+          )}
+          {result.kind !== 'project-zip' && !online && (
             <button type="button" className="btn small" onClick={() => void window.studio.pcb.reveal(project.id, 'fabrication')}>
               <FolderOpen className="icon sm" aria-hidden="true" />
               Open the fabrication folder
             </button>
           )}
-          <p className="pcb-hint">Before ordering: check the Gerbers in the manufacturer's online viewer (or any Gerber viewer) and compare their design rules with your board's.</p>
+          {!online && <p className="pcb-hint">Before ordering: check the Gerbers in the manufacturer's online viewer (or any Gerber viewer) and compare their design rules with your board's.</p>}
         </section>
       )}
       {log.length > 0 && (
@@ -1324,6 +1413,7 @@ function AssistantTab({ project, kicadReady, desktop, folders, onCreated, onMess
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [folder, setFolder] = useState('');
+  const ready = usePcbHost().online || kicadReady;
   const context = useRef<{ netlist?: Netlist; review?: ReviewFinding[]; erc?: CheckReport; drc?: CheckReport }>({});
   useEffect(() => {
     context.current = {};
@@ -1347,11 +1437,11 @@ function AssistantTab({ project, kicadReady, desktop, folders, onCreated, onMess
         return;
       }
       // Questions about the open project use its real netlist and the latest checks.
-      if (project && kicadReady && !context.current.netlist) {
+      if (project && ready && !context.current.netlist) {
         const n = await window.studio.pcb.netlist(project.id);
         if (!isError(n)) context.current = { ...context.current, netlist: n.netlist, review: n.review };
       }
-      if (project && kicadReady && /error|violation|problem|warning|wrong|drc|erc/i.test(q) && !context.current.erc) {
+      if (project && ready && /error|violation|problem|warning|wrong|drc|erc/i.test(q) && !context.current.erc) {
         const [e, d] = await Promise.all([project.hasSchematic ? window.studio.pcb.check(project.id, 'erc') : null, project.hasBoard ? window.studio.pcb.check(project.id, 'drc') : null]);
         if (e && !isError(e)) context.current.erc = e;
         if (d && !isError(d)) context.current.drc = d;
@@ -1494,6 +1584,7 @@ function HistoryPanel({ project, revision, onMessage, onRestored }: { project: P
     if (!project) return;
     void window.studio.pcb.snapshots(project.id).then((list) => setSnaps({ id: project.id, list }));
   }, [project, revision]);
+  const { online } = usePcbHost();
   const label = (at: string) => {
     const iso = at.replace(/^(\d{4}-\d{2}-\d{2}T\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/, '$1:$2:$3.$4Z');
     const d = new Date(iso);
@@ -1506,7 +1597,7 @@ function HistoryPanel({ project, revision, onMessage, onRestored }: { project: P
       <div className="pcb-explorer-head">
         <span>Saved versions</span>
       </div>
-      <p className="pcb-hint">A copy is kept each time the schematic or board is saved (the last 25). Close the editor before restoring.</p>
+      <p className="pcb-hint">{online ? 'Earlier versions of this project: one is kept every few minutes while you work (the last 25).' : 'A copy is kept each time the schematic or board is saved (the last 25). Close the editor before restoring.'}</p>
       {!list.length && <p className="pcb-empty">No saved versions yet</p>}
       <ul className="pcb-snaps">
         {list.map((s, i) => (
@@ -1514,9 +1605,9 @@ function HistoryPanel({ project, revision, onMessage, onRestored }: { project: P
             <History className="icon sm" aria-hidden="true" />
             <span className="pcb-snap-when">
               {label(s.at)}
-              <small>{i === 0 ? 'Current' : s.files.filter((f) => !f.endsWith('-lib-table')).map((f) => f.replace(/^.*\./, '.')).join(' ')}</small>
+              <small>{i === 0 && !online ? 'Current' : [...new Set(s.files.map((f) => ({ kicad_sch: 'schematic', kicad_pcb: 'board', kicad_pro: 'rules' })[f.replace(/^.*\./, '')]).filter(Boolean))].join(', ')}</small>
             </span>
-            {i > 0 && (
+            {(i > 0 || online) && (
               <button
                 type="button"
                 className="btn small"

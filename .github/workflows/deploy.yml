@@ -50,7 +50,7 @@ jobs:
           cp -r packages/site/dist release/packages/site/dist
           mkdir -p release/packages/app/out
           cp -r packages/app/out/web release/packages/app/out/web
-          cp deploy/ecosystem.config.cjs deploy/sign-in-keys.sh release/deploy/
+          cp deploy/ecosystem.config.cjs deploy/sign-in-keys.sh deploy/pcb-libraries.sh release/deploy/
 
       - name: Configure SSH key
         run: |

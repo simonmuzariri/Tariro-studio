@@ -37,7 +37,7 @@ const GROUPS: Array<{ title: string; cards: Card[] }> = [
     title: 'More',
     cards: [
       { id: 'drone', Icon: Drone, title: 'Drones', text: 'Program a drone with blocks; fly it in the simulator or a real Tello.', tone: 'amber' },
-      { id: 'pcb', Icon: CircuitBoard, image: pcbIcon, title: 'PCB Designer', text: 'Design circuit boards: schematic, layout, 3D and manufacturing files.', tone: 'green' },
+      { id: 'pcb', Icon: CircuitBoard, image: pcbIcon, title: 'PCB Designer', text: 'Draw a schematic, lay out and route its circuit board, and make its files.', tone: 'green' },
     ],
   },
 ];

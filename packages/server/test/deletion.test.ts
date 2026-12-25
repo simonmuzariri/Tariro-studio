@@ -49,6 +49,11 @@ describe('deleting an account', () => {
     const other = await signUp('stays-here');
     const id = store.accountByName('zola-gone')!.id;
     const project = await save(zola, 'Zola robot');
+    // A PCB project online, with a history and a folder.
+    const board = (await call('POST', '/api/pcb/projects', { name: 'Zola board', folder: 'Zola boards', template: 'led-indicator' }, zola)).data['project'] as unknown as { id: string };
+    const sheet = (await call('GET', `/api/pcb/projects/${board.id}/file?name=@schematic`, undefined, zola)).data as unknown as { text: string; rev: number };
+    expect((await call('PUT', `/api/pcb/projects/${board.id}/file?name=@schematic&rev=${sheet.rev}`, new TextEncoder().encode(sheet.text), zola)).status).toBe(200);
+    expect(count('SELECT COUNT(*) AS n FROM pcb_snapshots')).toBe(1);
     await call('POST', `/api/projects/${project}/copy`, undefined, zola);
     const alone = (await call('POST', '/api/forum/c/help', { title: 'Zola alone', body: 'Zola asks' }, zola)).data['id'];
     const talk = (await call('POST', '/api/forum/c/help', { title: 'Zola and others', body: 'Zola asks again', projectId: project }, zola)).data['id'];
@@ -66,6 +71,7 @@ describe('deleting an account', () => {
     expect(await remove(zola, 'not-the-password')).toMatchObject({ status: 403, data: { error: 'That is not your password.' } });
     expect(store.accountByName('zola-gone')).toBeDefined();
     expect((await remove(zola)).status).toBe(200);
+    for (const t of ['pcb_projects', 'pcb_files', 'pcb_snapshots', 'pcb_folders']) expect(count(`SELECT COUNT(*) AS n FROM ${t}`), t).toBe(0);
 
     expect(leftovers(id, ['zola'])).toEqual([]);
     expect(store.db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);

@@ -58,10 +58,11 @@ import {
   type SExpr,
   type SheetContext,
 } from '@tariro-studio/core';
-import { Redo2, Save, Search, Trash2, Undo2, X, ZoomIn, ZoomOut, Copy, Maximize } from '../ui/icons';
+import { CircuitBoard, Redo2, Save, Search, Trash2, Undo2, X, ZoomIn, ZoomOut, Copy, Maximize } from '../ui/icons';
 import PartGlyph from './PartGlyph';
 import schematicIcon from '../assets/pcb/schematic.png';
-import { Busy, isError, Note } from './ui';
+import { Busy, Conflict, Note, isError, usePcbHost } from './ui';
+import { saveOnLeave, takeDraft, useAutosave } from './saving';
 import './schematic.css';
 
 // ───────────────────────── tools ─────────────────────────
@@ -299,9 +300,14 @@ export default function SchematicEditor(props: {
   /** Parts selected on the board (cross-probing), and where to report the parts selected here. */
   probe?: { refs: string[]; n: number } | null;
   onProbe?(refs: string[]): void;
+  /** Go to the board and bring it up to date with this schematic (already saved). */
+  onToBoard(): void;
 }) {
   const { project, revision, kicadReady, editing } = props;
   const readOnly = editing;
+  const { online } = usePcbHost();
+  /** Libraries and checks work: with the engine, or online. */
+  const ready = kicadReady || online;
 
   // ── the document ──
   const [stack, setStack] = useState<SheetRef[]>([{ file: '', path: '', name: 'Root sheet' }]);
@@ -432,8 +438,16 @@ export default function SchematicEditor(props: {
       if (!alive) return;
       if (isError(r)) return setLoadError(r.error);
       if (r.text === diskText.current) return;
-      if (live.current.dirty) return setConflict(r.text);
+      if (live.current.dirty) {
+        setStatus(null);
+        return setConflict(r.text);
+      }
       openText(r.text, r.project, live.current.sheet);
+      // What could not be saved when this sheet was left comes back, still to be saved.
+      const draft = takeDraft(`${project.id}|${sheet.file}`);
+      if (!draft || draft === r.text) return;
+      setDoc(parseSchematic(draft));
+      setStatus({ kind: 'warn', text: 'Your last changes had not been saved. They are back here: press Save.' });
     });
     return () => {
       alive = false;
@@ -461,14 +475,16 @@ export default function SchematicEditor(props: {
     }
     diskText.current = text;
     setSaved(d);
+    setStatus((s) => (s?.kind === 'error' ? null : s));
     return true;
   }, [project.id]);
+  useAutosave({ doc, dirty: dirty && !readOnly, blocked: conflict !== null || !!drag, saving, save });
 
   // Leaving the tab (or closing the designer) saves what was drawn.
   useEffect(
     () => () => {
       const { doc: d, saved: s, readOnly: ro, sheet: sh } = live.current;
-      if (d && d !== s && !ro) void window.studio.pcb.schematicWrite(project.id, sh.file, schematicText(d));
+      if (d && d !== s && !ro) saveOnLeave(`${project.id}|${sh.file}`, schematicText(d), (t) => window.studio.pcb.schematicWrite(project.id, sh.file, t));
     },
     [project.id],
   );
@@ -903,11 +919,19 @@ export default function SchematicEditor(props: {
   };
 
   const runErc = async () => {
-    if (!kicadReady) return setStatus({ kind: 'warn', text: 'The electrical rules check needs the PCB engine. Install it from the Start page.' });
+    if (!ready) return setStatus({ kind: 'warn', text: 'The electrical rules check needs the PCB engine. Install it from the Start page.' });
     if (dirty && !(await save())) return;
     setErc('busy');
     const r = await window.studio.pcb.check(project.id, 'erc');
     setErc(r);
+  };
+
+  /** One press from the schematic to the board: parts without a number get one, then the board is updated. */
+  const toBoard = async () => {
+    if (!doc || !ctx || readOnly) return;
+    const r = annotate(doc, ctx, 'new');
+    if (r.changed) commit(r.root);
+    if (await save()) props.onToBoard();
   };
 
   const enterSheet = async (v: ItemView) => {
@@ -932,7 +956,7 @@ export default function SchematicEditor(props: {
         if (req.kind === 'power') {
           let def: SExpr[] | undefined;
           const known = POWER_PORTS.some((p) => p.net === req.net);
-          if (kicadReady && known) {
+          if (ready && known) {
             const r = await window.studio.pcb.libSymbol('power', req.net);
             if (!isError(r)) def = parseSymbolDef(r.text);
           }
@@ -960,7 +984,7 @@ export default function SchematicEditor(props: {
         setStatus({ kind: 'error', text: `That part could not be read: ${(err as Error).message}` });
       }
     },
-    [kicadReady, project.id],
+    [ready, project.id],
   );
 
   // A part chosen in the side panel's Parts list.
@@ -1016,8 +1040,8 @@ export default function SchematicEditor(props: {
         }
         if (L.wirePts.length) return (handled(), setWirePts([]));
         if (L.tool !== 'select') return (handled(), setTool('select'));
-        if (L.selection.length) return (handled(), setSelection([]));
-        return;
+        // One Esc too many must not close the whole PCB Designer.
+        return (handled(), setSelection([]));
       }
       if (e.key === 'Delete' || e.key === 'Backspace') return (handled(), act('delete'));
       if (e.key === 'Home' || k === 'f') return (handled(), fit());
@@ -1128,6 +1152,10 @@ export default function SchematicEditor(props: {
         <button type="button" className="btn small" onClick={() => void runErc()} disabled={erc === 'busy'} data-tip="Run the electrical rules check and mark each problem on the sheet" data-testid="sch-erc">
           {erc === 'busy' ? 'Checking' : 'Check'}
         </button>
+        <button type="button" className="btn small" onClick={() => void toBoard()} disabled={readOnly} data-tip="Number the parts, save, and bring the PCB up to date: parts, values, footprints and connections" data-testid="sch-to-board">
+          <CircuitBoard className="icon sm" aria-hidden="true" />
+          {project.hasBoard ? 'Update the PCB' : 'Make the PCB'}
+        </button>
         {stack.length > 1 || view.items.some((i) => i.kind === 'sheet') ? (
           <nav className="sch-sheets" aria-label="Sheets">
             {stack.map((s, i) => (
@@ -1138,10 +1166,12 @@ export default function SchematicEditor(props: {
           </nav>
         ) : null}
         <span className="sch-grow" />
+        {!online && (
         <button type="button" className="btn small ghost" onClick={async () => (await save()) && props.onOpenFullEditor()} disabled={!kicadReady} data-tip="Hierarchical sheets, the symbol editor, bus aliases and every other tool, in the full schematic editor's own window" data-testid="pcb-open-eeschema">
           <img className="pcb-app-icon" src={schematicIcon} alt="" aria-hidden="true" />
           {editing ? 'Full editor is open' : 'Full editor'}
         </button>
+        )}
       </div>
 
       {readOnly && (
@@ -1149,19 +1179,7 @@ export default function SchematicEditor(props: {
           The schematic is open in the full schematic editor, so it is read-only here (each would overwrite the other). Save and close it there to edit here again.
         </Note>
       )}
-      {conflict && (
-        <Note kind="warn">
-          The schematic was saved by the full editor while you had unsaved changes here.{' '}
-          <button type="button" className="pcb-link" onClick={() => openText(conflict, projectName.current, sheet)}>
-            Load the saved version
-          </button>{' '}
-          or{' '}
-          <button type="button" className="pcb-link" onClick={() => setConflict(null)}>
-            keep mine
-          </button>{' '}
-          (saving then replaces it).
-        </Note>
-      )}
+      {conflict !== null && <Conflict what="schematic" onLoad={() => openText(conflict, projectName.current, sheet)} onKeep={() => setConflict(null)} />}
 
       <div className="sch-work">
         <div className="sch-tools" role="toolbar" aria-label="Schematic tools" aria-orientation="vertical">
@@ -1283,7 +1301,7 @@ export default function SchematicEditor(props: {
                 </button>
               </div>
             )}
-            {tool === 'part' && !readOnly && <PartPicker kicadReady={kicadReady} armed={armed} onPick={(r) => void arm(r)} />}
+            {tool === 'part' && !readOnly && <PartPicker kicadReady={ready} armed={armed} onPick={(r) => void arm(r)} />}
             {tool === 'power' && !readOnly && <PowerPicker armed={armed} onPick={(net) => void arm({ kind: 'power', net })} />}
             <div className="sch-zoom">
               <span className="sch-coords" aria-live="off">

@@ -19,6 +19,8 @@ export interface NetlistComponent {
   description: string;
   /** The symbol's link ("/<sheet uuids>/<symbol uuid>"), sheet name and file, for the board. */
   path?: string;
+  /** A part drawn as several units: every unit's link (the board may name any of them). */
+  paths?: string[];
   sheetname?: string;
   sheetfile?: string;
 }
@@ -55,8 +57,12 @@ export function parseNetlist(text: string): Netlist {
     const stamps = atomAt(child(c, 'tstamps'), 1) ?? atomAt(child(c, 'tstamp'), 1);
     const prop = (n: string) => atomAt(child(children(c, 'property').find((p) => atomAt(child(p, 'name'), 1) === n) ?? [], 'value'), 1);
     const sheetStamps = atomAt(child(sp ?? [], 'tstamps'), 1) ?? '/';
+    const sheetPath = sheetStamps.endsWith('/') ? sheetStamps : `${sheetStamps}/`;
+    // One id for each unit, as separate strings (older files: one string with spaces).
+    const units = (child(c, 'tstamps') ?? []).slice(1).flatMap((u) => (isList(u) ? [] : u.atom.split(/\s+/).filter(Boolean)));
     components.push({
-      ...(stamps ? { path: `${sheetStamps.endsWith('/') ? sheetStamps : `${sheetStamps}/`}${stamps.split(/\s+/)[0]}` } : {}),
+      ...(stamps ? { path: `${sheetPath}${stamps.split(/\s+/)[0]}` } : {}),
+      ...(units.length > 1 ? { paths: units.map((u) => `${sheetPath}${u}`) } : {}),
       ...(prop('Sheetname') !== undefined ? { sheetname: prop('Sheetname')! } : sp ? { sheetname: atomAt(child(sp, 'names'), 1) ?? '/' } : {}),
       ...(prop('Sheetfile') !== undefined ? { sheetfile: prop('Sheetfile')! } : {}),
       ref: atomAt(child(c, 'ref'), 1) ?? '',

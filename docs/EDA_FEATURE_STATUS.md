@@ -45,8 +45,12 @@ requirements, marked as it stands in Tariro Studio's PCB Designer. Internal docu
   after every edit.
 
 **The engine itself:** on Linux Tariro Studio installs it by itself (Flatpak, from Flathub) the first
-time it opens, so nobody downloads KiCad separately. Windows and macOS: not yet. The web app and
-Android: the plan is the engine on Omorfo's server (not built).
+time it opens, so nobody downloads KiCad separately. Windows and macOS: not yet.
+
+**Online (25 December 2026):** everything marked **Built** also works in the web app, on projects kept in the
+person's account. **Built (engine)** does not, except ERC, DRC, the BOM and positions, which have quick versions made
+in the page. The engine on Omorfo's server is stage 2 (not built). See "The PCB Designer online" in
+`docs/PCB_DESIGNER.md`.
 
 ## 1. The workflow
 
@@ -56,7 +60,7 @@ Android: the plan is the engine on Omorfo's server (not built).
 | Symbol and footprint libraries | **Partial**: search and placement are built; library editors are full editor only |
 | Connections and nets | **Built** |
 | Circuit simulation | **Planned** (no SPICE yet; the workbench simulator is separate) |
-| Schematic to PCB | **Built** ("Update from schematic") |
+| Schematic to PCB | **Built** ("Make the PCB" in the schematic, one press; "Update from schematic" on the board) |
 | Layout and placement | **Built** |
 | Manual and automatic routing | **Built** (walkaround and autorouter); push-and-shove is full editor only |
 | Copper zones | **Built**; the pour is filled by the engine |
@@ -215,7 +219,7 @@ Every calculator shows its method, its assumptions and warnings for out-of-range
 |---|---|
 | New projects, 5 templates, folders, open, import | **Built** |
 | Undo, snapshots of every save (history), restore | **Built** |
-| Autosave | **Partial**: the editors save when you leave their tab |
+| Autosave | **Built** online (3 s after a change); **Partial** on the desktop: the editors save when you leave their tab |
 | KiCad projects | **Built** (native) |
 | Boards from Altium, Eagle, PADS, CADSTAR, P-CAD, Fabmaster | **Built (engine)**; their schematics **Planned** |
 | Project-wide search, design comparison | **Planned** |
@@ -255,6 +259,7 @@ Not yet done: one Electron test that runs all seventeen steps in a row. Today's 
 
 ## Next, in order
 
+0. The engine on Omorfo's server for the online PCB Designer: zone filling, full checks, Gerbers, 3D.
 1. A Gerber and drill viewer (step 16), reading the files the wizard makes.
 2. SPICE simulation: the netlist exists; ngspice (BSD) as a separate program, like the engine.
 3. Differential pairs and push-and-shove in the in-app router.

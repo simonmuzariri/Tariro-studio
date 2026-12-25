@@ -6,7 +6,7 @@ It needs the repository secrets `SERVER_HOST`, `SERVER_USER` and `SERVER_SSH_KEY
 | On the server | What it holds |
 |---|---|
 | `/opt/tariro-studio` | The built server, web app and website. Replaced by every deploy. |
-| `/opt/tariro-data` | The database, `downloads/` (installers) and `env` (secrets). A deploy changes only the sign-in keys in `env`. Back it up. |
+| `/opt/tariro-data` | The database, `downloads/` (installers), `pcb-libraries/` (see below) and `env` (secrets). A deploy changes only the sign-in keys in `env`. Back it up. |
 
 The server runs under PM2 as `tariro-server` on `127.0.0.1:8787`, behind nginx (`nginx.conf`).
 
@@ -26,6 +26,21 @@ certbot --nginx -d studio.omorfotech.co.zw --redirect
 cd /opt/tariro-studio
 TARIRO_PARTS_DATA=/opt/tariro-data node packages/server/dist/cli.js add-account NAME admin
 ```
+
+## The PCB Designer's part libraries (once)
+
+PCB projects online work without them, but only the starter parts can be placed. To add every symbol and footprint
+(about 450 MB on disk), after a deploy that has the script:
+
+```bash
+bash /opt/tariro-studio/deploy/pcb-libraries.sh /opt/tariro-data/pcb-libraries
+pm2 restart tariro-server
+```
+
+`pm2 logs tariro-server` then says "component libraries from /opt/tariro-data/pcb-libraries". Another folder:
+`TARIRO_PCB_LIBRARIES` in `env`. They can be fetched again, so a backup can leave them out.
+
+PCB projects themselves are in the database: at most 150 MB for each account, history included, compressed.
 
 ## Optional settings
 

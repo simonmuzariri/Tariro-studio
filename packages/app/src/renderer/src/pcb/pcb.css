@@ -96,6 +96,7 @@
 .pcb-card h3, .pcb-new h3, .pcb-fab h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font-size: var(--fs-lg); font-weight: 600; }
 .pcb-card h3 .icon { color: var(--muted); }
 .pcb-card > p { margin: 0 0 8px; }
+.pcb-card > .pcb-row + .pcb-hint, .pcb-card > .pcb-facts + .pcb-hint { margin: 12px 0 0; }
 .pcb-row { display: flex; align-items: center; gap: 8px; }
 .pcb-row.wrap { flex-wrap: wrap; }
 .pcb-sub { margin: 0 0 16px; color: var(--text-2); font-size: var(--fs-md); }
@@ -197,7 +198,7 @@
 /* ── components ── */
 .pcb-libresults { max-height: 540px; margin: 0; padding: 0; overflow: auto; list-style: none; font-size: var(--fs-sm); }
 .pcb-libresults button { flex-wrap: wrap; }
-.pcb-libresults button strong { color: var(--text); font-weight: 500; }
+.pcb-libresults button strong { min-width: 0; color: var(--text); font-weight: 500; overflow-wrap: anywhere; }
 .pcb-libresults button .muted { color: var(--muted); font: 400 11px var(--font-mono); }
 .pcb-libresults small { display: block; width: 100%; color: var(--muted); line-height: 18px; }
 .pcb-libpreview { padding: 16px; border-radius: var(--r-md); background: var(--surface-1); }

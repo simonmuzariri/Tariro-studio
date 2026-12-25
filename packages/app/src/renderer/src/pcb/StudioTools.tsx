@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { designRuleProblems, type AutorouteResult, type AutorouterStatus, type BoardInfo, type DesignRules, type PcbProjectInfo, type ReadinessReport } from '@tariro-studio/core';
 import { CircleAlert, CircleCheck, CircleDot, FolderOpen, Info, LoaderCircle, Ruler, Search, Wand2 as Wand } from '../ui/icons';
-import { Busy, isError, Note } from './ui';
+import { Busy, Note, isError, usePcbHost } from './ui';
 
 type Net = { name: string; pads: number; pour: boolean; routed: boolean };
 const n1 = (v: number | null | undefined, unit = 'mm') => (v === null || v === undefined ? 'unknown' : `${+v.toFixed(3)} ${unit}`);
@@ -298,6 +298,8 @@ function MmInput({ value, onChange, label, testId }: { value: number; onChange(v
 }
 
 export function RulesTab({ project, revision, kicadReady, editing, onEdit }: { project: PcbProjectInfo; revision: number; kicadReady: boolean; editing: boolean; onEdit(): void }) {
+  const { online } = usePcbHost();
+  const ready = kicadReady || online;
   const infoKey = `${project.id}|${revision}`;
   const [measured, setInfo] = useState<{ key: string; info: BoardInfo | { error: string } } | null>(null);
   const info = measured && measured.key === infoKey ? measured.info : null;
@@ -307,9 +309,9 @@ export function RulesTab({ project, revision, kicadReady, editing, onEdit }: { p
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (!kicadReady || !project.hasBoard) return;
+    if (!ready || !project.hasBoard) return;
     void window.studio.pcb.boardInfo(project.id).then((r) => setInfo({ key: infoKey, info: r }));
-  }, [project.id, project.hasBoard, infoKey, kicadReady]);
+  }, [project.id, project.hasBoard, infoKey, ready]);
   useEffect(() => {
     void window.studio.pcb.rules(project.id).then((r) => {
       setSaved(r);
@@ -336,13 +338,15 @@ export function RulesTab({ project, revision, kicadReady, editing, onEdit }: { p
           <Ruler className="icon sm" aria-hidden="true" />
           The board
         </h3>
-        {!kicadReady ? <Note kind="warn">Install the PCB engine to measure the board.</Note> : !project.hasBoard ? <Note kind="info">There is no board yet.</Note> : info === null ? <Busy text="Measuring the board…" /> : isError(info) ? <Note kind="error">{info.error}</Note> : <BoardFacts info={info} />}
+        {!ready ? <Note kind="warn">Install the PCB engine to measure the board.</Note> : !project.hasBoard ? <Note kind="info">There is no board yet.</Note> : info === null ? <Busy text="Measuring the board…" /> : isError(info) ? <Note kind="error">{info.error}</Note> : <BoardFacts info={info} />}
+        {online ? <p className="pcb-hint">Measured from the saved board. To change the size, draw the outline in PCB layout; layers and materials are under Board there.</p> : (
         <p className="pcb-hint">
           Measured by the PCB engine from the saved board. To change the size, layers or stackup (copper and dielectric thickness, materials), use Board Setup in the PCB editor.{' '}
           <button type="button" className="btn ghost small" onClick={onEdit} disabled={!kicadReady || !project.hasBoard}>
             Open the PCB editor
           </button>
         </p>
+        )}
       </section>
       <section className="pcb-card">
         <h3>Design rules</h3>

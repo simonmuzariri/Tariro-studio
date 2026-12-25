@@ -9,6 +9,7 @@ import { Live } from './live.js';
 import { ageOn, Online, PROJECT_MAX_BYTES, type Kind } from './online.js';
 import { authFromEnv, authRoutes, passwordSignup, type AuthOptions } from './auth.js';
 import { mailerFromEnv } from './mail.js';
+import { pcbLibraries, pcbRoutes } from './pcb.js';
 import { Bytes, createPartsServer, type Route, type ServerOptions } from './server.js';
 import { StoreError, type Account } from './store.js';
 
@@ -24,6 +25,8 @@ export interface OnlineOptions {
   claude?: () => Promise<ClaudeClient | string>;
   /** Google, GitHub and Facebook sign-in and reset emails; by default from the environment (auth.ts, mail.ts). */
   auth?: AuthOptions;
+  /** The component libraries for the PCB Designer online: a folder holding symbols/ and footprints/. */
+  pcbLibraries?: string;
 }
 
 export function onlineRoutes(online: Online, live: Live, opts: OnlineOptions = {}): Route[] {
@@ -328,10 +331,10 @@ function moderatorOnly(me: Account | undefined): void {
 
 /** The Tariro server: the parts library, Tariro Online, live classes, and the web build at /. */
 export function createTariroServer(opts: ServerOptions & OnlineOptions): { server: Server; online: Online; live: Live } {
-  const online = new Online(opts.store);
+  const online = new Online(opts.store, undefined, pcbLibraries(opts.pcbLibraries));
   const live = new Live(online);
   const auth = opts.auth ?? { ...authFromEnv(), ...(mailerFromEnv() ? { mailer: mailerFromEnv()! } : {}) };
-  const server = createPartsServer({ ...(auth.publicUrl ? { publicUrl: auth.publicUrl } : {}), ...opts, ...(passwordSignup(auth) ? {} : { openSignup: false }), online: true, routes: [...onlineRoutes(online, live, { ...opts, auth }), ...authRoutes(online, auth), ...(opts.routes ?? [])] });
+  const server = createPartsServer({ ...(auth.publicUrl ? { publicUrl: auth.publicUrl } : {}), ...opts, ...(passwordSignup(auth) ? {} : { openSignup: false }), online: true, routes: [...onlineRoutes(online, live, { ...opts, auth }), ...pcbRoutes(online.pcb), ...authRoutes(online, auth), ...(opts.routes ?? [])] });
   live.attach(server);
   server.on('close', () => live.close());
   return { server, online, live };

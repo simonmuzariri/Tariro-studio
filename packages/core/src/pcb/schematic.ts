@@ -811,7 +811,10 @@ export function connectivity(view: SchView): Connectivity {
         add(node);
         if (p.hidden && p.type === 'power_in') {
           // A hidden power pin joins the net of its name (KiCad's rule for such symbols).
+          // It still joins whatever is drawn to where it sits.
           union(node, `G:${p.name}`);
+          union(k, node);
+          bump(p.at);
           names.push({ key: node, name: p.name, rank: 0 });
         } else {
           union(k, node);

@@ -870,7 +870,29 @@ what is built, partial and planned. The status of every item is in `docs/EDA_FEA
   sideways, the menu sheet closing when a tool opens, touch sizes, the "From idea to board" list. Phones and
   browsers no longer suggest installing the PCB engine.
 - **APK:** debug build, in `~/Downloads/Tariro-Studio-0.1.0-debug.apk`. Not installed on a real phone or tablet.
-- **Limits:** on Android and the web the PCB Designer has only the Assistant and calculators. The board editor has
+- **Limits:** on Android and the web the PCB Designer had only the Assistant and calculators (section 21 changes that). The board editor has
   no pinch zoom or two-finger pan yet (touch laptops: use its zoom buttons).
 - **Checked:** the final sweep passes at every size; 1239 unit tests, typecheck and lint pass. The Electron e2e suite was
   not run after these changes.
+
+## 21. The PCB Designer online, stage 1 (25 December 2026)
+
+What the user asked for: PCB design in the online version, so people can "work wherever they are", as with
+EasyEDA. Tariro's own code; nothing of EasyEDA's (code, icons, name, parts) is used.
+
+- **Works in the browser**, on projects kept in the person's account: schematic and board editors, autorouter,
+  libraries, quick checks, "Make the PCB", autosave, History, import, BOM, positions and project downloads, on
+  phones too. How it is built: "The PCB Designer online" in `docs/PCB_DESIGNER.md`.
+- **The live server needs the libraries once:** `deploy/pcb-libraries.sh` (see `deploy/README.md`). Tested on local
+  archives only, never with the real download.
+- **Try it here:** serve with `TARIRO_WEB_ROOT`, `TARIRO_PARTS_DATA` and `TARIRO_PCB_LIBRARIES` set, then
+  `node scripts/online-pcb-flow.mjs <address> <token file> <pictures folder>`. Give it a quiet computer: with an
+  engine test running, the pages load too slowly for it.
+- **Checked:** every unit suite passes (core, server, extensions, app, and the engine tests run one file at a time),
+  typecheck, the browser walk-through, and five of the six Electron PCB tests. The sixth is the "template project…"
+  test that already failed (section 19): the engine's DRC is slower than its 90 seconds. `npx eslint .` reports one older
+  error, `module` in `deploy/ecosystem.config.cjs`.
+- **To decide:** the libraries' licence asks for credit where people see them, and the interface never names KiCad.
+  A line on the website's terms page would do both.
+- **Next, stage 2:** the engine on the server (zone filling, Gerbers, 3D, full checks). It needs the server's
+  processors, memory and disk first.

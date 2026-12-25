@@ -9,7 +9,8 @@
  * educator); they do not write in the forum.
  */
 import { randomBytes, randomInt } from 'node:crypto';
-import { decodeProject } from '@tariro-studio/core';
+import { decodeProject, type LibraryIndex } from '@tariro-studio/core';
+import { PcbStore } from './pcb.js';
 import { EMAIL_RULE, normaliseEmail, SERVICES, StoreError, type Account, type Provider, type Store } from './store.js';
 
 export type Kind = 'member' | 'student' | 'educator' | 'school';
@@ -67,10 +68,15 @@ export const FORUM_CATEGORIES = [
 export const EDIT_WINDOW_MS = 30 * 60 * 1000;
 
 export class Online {
+  /** PCB projects kept online (their tables go with an account like everything else here). */
+  readonly pcb: PcbStore;
+
   constructor(
     readonly store: Store,
     private readonly now: () => Date = () => new Date(),
+    pcbLibraries?: LibraryIndex,
   ) {
+    this.pcb = new PcbStore(store, pcbLibraries, now);
     store.db.exec(`
       CREATE TABLE IF NOT EXISTS profiles (
         account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, kind TEXT NOT NULL,

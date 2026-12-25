@@ -11,22 +11,15 @@ import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, re
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { zipSync } from 'fflate';
 import {
-  generatedFootprint,
-  generatedSymbol,
+  designTextProblem,
+  emptyBoardText,
+  emptySchematicText,
   generateKicadProject,
-  head,
   projectFileBase,
+  projectFootprint,
   projectJson,
-  isList,
-  KICAD_SYM_VERSION,
-  L,
-  parseSExpr,
-  PCB_CATALOGUE,
-  PROJECT_LIB,
   readBoard,
-  str,
-  symbolDefText,
-  writeSExpr,
+  starterPart,
   parseCheckReport,
   parseNetlist,
   reviewDesign,
@@ -36,6 +29,7 @@ import {
   type Netlist,
   type PcbExportKind,
   type PcbFile,
+  type PcbProjectFiles,
   type PcbProjectInfo,
   type PcbSnapshot,
   type PcbTemplate,
@@ -499,7 +493,7 @@ export class PcbProjectService {
     const f = this.sheetFile(r, file);
     if (!existsSync(f) && !file) {
       // No schematic yet: an empty sheet to draw on (written when it is first saved).
-      const text = `(kicad_sch\n\t(version 20231120)\n\t(generator "tariro_studio")\n\t(generator_version "1.0")\n\t(uuid "${randomUUID()}")\n\t(paper "A4")\n\t(title_block (title "${basename(r.dir).replace(/["\\]/g, '')}"))\n\t(lib_symbols)\n\t(sheet_instances (path "/" (page "1")))\n)\n`;
+      const text = emptySchematicText(basename(r.dir), randomUUID());
       return { file: `${r.base}.kicad_sch`, text, project: r.base };
     }
     if (!existsSync(f)) throw new PcbError(`The sheet file "${file}" is missing from the project folder.`);
@@ -517,13 +511,8 @@ export class PcbProjectService {
     if (this.kicad.editingWith(id, 'schematic')) throw new PcbError('The schematic is open in the full schematic editor. Save and close it there first, so one does not overwrite the other.');
     const f = this.sheetFile(r, file);
     if (text.length > SHEET_MAX_BYTES) throw new PcbError('The schematic is too large to save.');
-    let root: unknown;
-    try {
-      [root] = parseSExpr(text);
-    } catch (err) {
-      throw new PcbError(`The schematic could not be saved: ${(err as Error).message}`);
-    }
-    if (!isList(root as never) || head(root as never) !== 'kicad_sch') throw new PcbError('The schematic could not be saved: it is not a schematic.');
+    const problem = designTextProblem('kicad_sch', text);
+    if (problem) throw new PcbError(problem);
     try {
       this.snapshot(r);
     } catch {
@@ -540,8 +529,7 @@ export class PcbProjectService {
   readBoardText(id: string): { text: string; file: string; project: string } {
     const r = this.resolve(id);
     if (!existsSync(r.pcb)) {
-      const text = `(kicad_pcb\n\t(version 20240108)\n\t(generator "tariro_studio")\n\t(generator_version "1.0")\n\t(general (thickness 1.6) (legacy_teardrops no))\n\t(paper "A4")\n\t(layers\n\t\t(0 "F.Cu" signal)\n\t\t(31 "B.Cu" signal)\n\t\t(32 "B.Adhes" user "B.Adhesive")\n\t\t(33 "F.Adhes" user "F.Adhesive")\n\t\t(34 "B.Paste" user)\n\t\t(35 "F.Paste" user)\n\t\t(36 "B.SilkS" user "B.Silkscreen")\n\t\t(37 "F.SilkS" user "F.Silkscreen")\n\t\t(38 "B.Mask" user)\n\t\t(39 "F.Mask" user)\n\t\t(40 "Dwgs.User" user "User.Drawings")\n\t\t(41 "Cmts.User" user "User.Comments")\n\t\t(44 "Edge.Cuts" user)\n\t\t(45 "Margin" user)\n\t\t(46 "B.CrtYd" user "B.Courtyard")\n\t\t(47 "F.CrtYd" user "F.Courtyard")\n\t\t(48 "B.Fab" user)\n\t\t(49 "F.Fab" user)\n\t)\n\t(setup (pad_to_mask_clearance 0))\n\t(net 0 "")\n)\n`;
-      return { text, file: basename(r.pcb), project: r.base };
+      return { text: emptyBoardText(), file: basename(r.pcb), project: r.base };
     }
     if (statSync(r.pcb).size > SHEET_MAX_BYTES) throw new PcbError('This board is too large to edit here. Open it in the full PCB editor.');
     return { text: readFileSync(r.pcb, 'utf8'), file: basename(r.pcb), project: r.base };
@@ -552,13 +540,8 @@ export class PcbProjectService {
     const r = this.resolve(id);
     if (this.kicad.editingWith(id, 'pcb')) throw new PcbError('The board is open in the full PCB editor. Save and close it there first, so one does not overwrite the other.');
     if (text.length > SHEET_MAX_BYTES) throw new PcbError('The board is too large to save.');
-    let root: unknown;
-    try {
-      [root] = parseSExpr(text);
-    } catch (err) {
-      throw new PcbError(`The board could not be saved: ${(err as Error).message}`);
-    }
-    if (!isList(root as never) || head(root as never) !== 'kicad_pcb') throw new PcbError('The board could not be saved: it is not a board.');
+    const problem = designTextProblem('kicad_pcb', text);
+    if (problem) throw new PcbError(problem);
     try {
       this.snapshot(r);
     } catch {
@@ -571,28 +554,30 @@ export class PcbProjectService {
 
   /** A footprint from the libraries ("Lib:Name"): the project's own libraries first, then the component libraries. */
   libFootprint(id: string, libId: string): { text: string } {
-    const r = this.resolve(id);
-    const [lib, name] = libId.split(':', 2) as [string, string | undefined];
-    if (!lib || !name || /[\\/]|\.\./.test(name) || /[\\/]|\.\./.test(lib)) throw new PcbError('That is not a footprint name.');
-    // A library in the project folder (the project's fp-lib-table with ${KIPRJMOD}).
-    const table = join(r.dir, 'fp-lib-table');
-    let dir: string | undefined;
-    if (lib === PROJECT_LIB) dir = join(r.dir, `${PROJECT_LIB}.pretty`);
-    else if (existsSync(table)) {
-      const m = new RegExp(`\\(name\\s+"?${lib.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"?\\)\\s*\\(type\\s+"?KiCad"?\\)\\s*\\(uri\\s+"?\\$\\{KIPRJMOD\\}/([^")]+)"?\\)`).exec(readFileSync(table, 'utf8'));
-      if (m) dir = resolve(r.dir, m[1]!);
-    }
-    if (dir) {
-      const back = relative(r.dir, dir);
-      if (back.startsWith('..') || isAbsolute(back)) dir = undefined;
-    }
-    if (dir) {
-      const f = join(dir, `${name}.kicad_mod`);
-      if (existsSync(f) && statSync(f).size < 4 * 1024 * 1024) return { text: readFileSync(f, 'utf8') };
-    }
-    const def = this.kicad.libraries()?.footprint(lib, name);
-    if (!def) throw new PcbError(`The footprint ${libId} was not found in the footprint libraries.`);
-    return { text: writeSExpr(def) };
+    const text = projectFootprint(this.filesOf(this.resolve(id)), libId, this.kicad.libraries());
+    if (text === undefined) throw new PcbError(`The footprint ${libId} was not found in the footprint libraries.`);
+    return { text };
+  }
+
+  /** The project folder's own files, by name; nothing outside the folder is read or written. */
+  private filesOf(r: Resolved): PcbProjectFiles {
+    const inside = (name: string): string => {
+      const file = resolve(r.dir, name);
+      const back = relative(r.dir, file);
+      if (!back || back.startsWith('..') || isAbsolute(back)) throw new PcbError('That file is not in this project.');
+      return file;
+    };
+    return {
+      read: (name) => {
+        const file = inside(name);
+        return existsSync(file) && statSync(file).size < SHEET_MAX_BYTES ? readFileSync(file, 'utf8') : undefined;
+      },
+      write: (name, text) => {
+        const file = inside(name);
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, text);
+      },
+    };
   }
 
   /**
@@ -620,59 +605,7 @@ export class PcbProjectService {
    * into the project's own library when the footprint library does not have it).
    */
   starterPart(id: string, partId: string): { libId: string; symbol: string; footprint: string; generated: boolean } {
-    const r = this.resolve(id);
-    const part = PCB_CATALOGUE.find((p) => p.id === partId);
-    if (!part) throw new PcbError('Unknown part.');
-    const libs = this.kicad.libraries();
-    let libId = part.symbol ?? '';
-    let def = part.symbol ? libs?.symbol(...(part.symbol.split(':', 2) as [string, string])) : undefined;
-    let generated = false;
-    if (!def) {
-      def = generatedSymbol(part, part.id);
-      libId = `${PROJECT_LIB}:${part.id}`;
-      generated = true;
-      this.addProjectSymbol(r, def);
-    }
-    let footprint = part.footprint ?? '';
-    if (!footprint || !libs?.footprint(...(footprint.split(':', 2) as [string, string]))) {
-      footprint = `${PROJECT_LIB}:${part.id}`;
-      generated = true;
-      const dir = join(r.dir, `${PROJECT_LIB}.pretty`);
-      mkdirSync(dir, { recursive: true });
-      const file = join(dir, `${part.id}.kicad_mod`);
-      if (!existsSync(file)) writeFileSync(file, `${writeSExpr(generatedFootprint(part, part.id))}\n`);
-      this.addLibTableEntry(r, 'fp-lib-table', `\${KIPRJMOD}/${PROJECT_LIB}.pretty`, 'Footprints generated by Tariro Studio');
-    }
-    return { libId, symbol: symbolDefText(def), footprint, generated };
-  }
-
-  private addProjectSymbol(r: Resolved, def: ReturnType<typeof generatedSymbol>): void {
-    const file = join(r.dir, `${PROJECT_LIB}.kicad_sym`);
-    const name = (def[1] as { atom: string }).atom;
-    let lib: ReturnType<typeof generatedSymbol>;
-    if (existsSync(file)) {
-      const [root] = parseSExpr(readFileSync(file, 'utf8'));
-      if (!isList(root) || head(root) !== 'kicad_symbol_lib') throw new PcbError(`The project's own symbol library (${PROJECT_LIB}.kicad_sym) is damaged.`);
-      if (root.some((e) => isList(e) && head(e) === 'symbol' && (e[1] as { atom: string }).atom === name)) return;
-      lib = [...root, def];
-    } else lib = L('kicad_symbol_lib', L('version', KICAD_SYM_VERSION), L('generator', str('tariro_studio')), def);
-    writeFileSync(file, `${writeSExpr(lib)}\n`);
-    this.addLibTableEntry(r, 'sym-lib-table', `\${KIPRJMOD}/${PROJECT_LIB}.kicad_sym`, 'Parts generated by Tariro Studio');
-  }
-
-  /** Make sure the project's library table lists Tariro's own library. */
-  private addLibTableEntry(r: Resolved, table: 'sym-lib-table' | 'fp-lib-table', uri: string, descr: string): void {
-    const file = join(r.dir, table);
-    const line = `\t(lib (name "${PROJECT_LIB}")(type "KiCad")(uri "${uri}")(options "")(descr "${descr}"))`;
-    if (!existsSync(file)) {
-      writeFileSync(file, `(${table === 'sym-lib-table' ? 'sym_lib_table' : 'fp_lib_table'}\n\t(version 7)\n${line}\n)\n`);
-      return;
-    }
-    const text = readFileSync(file, 'utf8');
-    if (new RegExp(`\\(name\\s+"?${PROJECT_LIB}"?\\)`).test(text)) return;
-    const end = text.lastIndexOf(')');
-    if (end < 0) throw new PcbError(`The project's ${table} is damaged.`);
-    writeFileSync(file, `${text.slice(0, end).replace(/\s*$/, '')}\n${line}\n)\n`);
+    return starterPart(this.filesOf(this.resolve(id)), partId, this.kicad.libraries());
   }
 
   // ── KiCad operations ──
