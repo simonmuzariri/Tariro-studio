@@ -208,7 +208,7 @@ const PRIVACY: Section[] = [
         <tbody>
           <tr>
             <th>Account, classes and posts</th>
-            <td>Until you ask us to delete your account.</td>
+            <td>Until your account is deleted.</td>
           </tr>
           <tr>
             <th>Projects</th>
@@ -240,17 +240,23 @@ const PRIVACY: Section[] = [
     body: (
       <>
         <p>You can ask us to show you your data, give you a copy, correct it, delete it, or stop using it. You can also take back your agreement at any time.</p>
-        <p>To delete your account:</p>
+        <p>To delete your account yourself:</p>
         <ol>
           <li>
-            Write to <Mail /> with the subject “Delete my account”.
+            Sign in on the <Link to="/account">account page</Link> and choose <b>Delete my account</b>. In Tariro Studio, it is under My projects in Tariro Online.
           </li>
-          <li>Give your username. Do not send your password.</li>
-          <li>If you signed up with an email address, write from that address. If you have no email on your account, ask your teacher, parent or guardian to write.</li>
+          <li>Read what will go, and type your password.</li>
         </ol>
-        <p>We check that the account is yours, then delete it with its projects, posts and sign-in details within 30 days. We keep only what the law or someone’s safety requires. This cannot be undone, so save copies of your projects first.</p>
+        <p>The account goes at once, with its projects, posts, parts and sign-in details. Replies other people wrote to you stay, without your name. If you teach, a class passes to its co-teacher. Without one, the class closes, and its class seats go with it.</p>
         <p>
-          If you signed in with Google, Facebook or GitHub, you can also remove Tariro Studio in that service’s own settings. That stops the sign-in, but it does not delete your Tariro account, so write to us as well.
+          <b>Under 13, or using a class seat?</b> Ask your teacher, who can delete the account from the class page. A parent or guardian can write to us instead.
+        </p>
+        <p>
+          <b>Cannot sign in?</b> Write to <Mail /> with the subject “Delete my account” and your username, from the email address on the account if it has one. Do not send your password.
+        </p>
+        <p>When you write to us, we check that the account is yours, then delete it within 30 days. We keep only what the law or someone’s safety requires, such as a note that a moderator hid a post. Deleting cannot be undone, so save copies of your projects first.</p>
+        <p>
+          If you signed in with Google, Facebook or GitHub, you can also remove Tariro Studio in that service’s own settings. That stops the sign-in, but it does not delete your Tariro account, so delete that here first.
         </p>
       </>
     ),
@@ -418,7 +424,7 @@ const TERMS: Section[] = [
     body: (
       <>
         <p>
-          You can stop at any time, and <Link to="/privacy#delete">ask us to delete your account</Link>.
+          You can stop at any time, and <Link to="/privacy#delete">delete your account</Link>.
         </p>
         <p>We, or your teacher if you are under 13 or use a class seat, can hide content or suspend an account that breaks these terms or puts someone at risk. If you think we got it wrong, write to us and a person will look at it again.</p>
       </>

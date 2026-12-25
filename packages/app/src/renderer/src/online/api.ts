@@ -323,6 +323,12 @@ export const online = {
     set({ me: s.me });
     return s.me;
   },
+  /** Delete the account for good, once its password (or a recent sign-in) proves whose it is. */
+  async deleteAccount(password: string): Promise<void> {
+    await api('POST', '/api/account/delete', { password });
+    localStorage.removeItem(ONLINE_IDS);
+    signedOut();
+  },
   async signOut(): Promise<void> {
     await api('DELETE', '/api/sessions').catch(() => undefined);
     signedOut();

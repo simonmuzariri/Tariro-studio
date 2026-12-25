@@ -7,6 +7,8 @@
  *                                                 read from TARIRO_PARTS_PASSWORD or asked for, never from the command line
  *   tariro-server set-role NAME ROLE        give or take the moderator or admin role
  *   tariro-server set-password NAME         a new password for an account (it is signed out everywhere)
+ *   tariro-server delete-account NAME [yes] delete an account and all that is its own, for someone who asked by
+ *                                                 email; without "yes" it only says what would go
  *   tariro-server approve-school NAME [no]  approve (or unapprove) a school's account on Tariro Online
  *
  * TARIRO_WEB_ROOT, when set, is the web build of the app (packages/app/out/web): at /app/ when there is a
@@ -22,6 +24,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { createTariroServer } from './onlineRoutes.js';
+import { deleteAccount, deletionLines } from './deletion.js';
 import { Online } from './online.js';
 import { Store, type Role } from './store.js';
 
@@ -69,6 +72,24 @@ if (command === 'serve') {
   await store.setPassword(name, await password());
   console.log(`New password set for ${name}; its sessions have ended.`);
   store.close();
+} else if (command === 'delete-account' && name) {
+  const online = new Online(store);
+  const a = store.accountByName(name);
+  if (!a) {
+    console.error(`No account is called ${name}.`);
+    process.exitCode = 1;
+  } else if (roleArg !== 'yes') {
+    console.log(`Deleting ${a.name} would delete, for good:`);
+    const { lines, kept } = deletionLines(online, a);
+    for (const l of lines) console.log(`  - ${l}`);
+    if (kept.length) console.log('This stays:');
+    for (const l of kept) console.log(`  - ${l}`);
+    console.log(`Nothing is deleted yet. To do it: tariro-server delete-account ${a.name} yes`);
+  } else {
+    deleteAccount(online, a, 'by the platform, as asked');
+    console.log(`Deleted ${a.name}.`);
+  }
+  store.close();
 } else if (command === 'approve-school' && name) {
   const online = new Online(store);
   const admin = { id: 0, name: 'cli', role: 'admin' as const, suspended: false, created: '' };
@@ -76,6 +97,6 @@ if (command === 'serve') {
   console.log(roleArg === 'no' ? `School ${name} is no longer approved.` : `School ${name} is approved.`);
   store.close();
 } else {
-  console.log('Usage: tariro-server serve | add-account NAME [member|moderator|admin] | set-role NAME member|moderator|admin | set-password NAME | approve-school SCHOOL_ACCOUNT [no]');
+  console.log('Usage: tariro-server serve | add-account NAME [member|moderator|admin] | set-role NAME member|moderator|admin | set-password NAME | delete-account NAME [yes] | approve-school SCHOOL_ACCOUNT [no]');
   process.exit(command ? 1 : 0);
 }

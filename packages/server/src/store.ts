@@ -62,6 +62,7 @@ export class Store {
     this.db.exec(`
       PRAGMA journal_mode = WAL;
       PRAGMA foreign_keys = ON;
+      PRAGMA secure_delete = ON;
       CREATE TABLE IF NOT EXISTS accounts (
         id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, hash TEXT NOT NULL,
         role TEXT NOT NULL DEFAULT 'member', suspended INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL);
@@ -204,6 +205,22 @@ export class Store {
     }
     const a = this.accountById(r.account_id);
     return a && !a.suspended ? a : undefined;
+  }
+
+  /** When a session began (milliseconds), while there is one. */
+  sessionStarted(token: string): number | undefined {
+    const r = this.db.prepare('SELECT created FROM sessions WHERE token_hash = ?').get(sha256(token)) as { created: string } | undefined;
+    return r && Date.parse(r.created);
+  }
+  /** Does this account have a password (not only Google, GitHub or Facebook)? */
+  hasPassword(a: Account): boolean {
+    return this.hashOf(a) !== NO_PASSWORD;
+  }
+  async checkPassword(a: Account, password: string): Promise<boolean> {
+    return verifyPassword(password, this.hashOf(a));
+  }
+  private hashOf(a: Account): string {
+    return (this.db.prepare('SELECT hash FROM accounts WHERE id = ?').get(a.id) as { hash: string } | undefined)?.hash ?? NO_PASSWORD;
   }
 
   signOut(token: string): void {

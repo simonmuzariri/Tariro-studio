@@ -364,3 +364,11 @@ body:has(.live-view:not(.small)) .agent-panel { right: calc(min(440px, 100vw - 2
 .ol-compose .ol-input { flex: none; }
 .ol-compose .ol-select { height: var(--control-h); font-size: var(--fs-md); }
 .ol-page-title { font-size: 22px !important; }
+
+/* Deleting an account: a quiet way in, under the projects. */
+.ol-account-foot { margin: var(--s5) 0 0; }
+.ol-panel .ol-account-foot .link-btn { color: var(--text-2); font-size: var(--fs-sm); font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
+.ol-delete { max-width: 520px; display: grid; gap: var(--s4); justify-items: start; line-height: 1.5; overflow-wrap: anywhere; }
+.ol-delete h3, .ol-delete p, .ol-delete ul { margin: 0; }
+.ol-delete ul { padding-left: 20px; display: grid; gap: 6px; }
+.ol-delete .ol-field { width: min(320px, 100%); }

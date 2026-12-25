@@ -222,6 +222,29 @@ check(appHtml !== siteHtml && /\/assets\//.test(appHtml) && /\/site-assets\//.te
 check((await fetch(BASE + '/app/click.mp3', signedIn)).headers.get('content-type') === 'audio/mpeg', 'files the app loads beside its page (Blockly’s sounds) are served at /app/');
 check((await fetch(BASE + '/models/mobilenet/model.json', signedIn)).headers.get('content-type')?.includes('json'), 'the app’s models load from their own paths');
 
+// Delete the account: what goes is listed, a wrong password changes nothing, and then it is gone.
+await page.goto(BASE + '/account');
+await page.getByTestId('site-mode-in').click();
+await page.getByTestId('site-name').fill('ms-dube');
+await page.getByTestId('site-password').fill('a-good-password');
+await page.getByTestId('site-account-submit').click();
+await page.getByTestId('site-delete').click();
+await page.getByTestId('site-delete-lines').waitFor();
+await page.getByTestId('site-delete-password').fill('wrong-password-1');
+await page.getByTestId('site-delete-submit').click();
+await page.getByTestId('site-account-note').waitFor();
+check(/not your password/.test(await page.textContent('[data-testid=site-account-note]')), 'deleting needs the right password');
+await page.screenshot({ path: join(SHOTS, 'delete-account.png') });
+await page.getByTestId('site-delete-password').fill('a-good-password');
+await page.getByTestId('site-delete-submit').click();
+await page.getByTestId('site-account-form').waitFor();
+check(/is deleted/.test(await page.textContent('[data-testid=site-account-note]')), 'the account is deleted');
+await page.getByTestId('site-name').fill('ms-dube');
+await page.getByTestId('site-password').fill('a-good-password');
+await page.getByTestId('site-account-submit').click();
+await page.waitForFunction(() => /do not match/.test(document.querySelector('[data-testid=site-account-note]')?.textContent ?? ''));
+check(true, 'a deleted account cannot sign in');
+
 await browser.close();
 server.close();
 store.close();

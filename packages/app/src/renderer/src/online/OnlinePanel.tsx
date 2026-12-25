@@ -13,7 +13,7 @@ interface Props {
   onOpen: (project: Project) => void;
   onClose: () => void;
 }
-type View = { tab: 'projects' | 'classes' | 'forum' | 'school' | 'moderation' } | { tab: 'class'; id: number } | { tab: 'topic'; id: number } | { tab: 'category'; id: string };
+type View = { tab: 'projects' | 'classes' | 'forum' | 'school' | 'moderation' | 'delete' } | { tab: 'class'; id: number } | { tab: 'topic'; id: number } | { tab: 'category'; id: string };
 
 export function OnlinePanel({ project, onOpen, onClose }: Props) {
   const { me, mode, server, reachable } = useOnline();
@@ -59,7 +59,7 @@ export function OnlinePanel({ project, onOpen, onClose }: Props) {
     ...(me.school?.status === 'owner' ? [['school', 'School'] as [View['tab'], string]] : []),
     ...(me.role !== 'member' ? [['moderation', 'Moderation'] as [View['tab'], string]] : []),
   ];
-  const top = view.tab === 'class' ? 'classes' : view.tab === 'topic' || view.tab === 'category' ? 'forum' : view.tab;
+  const top = view.tab === 'class' ? 'classes' : view.tab === 'topic' || view.tab === 'category' ? 'forum' : view.tab === 'delete' ? 'projects' : view.tab;
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <section className="modal ol-panel" role="dialog" aria-label="Tariro Online" data-testid="online-panel">
@@ -96,7 +96,9 @@ export function OnlinePanel({ project, onOpen, onClose }: Props) {
               Connecting to {server}…
             </p>
           ) : view.tab === 'projects' ? (
-            <Projects me={me} project={project} onOpen={onOpen} />
+            <Projects me={me} project={project} onOpen={onOpen} onDelete={() => setView({ tab: 'delete' })} />
+          ) : view.tab === 'delete' ? (
+            <DeleteAccount onBack={() => setView({ tab: 'projects' })} />
           ) : view.tab === 'classes' ? (
             <Classes me={me} onClass={(id) => setView({ tab: 'class', id })} />
           ) : view.tab === 'class' ? (
@@ -120,7 +122,7 @@ export function OnlinePanel({ project, onOpen, onClose }: Props) {
 
 // ───────────────────────────── my projects
 
-function Projects({ me, project, onOpen }: { me: Me; project: Project; onOpen: (p: Project) => void }) {
+function Projects({ me, project, onOpen, onDelete }: { me: Me; project: Project; onOpen: (p: Project) => void; onDelete: () => void }) {
   const [list, setList] = useState<ProjectSummary[] | null>(null);
   const [classes, setClasses] = useState<ClassSummary[]>([]);
   const { note, run } = useNote();
@@ -214,7 +216,70 @@ function Projects({ me, project, onOpen }: { me: Me; project: Project; onOpen: (
           </li>
         ))}
       </ul>
+      <p className="ol-account-foot">
+        <button type="button" className="link-btn" onClick={onDelete} data-testid="ol-delete-account">
+          Delete my account
+        </button>
+      </p>
     </div>
+  );
+}
+
+/** Deleting the account: what goes, then the password. */
+function DeleteAccount({ onBack }: { onBack: () => void }) {
+  const [what, setWhat] = useState<{ blocked: string | null; proof: 'password' | 'recent-sign-in'; recent: boolean; lines: string[]; kept: string[] } | null>(null);
+  const [password, setPassword] = useState('');
+  const { note, run } = useNote();
+  useEffect(() => void run(async () => setWhat(await api('GET', '/api/account/deletion'))), [run]);
+  const stale = what?.proof === 'recent-sign-in' && !what.recent;
+  return (
+    <form
+      className="ol-page ol-delete"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void run(() => online.deleteAccount(password));
+      }}
+      data-testid="ol-delete-form"
+    >
+      <button type="button" className="btn small ghost" onClick={onBack} data-testid="ol-delete-back">
+        <ArrowLeft className="icon sm" aria-hidden="true" /> Back
+      </button>
+      <h3>Delete your account</h3>
+      {what?.blocked && <p>{what.blocked}</p>}
+      {what && !what.blocked && (
+        <>
+          <p>This cannot be undone. Projects saved on this computer stay here. This will be deleted online:</p>
+          <ul data-testid="ol-delete-lines">
+            {what.lines.map((l) => (
+              <li key={l}>{l}</li>
+            ))}
+          </ul>
+          {what.kept.length > 0 && (
+            <>
+              <p>This stays, without your name:</p>
+              <ul>
+                {what.kept.map((l) => (
+                  <li key={l}>{l}</li>
+                ))}
+              </ul>
+            </>
+          )}
+          {what.proof === 'password' && (
+            <label className="ol-field">
+              Your password
+              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" maxLength={200} required data-testid="ol-delete-password" />
+            </label>
+          )}
+          {stale && <p>To show it is you, sign out and sign in again. Then come back here within 15 minutes.</p>}
+        </>
+      )}
+      <Note note={note} />
+      {what && !what.blocked && !stale && (
+        <button type="submit" className="btn primary" data-testid="ol-delete-submit">
+          Delete my account
+        </button>
+      )}
+    </form>
   );
 }
 
@@ -679,6 +744,16 @@ function ClassPage({ me, id, onBack, onOpen, onClose }: { me: Me; id: number; on
                       <button type="button" className="btn small ghost" onClick={() => act(s.name, s.suspended ? 'unsuspend' : 'suspend', s.suspended ? `${s.display} can sign in again.` : `${s.display} is suspended.`)} data-testid="ol-suspend">
                         {s.suspended ? 'Unsuspend' : 'Suspend'}
                       </button>
+                      {s.status === 'active' && (
+                        <button
+                          type="button"
+                          className="btn small ghost ol-remove"
+                          onClick={() => confirm(`Delete the account of ${s.display} (${s.name}) for good? Their projects online go with it. This cannot be undone.`) && act(s.name, 'delete', `The account of ${s.display} is deleted.`)}
+                          data-testid="ol-student-delete"
+                        >
+                          Delete account
+                        </button>
+                      )}
                     </>
                   )}
                   <button type="button" className="btn small ghost ol-remove" onClick={() => confirm(`Remove ${s.display} from ${c.name}?`) && act(s.name, 'remove', `${s.display} is no longer in this class.`)}>

@@ -120,6 +120,15 @@ export async function openApp(to: string): Promise<void> {
   location.replace(to);
 }
 
+/** What deleting the account would take, from the server. */
+export interface Deletion {
+  blocked: string | null;
+  proof: 'password' | 'recent-sign-in';
+  recent: boolean;
+  lines: string[];
+  kept: string[];
+}
+
 export const account = {
   async check(): Promise<void> {
     if (auth.checked) return;
@@ -170,6 +179,13 @@ export const account = {
   async exchange(code: string): Promise<Me> {
     const s = await api<{ token: string }>('POST', '/api/auth/exchange', { code });
     return account.keepToken(s.token);
+  },
+  /** Delete the account for good, once its password (or a recent sign-in) proves whose it is. */
+  async remove(password: string): Promise<void> {
+    await api('POST', '/api/account/delete', { password });
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem('tariro.online.projects');
+    setAuth({ me: null });
   },
   async signOut(): Promise<void> {
     await api('DELETE', '/api/sessions').catch(() => undefined);

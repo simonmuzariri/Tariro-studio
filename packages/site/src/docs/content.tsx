@@ -449,6 +449,9 @@ export const DOCS: DocPage[] = [
           </tbody>
         </table>
         <p>
+          You can delete your account on the <Link to="/account">account page</Link>. Teachers do it for class seats and students under 13, from the class page. The <Link to="/privacy#delete">privacy policy</Link> says what goes with it.
+        </p>
+        <p>
           <Link to="/account">Sign up or sign in</Link> with your email, or with Google, Facebook or GitHub where the site offers them (13 and over). Under 13: a username and your teacher’s class code. In Tariro Studio, your name in the title bar opens your projects, classes and the forum.
         </p>
         <h2>Classes</h2>

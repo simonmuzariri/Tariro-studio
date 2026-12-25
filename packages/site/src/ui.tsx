@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { account, api, ApiError, EMAIL_RULE, NAME_RULE, navigate, onLinkClick, PASSWORD_MIN, SERVICES, useAccount, useCart, usePath, yearsSince, type Service } from './lib';
+import { account, api, ApiError, type Deletion, EMAIL_RULE, NAME_RULE, navigate, onLinkClick, PASSWORD_MIN, SERVICES, useAccount, useCart, usePath, yearsSince, type Service } from './lib';
 
 export function Link({ to, children, className, ...rest }: { to: string; children: ReactNode; className?: string } & Omit<React.AnchorHTMLAttributes<HTMLAnchorElement>, 'href'>) {
   return (
@@ -298,15 +298,85 @@ function ForgotForm({ onBack }: { onBack: () => void }) {
   );
 }
 
+/** Deleting an account: what goes, then the password. */
+function DeleteForm({ onBack, onDeleted }: { onBack: () => void; onDeleted: () => void }) {
+  const [what, setWhat] = useState<Deletion | null>(null);
+  const [password, setPassword] = useState('');
+  const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const fail = (e: unknown) => setNote({ text: e instanceof ApiError ? e.message : 'That did not work. Try again.', bad: true });
+  useEffect(() => void api<Deletion>('GET', '/api/account/deletion').then(setWhat, fail), []);
+  const stale = what?.proof === 'recent-sign-in' && !what.recent;
+  const submit = async (ev: React.FormEvent) => {
+    ev.preventDefault();
+    if (what?.proof === 'password' && !password) return setNote({ text: 'Enter your password.', bad: true });
+    setBusy(true);
+    try {
+      await account.remove(password);
+      onDeleted();
+    } catch (e) {
+      fail(e);
+      setBusy(false);
+    }
+  };
+  return (
+    <form className="form" onSubmit={(e) => void submit(e)} noValidate data-testid="site-delete-form">
+      <Title sub={what && !what.blocked ? 'This cannot be undone. Save copies of your projects first.' : undefined}>Delete your account</Title>
+      {what?.blocked && <p className="note">{what.blocked}</p>}
+      {what && !what.blocked && (
+        <>
+          <div className="gone" data-testid="site-delete-lines">
+            <b>This will be deleted</b>
+            <ul>
+              {what.lines.map((l) => (
+                <li key={l}>{l}</li>
+              ))}
+            </ul>
+            {what.kept.length > 0 && (
+              <>
+                <b>This stays, without your name</b>
+                <ul>
+                  {what.kept.map((l) => (
+                    <li key={l}>{l}</li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </div>
+          {what.proof === 'password' && (
+            <label className="field">
+              Your password
+              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" maxLength={200} data-testid="site-delete-password" />
+            </label>
+          )}
+          {stale && <p className="note">To show it is you, sign out and sign in again. Then come back here within 15 minutes.</p>}
+        </>
+      )}
+      <Note note={note} />
+      {what && !what.blocked && !stale && (
+        <button type="submit" className="btn primary" disabled={busy} data-testid="site-delete-submit">
+          {busy ? 'One moment…' : 'Delete my account'}
+        </button>
+      )}
+      <button type="button" className="link-btn" onClick={onBack} data-testid="site-delete-back">
+        {what?.blocked ? 'Back' : 'Keep my account'}
+      </button>
+    </form>
+  );
+}
+
 export function AccountForm({ initial = 'up', returnTo, classCode = '', onClassCode }: { initial?: 'in' | 'up'; returnTo?: string; classCode?: string; onClassCode?: (code: string) => void }) {
   const { online, checked, me, providers } = useAccount();
   const [mode, setMode] = useState<'in' | 'up' | 'forgot'>(initial);
+  const [deleting, setDeleting] = useState(false);
   const [kind, setKind] = useState<AccountKind>('student');
   const [f, setF] = useState({ name: '', password: '', dob: '', display: '', classCode, schoolName: '', email: '' });
   const { errors, setErrors, field, attrs } = useFields<keyof Errors>();
   const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [shown, setShown] = useState(false);
+  if (me && deleting)
+    return <DeleteForm onBack={() => setDeleting(false)} onDeleted={() => (setDeleting(false), setMode('in'), setNote({ text: 'Your account is deleted.' }))} />;
   if (me)
     return (
       <div className="form" data-testid="site-signed-in">
@@ -323,6 +393,9 @@ export function AccountForm({ initial = 'up', returnTo, classCode = '', onClassC
             Sign out
           </button>
         </div>
+        <button type="button" className="link-btn quiet" onClick={() => setDeleting(true)} data-testid="site-delete">
+          Delete my account
+        </button>
       </div>
     );
   if (checked && !online)

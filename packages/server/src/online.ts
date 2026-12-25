@@ -402,6 +402,19 @@ export class Online {
     this.addMember(classId, t.id, 'teacher', 'active');
     this.store.log(a, 'class-coteacher', `class:${classId}`, name);
   }
+  /** The student a teacher may delete: a seat or a child, in no class but this teacher's own. */
+  studentToDelete(a: Account, classId: number, name: string): Account {
+    this.needTeacher(classId, a);
+    const s = this.store.accountByName(name);
+    if (!s || this.memberRole(classId, s.id)?.role !== 'student') throw new StoreError(404, 'That student is not in this class.');
+    if (this.inClass(classId, s) !== 'student') throw new StoreError(403, 'This student has not joined the class yet.');
+    if (this.band(this.profile(s)) !== 'child') throw new StoreError(403, 'Teachers delete accounts of students under 13 and class seats. Older students delete their own.');
+    const elsewhere = this.db
+      .prepare(`SELECT 1 FROM class_members m JOIN classes c ON c.id = m.class_id WHERE m.account_id = ? AND c.archived = 0 AND NOT EXISTS (SELECT 1 FROM class_members t WHERE t.class_id = m.class_id AND t.account_id = ? AND t.role = 'teacher')`)
+      .get(s.id, a.id);
+    if (elsewhere) throw new StoreError(403, 'This student is in another teacher’s class too. Remove them from yours, or ask Tariro to delete the account.');
+    return s;
+  }
   /** Remove a student from the class; suspend or unsuspend a child or a seat (a teacher's duty for them). */
   memberAction(a: Account, classId: number, name: string, action: 'remove' | 'suspend' | 'unsuspend'): void {
     this.needTeacher(classId, a);
