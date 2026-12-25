@@ -1,7 +1,7 @@
 # Session reference: where Tariro Studio stands
 
 A handover for the next working session: what was built, what was decided, how the project
-runs, and what is still open. It is a summary of the work up to 21 December 2026 (last: section 20). For the
+runs, and what is still open. It is a summary of the work up to 22 December 2026 (last: section 20). For the
 details, read the commits and the documents it points to.
 
 To pick up from here, start a new session with: "Read docs/SESSION_REFERENCE.md and carry on."
@@ -82,7 +82,7 @@ Builds the website (`packages/site/dist`).
 ```bash
 npx vitest run
 ```
-Runs all unit tests: 1207 passed, 1 skipped at last count (21 December 2026), without
+Runs all unit tests: 1239 passed, 1 skipped at last count (22 December 2026), without
 `app/test/pcb-projects.test.ts` (11 tests with real KiCad, run on its own: its DRC is slow while KiCad's
 own editors are open).
 
@@ -102,6 +102,12 @@ node scripts/online-v1-flow.mjs /tmp/online-shots
 Tariro Online end to end, with a teacher, a 10-year-old student and a phone. It needs
 `build:web` and a built server first.
 
+```bash
+npm run build:web -w @tariro-studio/app && node scripts/responsive-sweep.mjs /tmp/sweep-shots
+```
+Every screen at nine device sizes (section 20). Add devices and screens to run part of it, for example
+`phone,tablet-upright blocks,bench`.
+
 - **Local server for previews:** the `.claude/launch.json` config `tariro-online` serves the
   site at `http://localhost:8787/`, the app at `/app/` and installers at `/downloads/`.
   `tariro-signin-demo` (port 8790) has placeholder Google and GitHub keys, so the buttons
@@ -110,9 +116,10 @@ Tariro Online end to end, with a teacher, a 10-year-old student and a phone. It 
 
 ### Test builds for Linux and Android
 
-Linux installers last built 21 December 2026 from `m6-micropython` (with the schematic editor, before
-section 18's 3D boards and PCBs on the workbench). The
-Android APK was last built 11 December 2026.
+Linux installers last built 21 December 2026, 19:21, from `368d1a8` (board editor, calculators, automatic engine
+setup), without section 20's responsive fixes: rebuild them before sharing. The `.deb` depends on Flatpak (checked),
+and the packaged app was started and ran without app errors. The Android APK was last built 22 December 2026, from
+`d54659f`'s code.
 
 ```bash
 npm run package
@@ -127,21 +134,21 @@ The packing step needs about 1.5 GB of free disk space.
 cd packages/app && export JAVA_HOME=$HOME/Android/jdk ANDROID_HOME=$HOME/Android/sdk && npm run android:sync && cd android && ./gradlew assembleDebug
 ```
 Builds the Android test APK: `packages/app/android/app/build/outputs/apk/debug/app-debug.apk`
-(about 119 MB, package `com.omorfotechlabs.tariro.studio`). Use the debug build for testing.
+(about 142 MB, package `com.omorfotechlabs.tariro.studio`). Use the debug build for testing.
 `npm run android:apk` makes a release APK, but it has no signing key yet, so phones will not
 install it. The SDK (build-tools 35, android-36) and a JDK 21 are in `~/Android`. The system
 Java 25 is not used.
 
-- **Copies for testing** are in `~/Downloads`: `Tariro-Studio-0.1.0-x86_64.AppImage` and
-  `tariro-studio_0.1.0_amd64.deb` (both 21 December 2026, with the schematic editor), and
-  `Tariro-Studio-0.1.0-debug.apk` (11 December).
+- **Copies for testing:** `~/Downloads/Tariro-Studio-0.1.0-debug.apk` is current (22 December). The `.deb` and
+  AppImage in `~/Downloads` are older (21 December, 00:30, before the board editor); the newer ones are in
+  `packages/app/release/`, and that `.deb` is the one installed on this computer.
 - **Installing on a phone:** `~/Android/sdk/platform-tools/adb install -r <apk>`. The phone
   needs USB debugging on and a cable that carries data. Check with `lsusb` that the phone
   appears. Without a cable, send the APK to the phone (Drive, email) or use wireless
   debugging (`adb pair`, then `adb connect`). The APK has not been installed on a phone yet.
-- **Installing on Linux:** `sudo apt install ./tariro-studio_0.1.0_amd64.deb`, or make the
-  AppImage executable and run it.
-- **Disk space is short** (about 5 GB free on 21 December 2026, after KiCad's ~6 GB Flatpak install). Delete the old
+- **Installing on Linux:** `sudo apt install --reinstall <full path to the .deb>` (every build is still numbered
+  0.1.0, so apt needs `--reinstall` to replace one with another), or make the AppImage executable and run it.
+- **Disk space is short** (about 4 GB free on 22 December 2026, after KiCad's ~6 GB Flatpak install). Delete the old
   `packages/app/release/` before running `npm run package`. The npm cache (`~/.npm/_cacache`,
   about 1 GB) can be cleared if more room is needed.
 
@@ -149,9 +156,11 @@ Java 25 is not used.
 
 | Commit | What |
 |---|---|
-| (21 Dec, boards on the bench) | **3D boards in the parts skill's quality, and PCBs on the workbench (21 December 2026):** the 3D view paints each board from its own copper, mask and silkscreen; "Use on the workbench" makes the board a part whose resistors, LEDs, buttons and other simple parts work in the simulator. See section 18. |
-| (21 Dec, schematic editor) | **Schematic editor, other-tool imports, ODB++ and IPC-2581 (21 December 2026):** the Schematic tab became a real editor with every schematic tool; boards from Altium, Eagle, PADS, CADSTAR, P-CAD and Fabmaster; two more manufacturing formats. See section 17. |
-| (20 Dec, PCB Design Studio) | **PCB Design Studio, first round (20 December 2026):** the audit and gap report, the autorouter (Freerouting), board facts and design rules, the manufacturing wizard with a readiness gate, a better 3D board view, and the core rules for Omorfo PCB orders and design requests. See section 16. |
+| `d54659f` | **Every screen fits every device (22 December 2026):** a sweep script that checks 25 screens at nine sizes, the PCB Designer on phones and tablets, the board and schematic editors at any width, Python, dock tabs, touch sizes; a new Android test APK. See section 20. |
+| `368d1a8` | **Board editor in the app, calculators, automatic engine setup (21 December 2026):** the PCB layout tab became a real editor with its own routing, autorouter and live checks; engineering calculators; on Linux the app installs KiCad by itself. See section 19 and `docs/EDA_FEATURE_STATUS.md`. |
+| `e09643b` (21 Dec, boards on the bench) | **3D boards in the parts skill's quality, and PCBs on the workbench (21 December 2026):** the 3D view paints each board from its own copper, mask and silkscreen; "Use on the workbench" makes the board a part whose resistors, LEDs, buttons and other simple parts work in the simulator. See section 18. |
+| `a6c12d3` (21 Dec, schematic editor) | **Schematic editor, other-tool imports, ODB++ and IPC-2581 (21 December 2026):** the Schematic tab became a real editor with every schematic tool; boards from Altium, Eagle, PADS, CADSTAR, P-CAD and Fabmaster; two more manufacturing formats. See section 17. |
+| `450968c` (20 Dec, PCB Design Studio) | **PCB Design Studio, first round (20 December 2026):** the audit and gap report, the autorouter (Freerouting), board facts and design rules, the manufacturing wizard with a readiness gate, a better 3D board view, and the core rules for Omorfo PCB orders and design requests. See section 16. |
 | (20 Dec, PCB Designer) | **PCB Designer (16 to 20 December 2026):** circuit-board design inside Tariro Studio with KiCad as the hidden engine: projects, schematic and PCB editing, live previews, 3D, ERC/DRC, manufacturing exports, the Electronics Assistant, an EDA-style layout and the user's own icons. See section 15. |
 | (20 Dec, PCB Designer) | **Robot car IR distance sensors:** two Sharp-type IR sensors on the car's bumper corners (`irPair` on the chassis, `carIrPins`, `carIrId`), simulated as analog dividers the workbench sets from the wall distance; the ML wall-avoiding car example uses them. Test: `core/test/car-ir.test.ts`. |
 | (15 Dec, breadboard plugging) | **Real instruments, cars built by hand, rebuilt basic parts (15 December 2026):** one Boards section with pictures, the buzzer's sound, a bench supply and multimeter that work like real ones, robot cars built part by part and moved by hand, the eight drawn-in-code parts rebuilt with the parts skill. See section 12. |
@@ -298,18 +307,21 @@ whether to label or hide them.
 8. **School and Moderation pages** were restyled but not seen in a screenshot. They need a
    school or admin account.
 
-9. **Part catalogue:** see the parts on the 3D bench in a real browser or the desktop app;
-   rebuild the desktop installers (`npm run package`) and the Android app (section 3), which
-   were started and then stopped. The catalogue adds about 39 MB to both. Possible next steps:
-   behaviours for the boards, drivers, relays and OLED, and breadboard plugging for the
-   3-pin modules.
+9. **Part catalogue:** possible next steps: behaviours for the boards, drivers, relays and OLED. (The parts are in
+   the current Linux and Android builds.)
 
-10. **PCB Designer** (sections 15 to 18): try the Linux build by hand (the packaged app was only
-    smoke-tested); the autorouter needs Freerouting and Java, neither in the installers; KiCad's IPC API not used yet;
-    the engine is not bundled with the installer (users install KiCad themselves; if it is ever
-    bundled, the GPL needs its licence text and a source offer shipped with it); the editing
-    windows still show KiCad's name; no Windows or macOS test; the browser and Android builds
-    only have the Assistant and project downloads.
+10. **PCB engine for everyone** (decided by the user, 21 December 2026: people only download Tariro Studio):
+    - Linux: built; try it on a clean Ubuntu computer without KiCad (about 1.5 GB to download).
+    - Web and Android: KiCad on Omorfo's server. Not built; until then those have only the Assistant and calculators.
+    - Windows and macOS: not built; the start page links to kicad.org.
+    - Freerouting and Java are not in the installers (the in-app autorouter needs neither).
+
+11. **PCB Designer:** the list at the end of section 19 (Gerber viewer first), the slow in-app DRC and its failing
+    "template project" test, the `test.fixme` from section 16, and orders and design services (G6 and G7 in
+    `docs/PCB_STUDIO_GAP_ANALYSIS.md`).
+
+12. **Devices:** install the APK on a real phone and tablet; a release APK needs a signing key; Safari on iPhone and
+    iPad has not been tried; no pinch zoom in the board editor; rebuild the Linux installers.
 
 ## 10. Documents to read for more
 
@@ -319,6 +331,7 @@ whether to label or hide them.
 - **Tariro Online design:** `docs/ONLINE_V1_DESIGN.md`.
 - **Sign-in setup:** `docs/SIGN_IN_SETUP.md`.
 - **PCB Design Studio gap analysis and progress:** `docs/PCB_STUDIO_GAP_ANALYSIS.md`.
+- **What is built, partial and planned in the PCB Designer:** `docs/EDA_FEATURE_STATUS.md`.
 - **PCB Designer:** `docs/PCB_DESIGNER.md` (architecture, finding KiCad, security, licences, tests;
   internal, so it names KiCad). Screenshots: `docs/evidence/pcb-designer/`.
 - **App design and progress:** `docs/IDE_DESIGN.md`, `docs/DEVELOPMENT_PROGRESS.md`,
@@ -841,7 +854,7 @@ what is built, partial and planned. The status of every item is in `docs/EDA_FEA
   of it in the app?). The other five PCB e2e tests pass.
 - **Still open** (in order): a Gerber/drill viewer; SPICE (ngspice as a separate program); differential pairs
   and push-and-shove in the in-app router; in-app footprint and symbol editors; panelization, assembly
-  drawings, supplier data; one Electron test running the whole acceptance sequence; new installers.
+  drawings, supplier data; one Electron test running the whole acceptance sequence.
 
 ## 20. Every screen on every device, and a new Android build (22 December 2026)
 
@@ -858,4 +871,6 @@ what is built, partial and planned. The status of every item is in `docs/EDA_FEA
   browsers no longer suggest installing the PCB engine.
 - **APK:** debug build, in `~/Downloads/Tariro-Studio-0.1.0-debug.apk`. Not installed on a real phone or tablet.
 - **Limits:** on Android and the web the PCB Designer has only the Assistant and calculators. The board editor has
-  no pinch zoom or two-finger pan yet (touch laptops: use its zoom buttons). The Linux installers were built before this.
+  no pinch zoom or two-finger pan yet (touch laptops: use its zoom buttons).
+- **Checked:** the final sweep passes at every size; 1239 unit tests, typecheck and lint pass. The Electron e2e suite was
+  not run after these changes.
