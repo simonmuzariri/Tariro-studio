@@ -230,7 +230,7 @@ export function Home() {
           <article>
             {Drawing.free}
             <h3>Works offline</h3>
-            <p>Install it once and it works in a classroom with no internet. No account needed: one only adds online projects and classes.</p>
+            <p>Install it once and it works in a classroom with no internet. The installed app needs no account: one adds online projects and classes.</p>
           </article>
           <article>
             {Drawing.learn}
@@ -310,7 +310,7 @@ export function Home() {
         <div className="wrap">
           <div>
             <h2 id="account-title">Keep your projects online and join a class</h2>
-            <p>Tariro Studio works without an account. With one, your projects are saved online, you can join your teacher’s class and their live lessons, and share in the forum.</p>
+            <p>Tariro Studio in the browser needs an account. With one, your projects are saved online, you can join your teacher’s class and their live lessons, and share in the forum.</p>
           </div>
           <div className="actions">
             <Link to="/account" className="btn primary" data-testid="home-signup">

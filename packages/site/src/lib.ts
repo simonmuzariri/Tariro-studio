@@ -50,10 +50,14 @@ export interface Me {
   school: { name: string; status: string; approved: boolean } | null;
   email?: string | null;
 }
+/** The sign-in services, in the order their buttons are shown. */
+export const SERVICES = { google: 'Google', facebook: 'Facebook', github: 'GitHub' } as const;
+export type Service = keyof typeof SERVICES;
 /** The ways this server lets people sign in besides a username (set up by whoever runs it). */
 export interface Providers {
   google: boolean;
   github: boolean;
+  facebook: boolean;
   email: boolean;
   /** Can a forgotten password be reset with an emailed link? */
   reset: boolean;
@@ -65,7 +69,7 @@ interface AuthState {
   me: Me | null;
   providers: Providers;
 }
-let auth: AuthState = { checked: false, online: false, me: null, providers: { google: false, github: false, email: true, reset: false } };
+let auth: AuthState = { checked: false, online: false, me: null, providers: { google: false, github: false, facebook: false, email: true, reset: false } };
 const authListeners = new Set<() => void>();
 const setAuth = (s: Partial<AuthState>) => {
   auth = { ...auth, ...s };
@@ -97,6 +101,25 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
   return data as T;
 }
 
+/** Let this browser load Tariro Studio at /app/, which the server keeps for signed-in people. */
+const allowApp = () => api('POST', '/api/app-session').then(() => undefined);
+/** The page of Tariro Studio someone was sent here from (/account?return=/app/…), if any: only that. */
+export function appReturn(): string | null {
+  const r = new URLSearchParams(location.search).get('return');
+  return r && /^\/app\/(\?[A-Za-z0-9_=&.-]*)?$/.test(r) ? r : null;
+}
+const OPENED = 'tariro.site.opened';
+/** Go on to Tariro Studio. Throws when this browser came straight back, because it keeps no cookies. */
+export async function openApp(to: string): Promise<void> {
+  if (Date.now() - Number(sessionStorage.getItem(OPENED) ?? 0) < 5000) {
+    sessionStorage.removeItem(OPENED);
+    throw new ApiError(0, 'You are signed in, but this browser is blocking cookies, and Tariro Studio needs one to open. Allow cookies for this site, then try again.');
+  }
+  await allowApp();
+  sessionStorage.setItem(OPENED, String(Date.now()));
+  location.replace(to);
+}
+
 export const account = {
   async check(): Promise<void> {
     if (auth.checked) return;
@@ -123,6 +146,7 @@ export const account = {
   async signIn(name: string, password: string): Promise<Me> {
     const s = await api<{ token: string }>('POST', '/api/sessions', { name, password });
     localStorage.setItem(TOKEN_KEY, s.token);
+    await allowApp().catch(() => undefined);
     const me = await api<Me>('GET', '/api/whoami');
     setAuth({ me });
     return me;
@@ -130,17 +154,19 @@ export const account = {
   async signUp(body: Record<string, unknown>): Promise<Me> {
     const s = await api<{ token: string; me: Me }>('POST', '/api/signup', body);
     localStorage.setItem(TOKEN_KEY, s.token);
+    await allowApp().catch(() => undefined);
     setAuth({ me: s.me });
     return s.me;
   },
-  /** A session from Google or GitHub, a finished account or a reset: keep it and load who it is. */
+  /** A session from a sign-in service, a finished account or a reset: keep it and load who it is. */
   async keepToken(token: string): Promise<Me> {
     localStorage.setItem(TOKEN_KEY, token);
+    await allowApp().catch(() => undefined);
     const me = await api<Me>('GET', '/api/whoami');
     setAuth({ me });
     return me;
   },
-  /** The one-time code Google or GitHub sign-in left in the address. */
+  /** The one-time code a sign-in service left in the address. */
   async exchange(code: string): Promise<Me> {
     const s = await api<{ token: string }>('POST', '/api/auth/exchange', { code });
     return account.keepToken(s.token);

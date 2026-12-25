@@ -64,6 +64,11 @@ textarea.ol-input { height: auto; padding: 8px 10px; resize: vertical; width: 10
 .title-btn.ol-title-btn.ol-offline:hover { background: none; }
 .ol-panel .ol-body .ol-server-line { box-sizing: border-box; margin: 0 auto; width: min(440px, 100%); font-size: var(--fs-sm); color: var(--text-muted, var(--muted)); }
 
+/* Tariro Studio in a browser is for signed-in people: this covers everything until then. */
+.ol-gate { position: fixed; inset: 0; z-index: 10002; overflow-y: auto; display: flex; background: var(--surface-1); color: var(--text); padding: calc(var(--s4) + var(--sat, 0px)) var(--s4) calc(var(--s4) + var(--sab, 0px)); }
+.ol-gate > main { width: min(440px, 100%); margin: auto; display: flex; flex-direction: column; gap: var(--s3); }
+.ol-gate h1 { margin: 0; font-size: 24px; line-height: 1.2; }
+
 /* The code agent */
 .agent-panel { position: fixed; z-index: 900; right: 12px; top: 96px; bottom: 12px; width: min(380px, calc(100vw - 24px)); display: flex; flex-direction: column; background: var(--surface-0); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-3); overflow: hidden; }
 .agent-panel > header { display: flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s3); border-bottom: 1px solid var(--border); }
@@ -106,13 +111,15 @@ body:has(.live-view:not(.small)) .agent-panel { right: calc(min(440px, 100vw - 2
   .agent-panel, body:has(.live-view:not(.small)) .agent-panel { top: auto; height: 70dvh; right: 6px; left: 6px; width: auto; bottom: 6px; }
 }
 
-/* Google and GitHub sign-in, above the username form */
+/* Google, Facebook and GitHub sign-in, above the username form */
 .ol-providers { display: flex; flex-direction: column; gap: var(--s2); }
 .btn.ol-provider { justify-content: center; gap: 10px; font-weight: 600; }
 .ol-providers > small { text-align: center; }
 .ol-or { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: var(--fs-sm); }
 .ol-or::before, .ol-or::after { content: ''; flex: 1; height: 1px; background: var(--border-strong); }
-.link-btn.ol-forgot { align-self: flex-start; margin-top: -6px; font-size: var(--fs-sm); }
+.link-btn.ol-forgot { all: unset; cursor: pointer; font-weight: 600; color: var(--text-2); align-self: flex-start; margin-top: -6px; font-size: var(--fs-sm); }
+.link-btn.ol-forgot:hover { color: var(--text); }
+.link-btn.ol-forgot:focus-visible { outline: 2px solid var(--brand); }
 .ol-muted { margin: 0; color: var(--text-muted, var(--muted)); font-size: var(--fs-sm); line-height: 1.5; }
 .ol-panel .link-btn { all: unset; color: var(--brand); font-weight: 600; cursor: pointer; }
 .ol-panel .link-btn:hover { text-decoration: underline; }

@@ -8,7 +8,7 @@
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, URL } from 'node:url';
 const ROOT = resolve(fileURLToPath(import.meta.url), '../..');
 const { chromium } = await import(join(ROOT, 'node_modules/playwright-core/index.mjs'));
 const { createTariroServer, Store } = await import(join(ROOT, 'packages/server/dist/index.js'));
@@ -82,6 +82,10 @@ for (const [label, viewport, mobile] of [
 // Sign up with mistakes, then right; sign out; sign in.
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 const page = await ctx.newPage();
+// Tariro Studio is only for signed-in people: opening it asks for a sign-in first.
+await page.goto(BASE + '/app/');
+await page.getByTestId('site-account-form').waitFor();
+check(new URL(page.url()).pathname === '/account' && (await page.textContent('h1')) === 'Sign in to open Tariro Studio', 'opening the app signed out asks for a sign-in');
 page.on('pageerror', (e) => errors.push(`account pageerror ${String(e).slice(0, 200)}`));
 page.on('dialog', (d) => void d.accept());
 await page.goto(BASE + '/account');
@@ -104,7 +108,7 @@ await page.getByTestId('site-account-submit').click();
 check(/18 or over/.test((await errs()).join()), 'a 14-year-old educator is refused');
 await page.getByTestId('site-dob').fill('1988-05-01');
 await page.getByTestId('site-display').fill('Ms Dube');
-check(!(await page.$('[data-testid=site-providers]')), 'no Google or GitHub buttons on a server without their keys');
+check(!(await page.$('[data-testid=site-providers]')), 'no Google, Facebook or GitHub buttons on a server without their keys');
 await page.getByTestId('site-email').fill('Dube@Example.org');
 await page.getByTestId('site-account-submit').click();
 await page.getByTestId('site-signed-in').waitFor();
@@ -116,6 +120,20 @@ await page.waitForURL(/\/app\/$/);
 await page.getByTestId('start-blocks').click({ timeout: 60000 });
 await page.getByTestId('ol-open').waitFor({ timeout: 20000 });
 check((await page.textContent('[data-testid=ol-open]')) === 'Ms Dube', 'the app at /app/ is signed in with the same account');
+// Signing out inside the app covers it; signing in again carries on.
+await page.getByTestId('ol-open').click();
+await page.getByTestId('ol-signout').click();
+await page.getByTestId('signin-gate').waitFor();
+await page.screenshot({ path: join(SHOTS, 'app-gate.png'), timeout: 120000, animations: 'disabled' });
+check((await ctx.cookies()).every((c) => c.name !== 'tariro_session'), 'signing out in the app takes the cookie away');
+await page.getByTestId('signin-gate').getByTestId('ol-name').fill('dube@example.org');
+await page.getByTestId('signin-gate').getByTestId('ol-password').fill('a-good-password');
+await page.getByTestId('signin-gate').getByTestId('ol-submit').click();
+await page.getByTestId('signin-gate').waitFor({ state: 'detached' });
+check(true, 'signing in at the app’s own form opens it again');
+await page.reload();
+await page.getByTestId('start-blocks').waitFor({ timeout: 60000 });
+check(new URL(page.url()).pathname === '/app/', 'the app opens straight away while signed in');
 await page.goto(BASE + '/account');
 await page.getByTestId('site-signout').click();
 await page.getByTestId('site-account-form').waitFor();
@@ -130,6 +148,20 @@ await page.getByTestId('site-password').fill('a-good-password');
 await page.getByTestId('site-account-submit').click();
 await page.getByTestId('site-signed-in').waitFor();
 check(true, 'signed in again, with the email instead of the username');
+// Signed out, then a class link: sign in and land back in the app with the class in the address.
+await page.getByTestId('site-signout').click();
+await page.getByTestId('site-account-form').waitFor();
+await page.goto(BASE + '/app/?class=ABC123');
+await page.getByTestId('site-account-form').waitFor();
+check((await page.inputValue('[data-testid=site-classcode]')) === 'ABC123', 'a class link fills in the class code at sign-up');
+await page.getByTestId('site-mode-in').click();
+await page.getByTestId('site-name').fill('ms-dube');
+await page.getByTestId('site-password').fill('a-good-password');
+await page.getByTestId('site-account-submit').click();
+await page.waitForURL(/\/app\/\?class=ABC123$/);
+check(true, 'signing in goes on to the app, with the class link kept');
+await page.goto(BASE + '/account');
+await page.getByTestId('site-signed-in').waitFor();
 // A taken name lands on the name field.
 await page.getByTestId('site-signout').click();
 await page.getByTestId('site-account-form').waitFor();
@@ -182,13 +214,15 @@ check(dl.status === 200 && (await dl.arrayBuffer()).byteLength === 4096 && /atta
 const part = await fetch(BASE + '/downloads/Tariro-Studio-0.1.0-x86_64.AppImage', { headers: { Range: 'bytes=1000-' } });
 check(part.status === 206 && part.headers.get('content-range') === 'bytes 1000-4095/4096', 'a download resumes from the middle');
 check((await fetch(BASE + '/downloads/..%2Fdb.sqlite')).status === 404 && (await fetch(BASE + '/downloads/notes.txt')).status === 404, 'nothing else in the folder is served');
-// The app still opens at its own route, and its own files load beside the site's.
-check((await fetch(BASE + '/app')).url.endsWith('/app/'), '/app redirects to /app/');
-const appHtml = await (await fetch(BASE + '/app/')).text();
+// The app opens at its own route for signed-in people, and its own files load beside the site's.
+check((await fetch(BASE + '/app')).url.includes('/account?return='), '/app sends someone signed out to sign in');
+check((await fetch(BASE + '/app/click.mp3')).status === 401 && (await fetch(BASE + '/models/mobilenet/model.json')).status === 401, 'none of the app’s files is served to someone signed out');
+const signedIn = { headers: { Cookie: `tariro_session=${(await store.signIn('ms-dube', 'a-good-password')).token}` } };
+const appHtml = await (await fetch(BASE + '/app/', signedIn)).text();
 const siteHtml = await (await fetch(BASE + '/')).text();
 check(appHtml !== siteHtml && /\/assets\//.test(appHtml) && /\/site-assets\//.test(siteHtml), 'the app and the site are separate pages with separate files');
-check((await fetch(BASE + '/app/click.mp3')).headers.get('content-type') === 'audio/mpeg', 'files the app loads beside its page (Blockly’s sounds) are served at /app/');
-check((await fetch(BASE + '/models/mobilenet/model.json')).headers.get('content-type')?.includes('json'), 'the app’s models load from their own paths');
+check((await fetch(BASE + '/app/click.mp3', signedIn)).headers.get('content-type') === 'audio/mpeg', 'files the app loads beside its page (Blockly’s sounds) are served at /app/');
+check((await fetch(BASE + '/models/mobilenet/model.json', signedIn)).headers.get('content-type')?.includes('json'), 'the app’s models load from their own paths');
 
 await browser.close();
 server.close();

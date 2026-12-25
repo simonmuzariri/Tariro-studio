@@ -26,7 +26,7 @@ export const DOCS: DocPage[] = [
         <p className="lead">Tariro Studio runs in the browser, as a desktop app for Linux (Windows soon) and as an Android app. The browser is enough to build, simulate and save. To put a program on a real board you need the desktop or Android app.</p>
         <h2>1. Open it</h2>
         <p>
-          Open <a href="/app/">Tariro Studio</a> in the browser, or <Link to="/download">install it</Link>. No account is needed. The first screen asks what you would like to make:
+          Open <a href="/app/">Tariro Studio</a> in the browser and <Link to="/account">sign in</Link>, or <Link to="/download">install it</Link>. The browser version needs an account; the installed one does not. The first screen asks what you would like to make:
         </p>
         <table>
           <tbody>
@@ -430,7 +430,7 @@ export const DOCS: DocPage[] = [
     summary: 'Accounts for students, educators and schools; classes, live lessons, projects online and the forum.',
     body: (
       <>
-        <p className="lead">On a site run by a Tariro server, an account keeps projects online and connects students to their teacher’s class. Tariro Studio works without one.</p>
+        <p className="lead">On a site run by a Tariro server, an account keeps projects online and connects students to their teacher’s class. Tariro Studio in the browser needs one. The installed app works without it.</p>
         <h2>Accounts</h2>
         <table>
           <tbody>
@@ -449,7 +449,7 @@ export const DOCS: DocPage[] = [
           </tbody>
         </table>
         <p>
-          <Link to="/account">Sign up or sign in</Link>. In Tariro Studio, your name in the title bar opens your projects, classes and the forum.
+          <Link to="/account">Sign up or sign in</Link> with your email, or with Google, Facebook or GitHub where the site offers them (13 and over). Under 13: a username and your teacher’s class code. In Tariro Studio, your name in the title bar opens your projects, classes and the forum.
         </p>
         <h2>Classes</h2>
         <ul>

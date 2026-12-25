@@ -4,16 +4,17 @@
  * download approved parts. Moderators review, take parts down, look at reports and suspend accounts;
  * an admin also gives and takes the moderator role. Every review and moderation action is logged.
  *
- * Authentication: `Authorization: Bearer <token>` from POST /api/sessions. No cookies, so other sites
- * cannot act for a signed-in learner, and the API answers any origin (the app runs from app://,
- * localhost or a phone). Sign-ins are limited to 5 failures per name and address in 15 minutes.
+ * Authentication: `Authorization: Bearer <token>` from POST /api/sessions. The API reads no cookies, so
+ * other sites cannot act for a signed-in learner, and the API answers any origin (the app runs from app://,
+ * localhost or a phone). One cookie exists, for one job: with a site, the web app's page and files are
+ * served only to a signed-in browser, and a page load cannot carry a header. Sign-ins are limited to 5 failures per name and address in 15 minutes.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createReadStream, readdirSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { extname, join, normalize, sep } from 'node:path';
 import { parseCustomPart, partProblems, publishManifest, publishStep, type CustomPart } from '@tariro-studio/core';
-import { newer, StoreError, type Account, type Role, type Store, type VersionRow } from './store.js';
+import { newer, SESSION_MS, StoreError, type Account, type Role, type Store, type VersionRow } from './store.js';
 
 export const API_VERSION = 1;
 /** The largest request (a part with imported models is a few MB of base64). */
@@ -35,10 +36,15 @@ export interface ServerOptions {
    * without one, at /. Either way the browser app and the API share one origin.
    */
   webRoot?: string;
-  /** The public website (packages/site/dist), served at /. */
+  /**
+   * The public website (packages/site/dist), served at /. With it, the web app is only for people who
+   * are signed in: anyone else is sent to the site's sign-in page.
+   */
   siteRoot?: string;
   /** A folder of installers (AppImage, .deb, Windows zip, APK), served at /downloads/ and listed at /api/downloads. */
   downloadsRoot?: string;
+  /** The address people use for this server (https: the session cookie is then only sent over HTTPS). */
+  publicUrl?: string;
 }
 
 export interface HandlerContext {
@@ -51,6 +57,8 @@ export interface HandlerContext {
   body: () => Promise<unknown>;
   /** The request's bytes, for project files (at most `limit`). */
   raw: (limit: number) => Promise<Uint8Array>;
+  /** Let this browser load the web app with this session (null: no longer). */
+  setSession: (token: string | null) => void;
 }
 /** A reply: a status and JSON, or bytes with their content type. */
 export class Bytes {
@@ -60,7 +68,7 @@ export class Bytes {
     readonly filename?: string,
   ) {}
 }
-/** A route's answer that sends the browser elsewhere (sign-in with Google or GitHub). */
+/** A route's answer that sends the browser elsewhere (sign-in with Google, GitHub or Facebook). */
 export class Redirect {
   constructor(readonly location: string) {}
 }
@@ -142,9 +150,20 @@ export function createPartsServer(opts: ServerOptions): Server {
     [
       'DELETE',
       /^\/api\/sessions$/,
-      ({ token }) => {
+      ({ token, setSession }) => {
         if (token) store.signOut(token);
+        setSession(null);
         return [204, null];
+      },
+    ],
+    // A signed-in page asks for this before it opens the web app at /app/.
+    [
+      'POST',
+      /^\/api\/app-session$/,
+      ({ me, token, setSession }) => {
+        need(me);
+        setSession(token!);
+        return [200, { ok: true }];
       },
     ],
     ['GET', /^\/api\/me$/, ({ me }) => [200, { name: need(me).name, role: me!.role }]],
@@ -356,7 +375,8 @@ export function createPartsServer(opts: ServerOptions): Server {
           }
           return new Uint8Array(Buffer.concat(chunks));
         };
-        const [status, data] = await handler({ req, params: m.slice(1), query: url.searchParams, me, token, body, raw });
+        const setSession = (t: string | null) => void res.setHeader('Set-Cookie', sessionCookie(t, opts.publicUrl?.startsWith('https:') || String(req.headers['x-forwarded-proto'] ?? '').startsWith('https')));
+        const [status, data] = await handler({ req, params: m.slice(1), query: url.searchParams, me, token, body, raw, setSession });
         return send(res, status, data);
       }
       if ((req.method === 'GET' || req.method === 'HEAD') && !url.pathname.startsWith('/api/')) {
@@ -366,8 +386,20 @@ export function createPartsServer(opts: ServerOptions): Server {
           // sounds, beside it); its own files (/assets/, /models/, /pyodide/…) keep their paths, and
           // the site's are under /site-assets/, so the two never share a file name.
           if (url.pathname === '/app') return redirect(res, `/app/${url.search}`);
-          if (opts.webRoot && url.pathname.startsWith('/app/')) return serveStatic([opts.webRoot], url.pathname.slice('/app'.length), res);
-          return serveStatic(opts.webRoot ? [opts.siteRoot, opts.webRoot] : [opts.siteRoot], url.pathname, res);
+          if (!opts.webRoot) return serveStatic([opts.siteRoot], url.pathname, res);
+          const inApp = url.pathname.startsWith('/app/');
+          // Tariro Studio is only for people who are signed in: its page sends anyone else to sign in
+          // and back, and none of its files is served to them.
+          if (!store.session(cookieOf(req, SESSION_COOKIE))) {
+            if (url.pathname === '/app/') {
+              res.writeHead(302, { Location: `/account?return=${encodeURIComponent(`/app/${url.search}`)}`, 'Cache-Control': 'no-store' });
+              return void res.end();
+            }
+            if (inApp || (!fileIn(opts.siteRoot, url.pathname) && fileIn(opts.webRoot, url.pathname))) return send(res, 401, { error: 'Sign in to use Tariro Studio.' });
+            return serveStatic([opts.siteRoot], url.pathname, res);
+          }
+          if (inApp) return serveStatic([opts.webRoot], url.pathname.slice('/app'.length), res, true);
+          return serveStatic([opts.siteRoot, opts.webRoot], url.pathname, res, !fileIn(opts.siteRoot, url.pathname));
         }
         if (opts.webRoot) return serveStatic([opts.webRoot], url.pathname, res);
       }
@@ -411,43 +443,46 @@ const TYPES: Record<string, string> = {
   '.xml': 'application/xml',
 };
 
+const SESSION_COOKIE = 'tariro_session';
+function sessionCookie(token: string | null, secure: boolean): string {
+  return `${SESSION_COOKIE}=${token ?? ''}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${token ? SESSION_MS / 1000 : 0}${secure ? '; Secure' : ''}`;
+}
+function cookieOf(req: IncomingMessage, name: string): string | undefined {
+  for (const part of (req.headers.cookie ?? '').split(';')) {
+    const at = part.indexOf('=');
+    if (at > 0 && part.slice(0, at).trim() === name) return part.slice(at + 1).trim() || undefined;
+  }
+  return undefined;
+}
+
+/** The file a path names inside `root`, if there is one. Never anything outside it. */
+function fileIn(root: string, pathname: string): { file: string; size: number } | undefined {
+  try {
+    const file = join(root, normalize(decodeURIComponent(pathname)).replace(/^([/\\])+/, ''));
+    if (!file.startsWith(normalize(root) + sep)) return undefined;
+    const st = statSync(file);
+    return st.isFile() ? { file, size: st.size } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Static files: the first of `roots` that has the file serves it. A path with no file gets the first
- * root's index.html (the page routes itself). Nothing outside the roots is ever served.
+ * root's index.html (the page routes itself). Nothing outside the roots is ever served. Files only for
+ * signed-in people are not kept by shared caches.
  */
-function serveStatic(roots: string[], pathname: string, res: ServerResponse): void {
-  let rel: string;
-  try {
-    rel = normalize(decodeURIComponent(pathname)).replace(/^([/\\])+/, '');
-  } catch {
-    rel = '';
-  }
-  let file: string | undefined;
-  let size = 0;
-  for (const root of roots) {
-    const candidate = join(root, rel);
-    if (!candidate.startsWith(normalize(root) + sep)) continue;
-    try {
-      const st = statSync(candidate);
-      if (st.isFile()) {
-        file = candidate;
-        size = st.size;
-        break;
-      }
-    } catch {
-      // Not in this root.
-    }
-  }
-  if (!file) {
-    file = join(roots[0]!, 'index.html');
-    size = statSync(file).size;
-  }
+function serveStatic(roots: string[], pathname: string, res: ServerResponse, signedInOnly = false): void {
+  let found: ReturnType<typeof fileIn>;
+  for (const root of roots) if ((found = fileIn(root, pathname))) break;
+  const index = join(roots[0]!, 'index.html');
+  const { file, size } = found ?? { file: index, size: statSync(index).size };
   const html = file.endsWith('.html');
   res.writeHead(200, {
     'Content-Type': TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream',
     'Content-Length': size,
     'X-Content-Type-Options': 'nosniff',
-    'Cache-Control': html ? 'no-cache' : 'public, max-age=3600',
+    'Cache-Control': html ? (signedInOnly ? 'no-store' : 'no-cache') : `${signedInOnly ? 'private' : 'public'}, max-age=3600`,
     ...(html ? { 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin', 'Permissions-Policy': 'camera=(self), microphone=(self), display-capture=(self)' } : {}),
   });
   createReadStream(file).pipe(res);

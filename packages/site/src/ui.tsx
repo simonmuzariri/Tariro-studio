@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { account, api, ApiError, EMAIL_RULE, NAME_RULE, navigate, onLinkClick, PASSWORD_MIN, useAccount, useCart, usePath, yearsSince } from './lib';
+import { account, api, ApiError, EMAIL_RULE, NAME_RULE, navigate, onLinkClick, PASSWORD_MIN, SERVICES, useAccount, useCart, usePath, yearsSince, type Service } from './lib';
 
 export function Link({ to, children, className, ...rest }: { to: string; children: ReactNode; className?: string } & Omit<React.AnchorHTMLAttributes<HTMLAnchorElement>, 'href'>) {
   return (
@@ -131,7 +131,7 @@ export function Footer() {
 
 type Errors = Partial<Record<'name' | 'password' | 'confirm' | 'dob' | 'classCode' | 'schoolName' | 'display' | 'email', string>>;
 
-/** Google's and GitHub's own marks, as their sign-in button guidelines ask. */
+/** The sign-in services' own marks, as their sign-in button guidelines ask. */
 const GoogleMark = () => (
   <svg viewBox="0 0 48 48" width="20" height="20" aria-hidden="true">
     <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
@@ -149,28 +149,33 @@ const GitHubMark = () => (
   </svg>
 );
 
-/** "Continue with Google / GitHub", when this server has them set up. For 13 and over. */
+const FacebookMark = () => (
+  <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+    <circle cx="12" cy="12" r="12" fill="#0866FF" />
+    <path fill="#fff" d="M16.67 15.47 17.2 12h-3.33V9.75c0-.95.47-1.87 1.96-1.87h1.51V4.92s-1.37-.23-2.69-.23c-2.74 0-4.53 1.66-4.53 4.67V12H7.08v3.47h3.04v8.39a12.1 12.1 0 0 0 3.75 0v-8.39h2.8Z" />
+  </svg>
+);
+const MARKS: Record<Service, () => ReactNode> = { google: GoogleMark, facebook: FacebookMark, github: GitHubMark };
+
+/** "Continue with Google / Facebook / GitHub", for those this server has set up. For 13 and over. */
 function ProviderButtons({ returnTo = '/account' }: { returnTo?: string }) {
   const { providers } = useAccount();
-  if (!providers.google && !providers.github) return null;
-  const go = (p: 'google' | 'github') => `/api/auth/${p}/start?return=${encodeURIComponent(returnTo)}`;
+  const on = (Object.keys(SERVICES) as Service[]).filter((p) => providers[p]);
+  if (!on.length) return null;
   return (
     <div className="providers" data-testid="site-providers">
-      {providers.google && (
-        <a className="btn provider" href={go('google')} data-testid="site-google">
-          <GoogleMark />
-          Continue with Google
-        </a>
-      )}
-      {providers.github && (
-        <a className="btn provider" href={go('github')} data-testid="site-github">
-          <GitHubMark />
-          Continue with GitHub
-        </a>
-      )}
+      {on.map((p) => {
+        const Mark = MARKS[p];
+        return (
+          <a key={p} className="btn provider" href={`/api/auth/${p}/start?return=${encodeURIComponent(returnTo)}`} data-testid={`site-${p}`}>
+            <Mark />
+            Continue with {SERVICES[p]}
+          </a>
+        );
+      })}
       <p className="muted small">For 13 and over. Under 13? Use a username and your teacher’s class code below.</p>
       <div className="or" aria-hidden="true">
-        <span>or</span>
+        <span>or with your email</span>
       </div>
     </div>
   );
@@ -241,11 +246,11 @@ function ForgotForm({ onBack }: { onBack: () => void }) {
   );
 }
 
-export function AccountForm({ initial = 'up' }: { initial?: 'in' | 'up' }) {
+export function AccountForm({ initial = 'up', returnTo, classCode = '' }: { initial?: 'in' | 'up'; returnTo?: string; classCode?: string }) {
   const { online, checked, me, providers } = useAccount();
   const [mode, setMode] = useState<'in' | 'up' | 'forgot'>(initial);
   const [kind, setKind] = useState<'student' | 'educator' | 'school'>('student');
-  const [f, setF] = useState({ name: '', password: '', confirm: '', dob: '', display: '', classCode: '', schoolName: '', email: '' });
+  const [f, setF] = useState({ name: '', password: '', confirm: '', dob: '', display: '', classCode, schoolName: '', email: '' });
   const { errors, setErrors, field, attrs } = useFields<keyof Errors>();
   const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -267,7 +272,7 @@ export function AccountForm({ initial = 'up' }: { initial?: 'in' | 'up' }) {
       </div>
     );
   if (checked && !online)
-    return <p className="note">Accounts are not available here. This copy of the site is not connected to a Tariro server. Tariro Studio itself works without an account.</p>;
+    return <p className="note">Accounts are not available here. This copy of the site is not connected to a Tariro server. The installed Tariro Studio works without an account.</p>;
   if (mode === 'forgot') return <ForgotForm onBack={() => (setMode('in'), setNote(null))} />;
   const age = f.dob && /^\d{4}-\d{2}-\d{2}$/.test(f.dob) ? yearsSince(f.dob) : null;
   const child = kind === 'student' && age !== null && age < 13;
@@ -278,7 +283,7 @@ export function AccountForm({ initial = 'up' }: { initial?: 'in' | 'up' }) {
   const validate = (): Errors => {
     const e: Errors = {};
     const name = f.name.trim();
-    if (!name) e.name = mode === 'in' ? 'Enter your username or email.' : 'Choose a username.';
+    if (!name) e.name = mode === 'in' ? 'Enter your email or username.' : 'Choose a username.';
     else if (mode === 'up' && !NAME_RULE.test(name)) e.name = 'Use 3 to 32 letters, digits, - or _. No spaces.';
     if (!f.password) e.password = 'Enter a password.';
     else if (mode === 'up' && f.password.length < PASSWORD_MIN) e.password = `Use at least ${PASSWORD_MIN} characters.`;
@@ -339,7 +344,7 @@ export function AccountForm({ initial = 'up' }: { initial?: 'in' | 'up' }) {
           Sign in
         </button>
       </div>
-      <ProviderButtons />
+      <ProviderButtons {...(returnTo ? { returnTo } : {})} />
       {mode === 'up' && (
         <fieldset className="kinds">
           <legend>I am</legend>
@@ -360,7 +365,7 @@ export function AccountForm({ initial = 'up' }: { initial?: 'in' | 'up' }) {
       )}
       {field(
         'name',
-        mode === 'in' ? 'Username or email' : 'Username',
+        mode === 'in' ? 'Email or username' : 'Username',
         <input value={f.name} onChange={set('name')} autoComplete={mode === 'in' ? 'username' : 'username'} maxLength={mode === 'in' ? 254 : 32} {...attrs('name')} data-testid="site-name" />,
         mode === 'up' ? 'Make one up: not your real name.' : undefined,
       )}
@@ -403,9 +408,9 @@ export function AccountForm({ initial = 'up' }: { initial?: 'in' | 'up' }) {
   );
 }
 
-/** After Google or GitHub: the few things Tariro needs to finish the account (13 and over). */
+/** After a sign-in service: the few things Tariro needs to finish the account (13 and over). */
 export function FinishForm({ finish }: { finish: string }) {
-  const [info, setInfo] = useState<{ provider: 'google' | 'github'; email: string | null; name: string; app: boolean } | null>(null);
+  const [info, setInfo] = useState<{ provider: Service; email: string | null; name: string; app: boolean } | null>(null);
   const [gone, setGone] = useState<string | null>(null);
   const [kind, setKind] = useState<'student' | 'educator' | 'school'>('student');
   const [f, setF] = useState({ name: '', dob: '', display: '', schoolName: '' });
@@ -414,7 +419,7 @@ export function FinishForm({ finish }: { finish: string }) {
   const [done, setDone] = useState<'app' | 'site' | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    api<{ provider: 'google' | 'github'; email: string | null; name: string; app: boolean }>('GET', `/api/auth/finish/${encodeURIComponent(finish)}`).then(
+    api<{ provider: Service; email: string | null; name: string; app: boolean }>('GET', `/api/auth/finish/${encodeURIComponent(finish)}`).then(
       (i) => (setInfo(i), setF((v) => ({ ...v, name: i.name }))),
       (e: Error) => setGone(e.message),
     );
@@ -427,7 +432,7 @@ export function FinishForm({ finish }: { finish: string }) {
         <p className="note ok">Your account is ready. Go back to Tariro Studio: it carries on with your account. You can close this tab.</p>
       </div>
     );
-  const who = info.provider === 'google' ? 'Google' : 'GitHub';
+  const who = SERVICES[info.provider];
   const age = f.dob && /^\d{4}-\d{2}-\d{2}$/.test(f.dob) ? yearsSince(f.dob) : null;
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   const submit = async (ev: React.FormEvent) => {

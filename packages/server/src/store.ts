@@ -41,11 +41,14 @@ export const NAME_RULE = /^[a-z0-9_-]{3,32}$/i;
 /** An email address as accounts keep it: lower case, one @, a dot in the domain, no spaces. */
 export const EMAIL_RULE = /^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/;
 export const normaliseEmail = (e: string): string => e.trim().toLowerCase();
-/** How someone signs in besides a username: an email and password, Google or GitHub. */
-export type Provider = 'email' | 'google' | 'github';
+/** How someone signs in besides a username: an email and password, or one of the sign-in services. */
+export type Provider = 'email' | 'google' | 'github' | 'facebook';
+export type ServiceName = Exclude<Provider, 'email'>;
+/** The sign-in services' names, as people know them. */
+export const SERVICES: Record<ServiceName, string> = { google: 'Google', github: 'GitHub', facebook: 'Facebook' };
 /** A password-reset link lasts an hour. */
 export const RESET_MS = 60 * 60 * 1000;
-/** Accounts made by Google or GitHub sign-in have no password: this hash never matches one. */
+/** Accounts made by Google, GitHub or Facebook sign-in have no password: this hash never matches one. */
 const NO_PASSWORD = '!';
 export const PASSWORD_MIN = 10;
 /** A session lasts 30 days. */
@@ -95,7 +98,7 @@ export class Store {
 
   // ── accounts and sessions
 
-  /** A new account. `password` null: it signs in only through Google or GitHub. */
+  /** A new account. `password` null: it signs in only through Google, GitHub or Facebook. */
   async createAccount(name: string, password: string | null, role: Role = 'member'): Promise<Account> {
     if (!NAME_RULE.test(name)) throw new StoreError(400, 'A name is 3 to 32 letters, digits, - or _.');
     if (password !== null && (password.length < PASSWORD_MIN || password.length > 200)) throw new StoreError(400, `A password is at least ${PASSWORD_MIN} characters.`);
@@ -128,7 +131,7 @@ export class Store {
     return this.newSession(row.id);
   }
 
-  /** A session for an account whose owner proved who they are another way (Google, GitHub). */
+  /** A session for an account whose owner proved who they are another way (Google, GitHub, Facebook). */
   newSession(accountId: number): { token: string; account: Account; expires: string } {
     const account = this.accountById(accountId);
     if (!account) throw new StoreError(404, 'No such account.');
@@ -139,7 +142,7 @@ export class Store {
     return { token, account, expires };
   }
 
-  // ── other ways to sign in: an email address, Google, GitHub
+  // ── other ways to sign in: an email address, Google, GitHub, Facebook
 
   /** Which account signs in this way (`subject`: the email for 'email', the provider's user id otherwise). */
   identity(provider: Provider, subject: string): Account | undefined {

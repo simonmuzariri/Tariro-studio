@@ -10,7 +10,8 @@
  *   tariro-server approve-school NAME [no]  approve (or unapprove) a school's account on Tariro Online
  *
  * TARIRO_WEB_ROOT, when set, is the web build of the app (packages/app/out/web): at /app/ when there is a
- * site (TARIRO_SITE_ROOT, packages/site/dist, served at /), otherwise at /. TARIRO_DOWNLOADS is a folder
+ * site (TARIRO_SITE_ROOT, packages/site/dist, served at /), and then only for people who are signed in;
+ * otherwise at /, where the app asks for a sign-in itself. TARIRO_DOWNLOADS is a folder
  * of installers served at /downloads/.
  * ANTHROPIC_API_KEY, with @anthropic-ai/sdk installed beside the server, turns the code agent on.
  *

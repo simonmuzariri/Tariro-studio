@@ -25,7 +25,11 @@ symlinkSync(join(dir, 'nowhere.apk'), join(downloads, 'broken.apk'));
 const store = new Store();
 const { server } = createTariroServer({ store, siteRoot: site, webRoot: app, downloadsRoot: downloads, claude: async () => 'off' });
 let base = '';
+let token = '';
+const signedIn = () => ({ headers: { Cookie: `theme=x; tariro_session=${token}` } });
 beforeAll(async () => {
+  await store.createAccount('learner', 'long enough pw');
+  token = (await store.signIn('learner', 'long enough pw')).token;
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -42,18 +46,45 @@ describe('the site, the app and the downloads on one server', () => {
     expect((await text('/site-assets/site.js')).body).toBe('site()');
   });
 
+  it('keeps the app and its files from anyone who is not signed in', async () => {
+    const r = await fetch(`${base}/app/?class=ABC123`, { redirect: 'manual' });
+    expect(r.status).toBe(302);
+    expect(r.headers.get('location')).toBe(`/account?return=${encodeURIComponent('/app/?class=ABC123')}`);
+    for (const headers of [{}, { Cookie: 'tariro_session=made-up' }] as Array<Record<string, string>>)
+      for (const p of ['/app/click.mp3', '/app/index.html', '/app/anything', '/assets/app.js', '/models/model.json', '/click.mp3', '/%61ssets/app.js', '/x/../assets/app.js', '/x/..%2fassets/app.js']) {
+        const got = await text(p, { headers });
+        expect([p, got.status]).toEqual([p, 401]);
+        expect(got.body).not.toMatch(/app\(\)|<title>app|mp3/);
+      }
+  });
+
+  it('lets a signed-in browser in, until it signs out; the cookie does nothing for the API', async () => {
+    expect((await fetch(`${base}/api/app-session`, { method: 'POST' })).status).toBe(401);
+    const r = await fetch(`${base}/api/app-session`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'X-Forwarded-Proto': 'https' } });
+    expect(r.headers.get('set-cookie')).toMatch(/^tariro_session=[\w-]+; Path=\/; HttpOnly; SameSite=Lax; Max-Age=2592000; Secure$/);
+    const page = await text('/app/', signedIn());
+    expect(page.body).toBe('<title>app</title>');
+    expect(page.r.headers.get('cache-control')).toBe('no-store');
+    expect((await fetch(`${base}/api/me`, signedIn())).status).toBe(401);
+    const other = (await store.signIn('learner', 'long enough pw')).token;
+    const out = await fetch(`${base}/api/sessions`, { method: 'DELETE', headers: { Authorization: `Bearer ${other}` } });
+    expect(out.headers.get('set-cookie')).toContain('Max-Age=0');
+    expect((await fetch(`${base}/app/`, { redirect: 'manual', headers: { Cookie: `tariro_session=${other}` } })).status).toBe(302);
+  });
+
   it('serves the app at /app/, its files beside its page, and its own files at their paths', async () => {
     const r = await fetch(`${base}/app?class=ABC`, { redirect: 'manual' });
     expect(r.status).toBe(301);
     expect(r.headers.get('location')).toBe('/app/?class=ABC');
-    expect((await text('/app/')).body).toBe('<title>app</title>');
-    expect((await text('/app/click.mp3')).type).toBe('audio/mpeg');
-    expect((await text('/assets/app.js')).body).toBe('app()');
-    expect((await text('/models/model.json')).body).toBe('{}');
+    expect((await text('/app/', signedIn())).body).toBe('<title>app</title>');
+    expect((await text('/app/click.mp3', signedIn())).type).toBe('audio/mpeg');
+    expect((await text('/assets/app.js', signedIn())).body).toBe('app()');
+    expect((await text('/models/model.json', signedIn())).body).toBe('{}');
   });
 
   it('never serves a file outside its folders', async () => {
-    for (const p of ['/..%2fsecret.txt', '/app/..%2f..%2fsecret.txt', '/site-assets/..%2f..%2fsecret.txt']) expect((await text(p)).body).not.toContain('secret');
+    for (const p of ['/..%2fsecret.txt', '/app/..%2f..%2fsecret.txt', '/site-assets/..%2f..%2fsecret.txt'])
+      for (const init of [{}, signedIn()]) expect((await text(p, init)).body).not.toContain('secret');
   });
 
   it('lists installers only, with their sizes; serves them as downloads, and resumes', async () => {

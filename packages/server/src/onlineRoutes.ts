@@ -21,7 +21,7 @@ const str = (v: unknown, max = 200) => String(v ?? '').slice(0, max);
 export interface OnlineOptions {
   /** The Claude client for the code agent; by default, the SDK with ANTHROPIC_API_KEY (or why it is not set up). */
   claude?: () => Promise<ClaudeClient | string>;
-  /** Google and GitHub sign-in and reset emails; by default from the environment (auth.ts, mail.ts). */
+  /** Google, GitHub and Facebook sign-in and reset emails; by default from the environment (auth.ts, mail.ts). */
   auth?: AuthOptions;
 }
 
@@ -293,7 +293,7 @@ export function createTariroServer(opts: ServerOptions & OnlineOptions): { serve
   const online = new Online(opts.store);
   const live = new Live(online);
   const auth = opts.auth ?? { ...authFromEnv(), ...(mailerFromEnv() ? { mailer: mailerFromEnv()! } : {}) };
-  const server = createPartsServer({ ...opts, online: true, routes: [...onlineRoutes(online, live, opts), ...authRoutes(online, auth), ...(opts.routes ?? [])] });
+  const server = createPartsServer({ ...(auth.publicUrl ? { publicUrl: auth.publicUrl } : {}), ...opts, online: true, routes: [...onlineRoutes(online, live, opts), ...authRoutes(online, auth), ...(opts.routes ?? [])] });
   live.attach(server);
   server.on('close', () => live.close());
   return { server, online, live };

@@ -4,8 +4,9 @@ import { createServer as netServer, type Server as NetServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { createTariroServer, smtpMailer, Store, type Mailer } from '../src/index.js';
 
-/** A stand-in for Google and GitHub: it hands out codes and says who the person is. */
+/** A stand-in for Google, GitHub and Facebook: it hands out codes and says who the person is. */
 let who: { sub: string; email: string; verified: boolean } = { sub: 'g-1', email: 'ada@example.org', verified: true };
+let fbEmail: string | null = 'tino@example.org';
 const provider: Server = createServer((req, res) => {
   const url = new URL(req.url ?? '/', 'http://x');
   res.setHeader('Content-Type', 'application/json');
@@ -13,6 +14,7 @@ const provider: Server = createServer((req, res) => {
   if (req.headers.authorization !== 'Bearer at-1') return res.writeHead(401).end('{}');
   if (url.pathname === '/userinfo') return res.end(JSON.stringify({ sub: who.sub, email: who.email, email_verified: who.verified }));
   if (url.pathname === '/user') return res.end(JSON.stringify({ id: 77, login: 'octo-learner' }));
+  if (url.pathname === '/me') return res.end(JSON.stringify(/^[0-9a-f]{64}$/.test(url.searchParams.get('appsecret_proof') ?? '') ? { id: 'fb-9', first_name: 'Tino', ...(fbEmail ? { email: fbEmail } : {}) } : {}));
   if (url.pathname === '/user/emails') return res.end(JSON.stringify([{ email: 'octo@example.org', primary: true, verified: true }]));
   res.writeHead(404).end('{}');
 });
@@ -28,7 +30,7 @@ beforeAll(async () => {
   await new Promise<void>((ok) => provider.listen(0, '127.0.0.1', ok));
   prov = `http://127.0.0.1:${(provider.address() as AddressInfo).port}`;
   const p = { clientId: 'cid', clientSecret: 'secret', authorizeUrl: `${prov}/authorize`, tokenUrl: `${prov}/token` };
-  server = createTariroServer({ store, claude: async () => 'not set up', auth: { google: { ...p, apiUrl: `${prov}/userinfo` }, github: { ...p, apiUrl: prov }, mailer } }).server;
+  server = createTariroServer({ store, claude: async () => 'not set up', auth: { google: { ...p, apiUrl: `${prov}/userinfo` }, github: { ...p, apiUrl: prov }, facebook: { ...p, apiUrl: prov }, mailer } }).server;
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -54,7 +56,7 @@ const yearsAgo = (y: number) => {
   return d.toISOString().slice(0, 10);
 };
 /** Press the button: start, let the stand-in provider say yes, and come back to the callback. */
-async function oauth(name: 'google' | 'github', extra = '') {
+async function oauth(name: 'google' | 'github' | 'facebook', extra = '') {
   const start = await call('GET', `/api/auth/${name}/start${extra}`);
   expect(start.status).toBe(302);
   const to = new URL(start.location!);
@@ -82,7 +84,7 @@ describe('email and password', () => {
     expect(twice.data['error']).toMatch(/already uses that email/);
   });
   it('resets a forgotten password with an emailed link, once', async () => {
-    expect((await call('GET', '/api/auth/providers')).data).toEqual({ google: true, github: true, email: true, reset: true });
+    expect((await call('GET', '/api/auth/providers')).data).toEqual({ google: true, github: true, facebook: true, email: true, reset: true });
     // The same answer for an email no account has (nothing is sent).
     expect((await call('POST', '/api/password/forgot', { email: 'nobody@example.org' })).status).toBe(200);
     expect(mail).toHaveLength(0);
@@ -116,6 +118,20 @@ describe('Google and GitHub', () => {
     expect((await call('POST', '/api/auth/exchange', { code })).status).toBe(400);
     // That account has no password to guess.
     expect((await call('POST', '/api/sessions', { name: 'ada_g', password: '!' })).status).toBe(401);
+  });
+  it('Facebook works the same way, and copes with an account that shares no email', async () => {
+    fbEmail = null;
+    const back = await oauth('facebook', '?return=/app/?class=ABC123');
+    const finish = /finish=([A-Za-z0-9_-]+)/.exec(back.location!)![1]!;
+    expect((await call('GET', `/api/auth/finish/${finish}`)).data).toMatchObject({ provider: 'facebook', email: null, name: 'Tino' });
+    const done = await call('POST', '/api/auth/finish', { finish, name: 'tino_f', kind: 'student', dob: yearsAgo(16) });
+    expect(done.status).toBe(201);
+    expect(done.data['return']).toBe('/app/?class=ABC123');
+    const again = await oauth('facebook', '?return=/app/');
+    const code = /^\/app\/\?signin=([A-Za-z0-9_-]+)$/.exec(again.location!)![1]!;
+    const s = await call('POST', '/api/auth/exchange', { code });
+    expect((await call('GET', '/api/whoami', undefined, s.data['token'] as string)).data['name']).toBe('tino_f');
+    fbEmail = 'tino@example.org';
   });
   it('refuses under-13s at the finish step', async () => {
     who = { sub: 'g-2', email: 'young@example.org', verified: true };

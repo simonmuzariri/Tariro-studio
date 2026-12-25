@@ -1,16 +1,17 @@
 /**
- * Signing in with Google or GitHub (OAuth 2.0, the authorisation-code flow, on the server), and
+ * Signing in with Google, GitHub or Facebook (OAuth 2.0, the authorisation-code flow, on the server), and
  * password resets by email.
  *
  * Set up by whoever runs the server (docs/SIGN_IN_SETUP.md):
  *   TARIRO_PUBLIC_URL               https://tariro.example.org   (the address people use; callbacks go there)
  *   TARIRO_GOOGLE_CLIENT_ID / _SECRET
  *   TARIRO_GITHUB_CLIENT_ID / _SECRET
+ *   TARIRO_FACEBOOK_CLIENT_ID / _SECRET   (Meta calls them the app ID and app secret)
  * A provider without its two keys is not offered.
  *
  * The flow:
  * 1. The page (or the desktop or phone app, in the system browser) goes to /api/auth/<provider>/start.
- *    The server remembers a random `state` and sends the browser to Google or GitHub.
+ *    The server remembers a random `state` and sends the browser to that service.
  * 2. They send it back to /api/auth/<provider>/callback with a code. The server checks the state,
  *    swaps the code for the person's id and email at the provider (server to server), and:
  *    - an account already signs in this way: a session;
@@ -23,14 +24,14 @@
  * Accounts are never joined by email address alone: an email someone typed when signing up with a
  * password was never checked, so trusting it could hand their account to someone else.
  */
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { Mailer } from './mail.js';
 import type { Online, ProvenIdentity } from './online.js';
-import { Html, Redirect, type Route } from './server.js';
-import { EMAIL_RULE, StoreError, type Account } from './store.js';
+import { Html, Redirect, type HandlerContext, type Route } from './server.js';
+import { EMAIL_RULE, SERVICES, StoreError, type Account, type ServiceName } from './store.js';
 
-export type OAuthProviderName = 'google' | 'github';
+export type OAuthProviderName = ServiceName;
 export interface OAuthProvider {
   clientId: string;
   clientSecret: string;
@@ -44,6 +45,7 @@ export interface AuthOptions {
   publicUrl?: string;
   google?: OAuthProvider;
   github?: OAuthProvider;
+  facebook?: OAuthProvider;
   /** Sends reset links; without it, resets are not offered. */
   mailer?: Mailer;
   now?: () => number;
@@ -57,9 +59,16 @@ export function authFromEnv(env: NodeJS.ProcessEnv = process.env): Omit<AuthOpti
   };
   const google = p('GOOGLE');
   const github = p('GITHUB');
-  return { ...(env['TARIRO_PUBLIC_URL'] ? { publicUrl: env['TARIRO_PUBLIC_URL'].replace(/\/+$/, '') } : {}), ...(google ? { google } : {}), ...(github ? { github } : {}) };
+  const facebook = p('FACEBOOK');
+  return { ...(env['TARIRO_PUBLIC_URL'] ? { publicUrl: env['TARIRO_PUBLIC_URL'].replace(/\/+$/, '') } : {}), ...(google ? { google } : {}), ...(github ? { github } : {}), ...(facebook ? { facebook } : {}) };
 }
 
+/** Where each service signs people in, and what Tariro asks it for: who they are and their email. */
+const ENDPOINTS: Record<OAuthProviderName, { authorize: string; token: string; api: string; scope: string }> = {
+  google: { authorize: 'https://accounts.google.com/o/oauth2/v2/auth', token: 'https://oauth2.googleapis.com/token', api: 'https://openidconnect.googleapis.com/v1/userinfo', scope: 'openid email profile' },
+  github: { authorize: 'https://github.com/login/oauth/authorize', token: 'https://github.com/login/oauth/access_token', api: 'https://api.github.com', scope: 'read:user user:email' },
+  facebook: { authorize: 'https://www.facebook.com/v24.0/dialog/oauth', token: 'https://graph.facebook.com/v24.0/oauth/access_token', api: 'https://graph.facebook.com/v24.0', scope: 'public_profile,email' },
+};
 const TEN_MIN = 10 * 60 * 1000;
 const rand = () => randomBytes(24).toString('base64url');
 /** Where a browser may be sent back to after signing in: this server's own pages only. */
@@ -83,7 +92,7 @@ export function authRoutes(online: Online, opts: AuthOptions): Route[] {
   const codes = new Map<string, { token: string; at: number }>();
   /** An app's flow id → its result, once there is one. */
   const flows = new Map<string, { token: string; at: number }>();
-  /** People Google or GitHub vouched for, finishing their Tariro account. */
+  /** People a sign-in service vouched for, finishing their Tariro account. */
   const pending = new Map<string, { identity: ProvenIdentity; name: string; flow: string | null; ret: string; at: number }>();
   const sweep = () => {
     const t = now();
@@ -92,10 +101,11 @@ export function authRoutes(online: Online, opts: AuthOptions): Route[] {
   const resetTries = new Map<string, number[]>();
 
   const provider = (name: string): [OAuthProviderName, OAuthProvider] => {
-    if (name !== 'google' && name !== 'github') throw new StoreError(404, 'Not found.');
-    const p = opts[name];
-    if (!p) throw new StoreError(404, `Sign-in with ${name === 'google' ? 'Google' : 'GitHub'} is not set up on this server.`);
-    return [name, p];
+    if (!Object.hasOwn(SERVICES, name)) throw new StoreError(404, 'Not found.');
+    const service = name as OAuthProviderName;
+    const p = opts[service];
+    if (!p) throw new StoreError(404, `Sign-in with ${SERVICES[service]} is not set up on this server.`);
+    return [service, p];
   };
   const base = (req: IncomingMessage) => {
     if (opts.publicUrl) return opts.publicUrl;
@@ -107,7 +117,8 @@ export function authRoutes(online: Online, opts: AuthOptions): Route[] {
   /** The code from the provider → who the person is there. */
   async function whoAtProvider(name: OAuthProviderName, p: OAuthProvider, code: string, redirectUri: string): Promise<ProvenIdentity & { suggest: string }> {
     const form = new URLSearchParams({ code, client_id: p.clientId, client_secret: p.clientSecret, redirect_uri: redirectUri, grant_type: 'authorization_code' });
-    const tokenUrl = p.tokenUrl ?? (name === 'google' ? 'https://oauth2.googleapis.com/token' : 'https://github.com/login/oauth/access_token');
+    const tokenUrl = p.tokenUrl ?? ENDPOINTS[name].token;
+    const api = p.apiUrl ?? ENDPOINTS[name].api;
     const t = (await (await fetch(tokenUrl, { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' }, body: form, signal: AbortSignal.timeout(15_000) })).json()) as {
       access_token?: string;
     };
@@ -118,11 +129,18 @@ export function authRoutes(online: Online, opts: AuthOptions): Route[] {
       return r.json() as Promise<unknown>;
     };
     if (name === 'google') {
-      const u = (await get(p.apiUrl ?? 'https://openidconnect.googleapis.com/v1/userinfo')) as { sub?: string; email?: string; email_verified?: boolean; given_name?: string };
+      const u = (await get(api)) as { sub?: string; email?: string; email_verified?: boolean; given_name?: string };
       if (!u.sub) throw new StoreError(502, 'Google did not say who you are. Try again.');
       return { provider: 'google', subject: u.sub, email: u.email && u.email_verified ? u.email : null, suggest: u.email?.split('@')[0] ?? u.given_name ?? '' };
     }
-    const api = p.apiUrl ?? 'https://api.github.com';
+    if (name === 'facebook') {
+      // The proof shows the call comes from this server (Meta can require it: "Require app secret").
+      const proof = createHmac('sha256', p.clientSecret).update(t.access_token).digest('hex');
+      const u = (await get(`${api}/me?fields=id,first_name,email&appsecret_proof=${proof}`)) as { id?: string; first_name?: string; email?: string };
+      if (!u.id) throw new StoreError(502, 'Facebook did not say who you are. Try again.');
+      // People who joined with a phone number, or who said no to sharing it, have no email here.
+      return { provider: 'facebook', subject: u.id, email: u.email ?? null, suggest: u.email?.split('@')[0] ?? u.first_name ?? '' };
+    }
     const u = (await get(`${api}/user`)) as { id?: number; login?: string };
     if (!u.id) throw new StoreError(502, 'GitHub did not say who you are. Try again.');
     const emails = ((await get(`${api}/user/emails`).catch(() => [])) as Array<{ email: string; primary: boolean; verified: boolean }>) ?? [];
@@ -131,11 +149,13 @@ export function authRoutes(online: Online, opts: AuthOptions): Route[] {
   }
 
   /** Signed in: give the session to whoever started (a browser page, or an app waiting on its flow). */
-  const deliver = (token: string, flow: string | null, ret: string) => {
+  const deliver = (token: string, flow: string | null, ret: string, setSession: HandlerContext['setSession']) => {
     if (flow) {
       flows.set(flow, { token, at: now() });
       return html('Signed in', '<h1>You are signed in</h1><p>Go back to Tariro Studio: it carries on with your account. You can close this tab.</p>');
     }
+    // The app's page is only served to a signed-in browser, so it needs its cookie before it gets there.
+    setSession(token);
     const code = rand();
     codes.set(code, { token, at: now() });
     return new Redirect(`${ret}${ret.includes('?') ? '&' : '?'}signin=${code}`);
@@ -145,11 +165,11 @@ export function authRoutes(online: Online, opts: AuthOptions): Route[] {
     [
       'GET',
       /^\/api\/auth\/providers$/,
-      () => [200, { google: !!opts.google, github: !!opts.github, email: true, reset: !!opts.mailer }],
+      () => [200, { google: !!opts.google, github: !!opts.github, facebook: !!opts.facebook, email: true, reset: !!opts.mailer }],
     ],
     [
       'GET',
-      /^\/api\/auth\/(google|github)\/start$/,
+      /^\/api\/auth\/(google|github|facebook)\/start$/,
       ({ req, params, query }) => {
         sweep();
         const [name, p] = provider(params[0]!);
@@ -157,19 +177,15 @@ export function authRoutes(online: Online, opts: AuthOptions): Route[] {
         if (flow !== null && !FLOW_RULE.test(flow)) throw new StoreError(400, 'Not a sign-in from Tariro Studio.');
         const state = rand();
         states.set(state, { provider: name, flow, ret: safeReturn(query.get('return')), at: now() });
-        const q = new URLSearchParams({ client_id: p.clientId, redirect_uri: callbackUrl(req, name), state, response_type: 'code' });
-        if (name === 'google') {
-          q.set('scope', 'openid email profile');
-          q.set('prompt', 'select_account');
-        } else q.set('scope', 'read:user user:email');
-        const authorize = p.authorizeUrl ?? (name === 'google' ? 'https://accounts.google.com/o/oauth2/v2/auth' : 'https://github.com/login/oauth/authorize');
-        return [302, new Redirect(`${authorize}?${q}`)];
+        const q = new URLSearchParams({ client_id: p.clientId, redirect_uri: callbackUrl(req, name), state, response_type: 'code', scope: ENDPOINTS[name].scope });
+        if (name === 'google') q.set('prompt', 'select_account');
+        return [302, new Redirect(`${p.authorizeUrl ?? ENDPOINTS[name].authorize}?${q}`)];
       },
     ],
     [
       'GET',
-      /^\/api\/auth\/(google|github)\/callback$/,
-      async ({ req, params, query }) => {
+      /^\/api\/auth\/(google|github|facebook)\/callback$/,
+      async ({ req, params, query, setSession }) => {
         sweep();
         const [name, p] = provider(params[0]!);
         const st = states.get(query.get('state') ?? '');
@@ -182,7 +198,7 @@ export function authRoutes(online: Online, opts: AuthOptions): Route[] {
         try {
           who = await whoAtProvider(name, p, code, callbackUrl(req, name));
           existing = store.identity(who.provider, who.subject);
-          if (existing) return [200, deliver(store.newSession(existing.id).token, st.flow, st.ret)];
+          if (existing) return [200, deliver(store.newSession(existing.id).token, st.flow, st.ret, setSession)];
         } catch (e) {
           return [e instanceof StoreError ? e.status : 502, authErrorPage(e instanceof StoreError ? e.message : 'The sign-in service could not be reached.')];
         }
@@ -198,7 +214,7 @@ export function authRoutes(online: Online, opts: AuthOptions): Route[] {
       /^\/api\/auth\/finish\/([A-Za-z0-9_-]{20,64})$/,
       ({ params }) => {
         const f = pending.get(params[0]!);
-        if (!f) throw new StoreError(404, 'This sign-in has expired. Press the Google or GitHub button again.');
+        if (!f) throw new StoreError(404, 'This sign-in has expired. Go back and sign in again.');
         return [200, { provider: f.identity.provider, email: f.identity.email, name: f.name, app: !!f.flow }];
       },
     ],
@@ -208,7 +224,7 @@ export function authRoutes(online: Online, opts: AuthOptions): Route[] {
       async ({ body }) => {
         const b = (await body()) as Record<string, unknown>;
         const f = pending.get(String(b['finish'] ?? ''));
-        if (!f) throw new StoreError(404, 'This sign-in has expired. Press the Google or GitHub button again.');
+        if (!f) throw new StoreError(404, 'This sign-in has expired. Go back and sign in again.');
         const str = (k: string, max: number) => (b[k] ? String(b[k]).slice(0, max) : undefined);
         const a = await online.signUp({
           name: String(b['name'] ?? '').slice(0, 40),

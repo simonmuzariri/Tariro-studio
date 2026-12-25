@@ -10,7 +10,7 @@
  */
 import { randomBytes, randomInt } from 'node:crypto';
 import { decodeProject } from '@tariro-studio/core';
-import { EMAIL_RULE, normaliseEmail, StoreError, type Account, type Provider, type Store } from './store.js';
+import { EMAIL_RULE, normaliseEmail, SERVICES, StoreError, type Account, type Provider, type Store } from './store.js';
 
 export type Kind = 'member' | 'student' | 'educator' | 'school';
 /** How old someone is, as the rules need it (a seat, or a student with no date of birth, is a child). */
@@ -35,7 +35,7 @@ export interface Me {
   /** The email it signs in with, if any (never for children). */
   email: string | null;
 }
-/** Google or GitHub vouched for this person; they are finishing their Tariro account. */
+/** Google, GitHub or Facebook vouched for this person; they are finishing their Tariro account. */
 export interface ProvenIdentity {
   provider: Exclude<Provider, 'email'>;
   subject: string;
@@ -144,8 +144,8 @@ export class Online {
    * (the class's educator becomes responsible). Educators must be adults. A school waits for a platform
    * admin to approve it before it can act as a school.
    *
-   * Sign-in besides the username: an email address (with the password), or Google or GitHub
-   * (`identity`, then no password). Both are for 13 and over: a child's sign-up is refused with them.
+   * Sign-in besides the username: an email address (with the password), or Google, GitHub or
+   * Facebook (`identity`, then no password). Both are for 13 and over: a child's sign-up is refused with them.
    */
   async signUp(input: {
     name: string;
@@ -164,7 +164,7 @@ export class Online {
     if (!input.identity && (input.password === undefined || input.password === '')) throw new StoreError(400, 'Choose a password.');
     if (input.identity && this.store.identity(input.identity.provider, input.identity.subject)) throw new StoreError(409, 'That sign-in is already linked to an account. Sign in instead.');
     const used = email ? this.store.emailInUse(email) : undefined;
-    if (used) throw new StoreError(409, used === 'email' ? 'An account already uses that email. Sign in with it and its password.' : `An account already uses that email, signing in with ${used === 'google' ? 'Google' : 'GitHub'}. Use that button instead.`);
+    if (used) throw new StoreError(409, used === 'email' ? 'An account already uses that email. Sign in with it and its password.' : `An account already uses that email, signing in with ${SERVICES[used]}. Use that button instead.`);
     if (kind !== 'student' && kind !== 'educator' && kind !== 'school') throw new StoreError(400, 'Sign up as a student, an educator or a school.');
     const display = (input.display ?? input.name).trim().slice(0, 40) || input.name;
     let dob: string | null = null;
@@ -182,7 +182,7 @@ export class Online {
       }
       if (kind === 'student' && age < 13 && !joinClass) throw new StoreError(400, 'Under 13? Ask your teacher for the class code, and enter it to finish signing up.');
       if (age < 13 && (email || input.identity))
-        throw new StoreError(400, 'Email, Google and GitHub sign-in are for 13 and over. Sign up with a username and your teacher’s class code instead.');
+        throw new StoreError(400, 'Email, Google, GitHub and Facebook sign-in are for 13 and over. Sign up with a username and your teacher’s class code instead.');
     }
     if (kind === 'school' && !input.schoolName?.trim()) throw new StoreError(400, 'Give the school’s name.');
     const a = await this.store.createAccount(input.name, input.identity ? null : input.password!);

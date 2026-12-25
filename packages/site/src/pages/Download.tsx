@@ -144,7 +144,7 @@ export function Download() {
             }
             steps={
               <p>
-                Open <a href="/app/">Tariro Studio</a>. Projects are kept in the browser until you save them as a file, or online if you <Link to="/account">sign in</Link>.
+                <Link to="/account">Sign in</Link> and open <a href="/app/">Tariro Studio</a>. Projects are kept in the browser until you save them as a file or online.
               </p>
             }
           />

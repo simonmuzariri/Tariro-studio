@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { decodeProject, encodeProject, type Project } from '@tariro-studio/core';
 import { ArrowLeft, Bot, CloudOff, CloudUser, Copy, FolderOpen, GraduationCap, Plus, RotateCw, Save, Trash2, X } from '../ui/icons';
-import { api, linkClassCode, online, onlineIds, useOnline, when, type ClassSummary, type Me, type ProjectSummary } from './api';
+import { api, linkClassCode, online, onlineIds, SERVICES, useOnline, when, type ClassSummary, type Me, type ProjectSummary, type Service } from './api';
 import { lesson } from './lesson';
 import { Avatar, Keycaps } from './people';
 import './online.css';
@@ -180,7 +180,7 @@ function ServerStep({ onStart, onDone }: { onStart: () => void; onDone: () => vo
 
 // ───────────────────────────── signing in and up
 
-/** Google's and GitHub's own marks, as their sign-in button guidelines ask. */
+/** The sign-in services' own marks, as their sign-in button guidelines ask. */
 const GoogleMark = () => (
   <svg viewBox="0 0 48 48" width="18" height="18" aria-hidden="true">
     <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
@@ -198,15 +198,24 @@ const GitHubMark = () => (
   </svg>
 );
 
-/** "Continue with Google / GitHub", when the server has them set up (13 and over). */
+const FacebookMark = () => (
+  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+    <circle cx="12" cy="12" r="12" fill="#0866FF" />
+    <path fill="#fff" d="M16.67 15.47 17.2 12h-3.33V9.75c0-.95.47-1.87 1.96-1.87h1.51V4.92s-1.37-.23-2.69-.23c-2.74 0-4.53 1.66-4.53 4.67V12H7.08v3.47h3.04v8.39a12.1 12.1 0 0 0 3.75 0v-8.39h2.8Z" />
+  </svg>
+);
+const MARKS: Record<Service, () => ReactNode> = { google: GoogleMark, facebook: FacebookMark, github: GitHubMark };
+
+/** "Continue with Google / Facebook / GitHub", for those the server has set up (13 and over). */
 function ProviderButtons() {
   const { providers, waiting } = useOnline();
   const { note, run } = useNote();
-  if (!providers.google && !providers.github) return null;
+  const on = (Object.keys(SERVICES) as Service[]).filter((p) => providers[p]);
+  if (!on.length) return null;
   if (waiting)
     return (
       <div className="ol-providers" data-testid="ol-waiting">
-        <p className="ol-muted">Finish signing in with {waiting === 'google' ? 'Google' : 'GitHub'} in your browser. Tariro Studio carries on by itself when you are done.</p>
+        <p className="ol-muted">Finish signing in with {SERVICES[waiting]} in your browser. Tariro Studio carries on by itself when you are done.</p>
         <button type="button" className="btn" onClick={() => online.cancelWaiting()} data-testid="ol-waiting-cancel">
           Cancel
         </button>
@@ -214,22 +223,19 @@ function ProviderButtons() {
     );
   return (
     <div className="ol-providers">
-      {providers.google && (
-        <button type="button" className="btn ol-provider" onClick={() => void run(() => online.signInWith('google'))} data-testid="ol-google">
-          <GoogleMark />
-          Continue with Google
-        </button>
-      )}
-      {providers.github && (
-        <button type="button" className="btn ol-provider" onClick={() => void run(() => online.signInWith('github'))} data-testid="ol-github">
-          <GitHubMark />
-          Continue with GitHub
-        </button>
-      )}
+      {on.map((p) => {
+        const Mark = MARKS[p];
+        return (
+          <button key={p} type="button" className="btn ol-provider" onClick={() => void run(() => online.signInWith(p))} data-testid={`ol-${p}`}>
+            <Mark />
+            Continue with {SERVICES[p]}
+          </button>
+        );
+      })}
       <Note note={note} />
       <small className="ol-muted">For 13 and over. Under 13: a username and your teacher’s class code.</small>
       <div className="ol-or" aria-hidden="true">
-        <span>or</span>
+        <span>or with your email</span>
       </div>
     </div>
   );
@@ -285,7 +291,7 @@ function yearsSince(iso: string): number {
   return y;
 }
 
-function Auth() {
+export function Auth() {
   const [mode, setMode] = useState<'in' | 'up'>(linkClassCode ? 'up' : 'in');
   const [kind, setKind] = useState<'student' | 'educator' | 'school'>('student');
   const [f, setF] = useState({ name: '', password: '', dob: '', display: '', classCode: linkClassCode, schoolName: '', email: '' });
@@ -341,7 +347,7 @@ function Auth() {
       )}
       {mode === 'in' ? (
         <label className="ol-field">
-          Username or email
+          Email or username
           <input {...field('name')} autoComplete="username" required maxLength={254} data-testid="ol-name" />
         </label>
       ) : (
