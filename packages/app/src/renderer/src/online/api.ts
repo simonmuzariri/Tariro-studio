@@ -36,6 +36,11 @@ export interface ProjectSummary {
   bytes: number;
 }
 
+/** The sign-in services, in the order their buttons are shown. */
+export const SERVICES = { google: 'Google', facebook: 'Facebook', github: 'GitHub' } as const;
+export type Service = keyof typeof SERVICES;
+type Providers = Record<Service, boolean> & { reset: boolean };
+
 const TOKEN_KEY = 'tariro.online.token';
 const SERVER_KEY = 'tariro.online.server';
 /** Where the page runs: served by a Tariro server ('here'), or the desktop or phone app ('app'). */
@@ -63,11 +68,15 @@ interface State {
   me: Me | null;
   token: string | null;
   /** The ways this server lets people sign in besides a username. */
-  providers: { google: boolean; github: boolean; reset: boolean };
-  /** A Google or GitHub sign-in the app is waiting on (in the system browser), if any. */
-  waiting: 'google' | 'github' | null;
+  providers: Providers;
+  /** A sign-in with one of those services the app is waiting on (in the system browser), if any. */
+  waiting: Service | null;
+  /** In a browser: has the first check for a signed-in session finished? */
+  checked: boolean;
+  /** In a browser: there is a session, but the server did not answer when asked whose it is. */
+  unanswered: boolean;
 }
-let state: State = { available: undefined, mode: null, server: '', reachable: undefined, me: null, token: null, providers: { google: false, github: false, reset: false }, waiting: null };
+let state: State = { available: undefined, mode: null, server: '', reachable: undefined, me: null, token: null, providers: { google: false, github: false, facebook: false, reset: false }, waiting: null, checked: false, unanswered: false };
 let pollTimer: ReturnType<typeof setTimeout> | undefined;
 const listeners = new Set<() => void>();
 const set = (s: Partial<State>) => {
@@ -161,6 +170,11 @@ function signedOut() {
   set({ me: null, token: null });
 }
 
+/** In a browser: let it load the app again next time (the server keeps the app for signed-in people). */
+const keepApp = async () => {
+  if (state.mode === 'here') await api('POST', '/api/app-session').catch(() => undefined);
+};
+
 export const online = {
   get: () => state,
   subscribe(fn: () => void) {
@@ -188,7 +202,7 @@ export const online = {
       return set({ available: false });
     }
     set({ available: true, mode: 'here', token: localStorage.getItem(TOKEN_KEY) });
-    // Back from Google or GitHub: a one-time code in the address, swapped once for the session.
+    // Back from a sign-in service: a one-time code in the address, swapped once for the session.
     const code = new URLSearchParams(location.search).get('signin');
     if (code) {
       const q = new URLSearchParams(location.search);
@@ -200,19 +214,20 @@ export const online = {
       );
     }
     void online.loadProviders();
-    if (state.token) await online.refresh().catch(() => undefined);
+    if (state.token) await online.retry();
+    set({ checked: true });
   },
   async loadProviders(): Promise<void> {
-    const p = await api<{ google: boolean; github: boolean; reset: boolean }>('GET', '/api/auth/providers').catch(() => null);
-    if (p) set({ providers: { google: !!p.google, github: !!p.github, reset: !!p.reset } });
+    const p = await api<Providers>('GET', '/api/auth/providers').catch(() => null);
+    if (p) set({ providers: { google: !!p.google, github: !!p.github, facebook: !!p.facebook, reset: !!p.reset } });
   },
   /**
-   * Sign in with Google or GitHub. In a browser the page goes there and comes back. The desktop and
+   * Sign in with Google, Facebook or GitHub. In a browser the page goes there and comes back. The desktop and
    * phone apps open the system browser and wait for the server to have the session for their flow id.
    */
-  async signInWith(provider: 'google' | 'github'): Promise<void> {
+  async signInWith(provider: Service): Promise<void> {
     if (state.mode === 'here') {
-      location.assign(`/api/auth/${provider}/start?return=${encodeURIComponent('/app/')}`);
+      location.assign(`/api/auth/${provider}/start?return=${encodeURIComponent(location.pathname.startsWith('/app/') ? `/app/${location.search}` : '/app/')}`);
       return;
     }
     if (!state.server) throw new OnlineError(0, 'Give the address of your Tariro server first.');
@@ -280,6 +295,13 @@ export const online = {
     set({ server });
     if (!(await online.check())) throw new OnlineError(0, `${server} did not answer as a Tariro Online server. Check the address and that this device is on the network.`);
   },
+  /** Ask again whose session this is (a 401 has already signed out). */
+  async retry(): Promise<void> {
+    await online.refresh().then(
+      () => set({ unanswered: false }),
+      () => set({ unanswered: !!state.token }),
+    );
+  },
   async refresh(): Promise<Me | null> {
     if (!state.token) return null;
     const me = await api<Me>('GET', '/api/whoami');
@@ -290,13 +312,22 @@ export const online = {
     const s = await api<{ token: string }>('POST', '/api/sessions', { name, password });
     localStorage.setItem(TOKEN_KEY, s.token);
     set({ token: s.token });
+    await keepApp();
     return (await online.refresh())!;
   },
   async signUp(body: Record<string, unknown>): Promise<Me> {
     const s = await api<{ token: string; me: Me }>('POST', '/api/signup', body);
     localStorage.setItem(TOKEN_KEY, s.token);
-    set({ token: s.token, me: s.me });
+    set({ token: s.token });
+    await keepApp();
+    set({ me: s.me });
     return s.me;
+  },
+  /** Delete the account for good, once its password (or a recent sign-in) proves whose it is. */
+  async deleteAccount(password: string): Promise<void> {
+    await api('POST', '/api/account/delete', { password });
+    localStorage.removeItem(ONLINE_IDS);
+    signedOut();
   },
   async signOut(): Promise<void> {
     await api('DELETE', '/api/sessions').catch(() => undefined);

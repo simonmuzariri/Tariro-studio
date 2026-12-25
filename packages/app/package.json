@@ -33,6 +33,7 @@
     "@capacitor/share": "8.0.3",
     "@fontsource-variable/jetbrains-mono": "5.3.0",
     "@fontsource-variable/nunito": "5.3.0",
+    "@fontsource-variable/space-grotesk": "5.3.1",
     "@playwright/test": "1.64.1",
     "@tariro-studio/core": "0.1.0",
     "@tariro-studio/extensions": "0.1.0",

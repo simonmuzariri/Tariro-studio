@@ -4,6 +4,7 @@
  */
 import type { Server } from 'node:http';
 import { askAgent, checkRequest, claudeFromEnv, type ClaudeClient } from './agent.js';
+import { deleteAccount, previewDeletion } from './deletion.js';
 import { Live } from './live.js';
 import { Online, PROJECT_MAX_BYTES, type Kind } from './online.js';
 import { authFromEnv, authRoutes, type AuthOptions } from './auth.js';
@@ -21,13 +22,15 @@ const str = (v: unknown, max = 200) => String(v ?? '').slice(0, max);
 export interface OnlineOptions {
   /** The Claude client for the code agent; by default, the SDK with ANTHROPIC_API_KEY (or why it is not set up). */
   claude?: () => Promise<ClaudeClient | string>;
-  /** Google and GitHub sign-in and reset emails; by default from the environment (auth.ts, mail.ts). */
+  /** Google, GitHub and Facebook sign-in and reset emails; by default from the environment (auth.ts, mail.ts). */
   auth?: AuthOptions;
 }
 
 export function onlineRoutes(online: Online, live: Live, opts: OnlineOptions = {}): Route[] {
   const claude = opts.claude ?? claudeFromEnv;
   let client: Promise<ClaudeClient | string> | undefined;
+  /** Wrong passwords given when deleting an account, by account, in the last 15 minutes. */
+  const wrong = new Map<number, number[]>();
   return [
     // ── who someone is
     [
@@ -50,6 +53,33 @@ export function onlineRoutes(online: Online, live: Live, opts: OnlineOptions = {
       },
     ],
     ['GET', /^\/api\/whoami$/, ({ me }) => [200, online.me(need(me))]],
+    ['GET', /^\/api\/account\/deletion$/, ({ me, token }) => [200, previewDeletion(online, need(me), token)]],
+    [
+      'POST',
+      /^\/api\/account\/delete$/,
+      async ({ me, token, body, setSession }) => {
+        const a = need(me);
+        const b = (await body()) as { password?: unknown };
+        const p = previewDeletion(online, a, token);
+        if (p.blocked) throw new StoreError(403, p.blocked);
+        if (p.proof === 'password') {
+          const recent = (wrong.get(a.id) ?? []).filter((t) => Date.now() - t < 15 * 60 * 1000);
+          if (recent.length >= 5) throw new StoreError(429, 'Too many tries. Wait 15 minutes, then try again.');
+          // Counted before the check, so tries sent together do not slip past the limit.
+          wrong.set(a.id, [...recent, Date.now()]);
+          // 403, not 401: the session is good, and a 401 would sign the person out.
+          if (!(await online.store.checkPassword(a, str(b.password, 300)))) throw new StoreError(403, 'That is not your password.');
+          wrong.delete(a.id);
+        } else if (!p.recent) throw new StoreError(403, 'Sign out and sign in again first, then delete your account within 15 minutes.');
+        // The password check took a moment: the account may have gone or changed meanwhile.
+        const still = online.store.session(token);
+        if (!still || still.id !== a.id) throw new StoreError(401, 'Sign in first.');
+        deleteAccount(online, still, 'by its owner');
+        live.recheck();
+        setSession(null);
+        return [200, { deleted: true }];
+      },
+    ],
     [
       'POST',
       /^\/api\/accounts\/([A-Za-z0-9_-]{3,32})\/display$/,
@@ -137,7 +167,12 @@ export function onlineRoutes(online: Online, live: Live, opts: OnlineOptions = {
       /^\/api\/classes\/(\d+)\/students\/([A-Za-z0-9_-]{3,32})$/,
       async ({ me, params, body }) => {
         const action = ((await body()) as { action?: unknown }).action;
-        if (action !== 'remove' && action !== 'suspend' && action !== 'unsuspend') throw new StoreError(400, 'Remove, suspend or unsuspend.');
+        if (action === 'delete') {
+          deleteAccount(online, online.studentToDelete(need(me), id(params[0]), params[1]!), 'by their teacher');
+          live.recheck();
+          return [200, { ok: true }];
+        }
+        if (action !== 'remove' && action !== 'suspend' && action !== 'unsuspend') throw new StoreError(400, 'Remove, suspend, unsuspend or delete.');
         online.memberAction(need(me), id(params[0]), params[1]!, action);
         return [200, { ok: true }];
       },
@@ -293,7 +328,7 @@ export function createTariroServer(opts: ServerOptions & OnlineOptions): { serve
   const online = new Online(opts.store);
   const live = new Live(online);
   const auth = opts.auth ?? { ...authFromEnv(), ...(mailerFromEnv() ? { mailer: mailerFromEnv()! } : {}) };
-  const server = createPartsServer({ ...opts, online: true, routes: [...onlineRoutes(online, live, opts), ...authRoutes(online, auth), ...(opts.routes ?? [])] });
+  const server = createPartsServer({ ...(auth.publicUrl ? { publicUrl: auth.publicUrl } : {}), ...opts, online: true, routes: [...onlineRoutes(online, live, opts), ...authRoutes(online, auth), ...(opts.routes ?? [])] });
   live.attach(server);
   server.on('close', () => live.close());
   return { server, online, live };

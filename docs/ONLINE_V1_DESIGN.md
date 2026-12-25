@@ -232,4 +232,5 @@ TARIRO_WEB_ROOT=packages/app/out/web node packages/server/dist/cli.js serve
 - **Claude SDK:** `@anthropic-ai/sdk` is not installed, because this machine installs offline. On the server that hosts Tariro Online, run `npm install @anthropic-ai/sdk -w @tariro-studio/server` and set `ANTHROPIC_API_KEY`. Until then the agent says it is not set up. The tests use a stand-in for Claude, so no real Claude call has been made yet.
 - **Hosting** (domain, HTTPS, where the database lives, backups) and a **TURN relay** for video across networks.
 - **Email and password reset by email:** not in v1. An admin resets passwords with `tariro-server set-password`.
+- **Deleting an account** (`packages/server/src/deletion.ts`): people do it themselves on the account page or under My projects; teachers do it for seats and children in their classes. For a request by email, `tariro-server delete-account NAME` lists what would go, and `tariro-server delete-account NAME yes` deletes it.
 - **Privacy notice and terms** for children's accounts, reviewed for each country where schools sign up, before real learners use it.

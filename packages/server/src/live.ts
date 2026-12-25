@@ -69,6 +69,15 @@ export class Live {
     this.wss.close();
   }
 
+  /** Someone's account or class is gone: whoever no longer belongs in a live lesson leaves it now. */
+  recheck(): void {
+    for (const r of this.rooms.values())
+      for (const p of r.peers) {
+        const still = this.online.store.session(p.token);
+        if (!still || this.online.inClass(r.classId, still) !== p.role) p.ws.close(4403, 'You are no longer in this class.');
+      }
+  }
+
   private room(classId: number): Room {
     let r = this.rooms.get(classId);
     if (!r) this.rooms.set(classId, (r = { classId, on: false, by: null, started: null, project: null, view: null, peers: new Set() }));

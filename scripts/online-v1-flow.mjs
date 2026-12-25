@@ -49,9 +49,10 @@ const T = await mk('teacher', { width: 1366, height: 768 });
 const S = await mk('student', { width: 1366, height: 768 });
 try {
   // Teacher signs up and creates a class.
+  // Nothing opens without signing in: the sign-in screen comes first.
   await T.goto(BASE + '/');
-  await T.click('[data-testid=start-blocks]');
-  await T.click('[data-testid=ol-open]');
+  await T.waitForSelector('[data-testid=signin-gate]');
+  if (await T.$('[data-testid=start-blocks]')) throw new Error('the app is there before signing in');
   await T.click('[data-testid=ol-mode-up]');
   await T.click('[data-testid=ol-kind-educator]');
   await T.fill('[data-testid=ol-name]', `teacher-${stamp}`);
@@ -60,6 +61,8 @@ try {
   await T.fill('[data-testid=ol-display]', 'Ms Moyo');
   await shot(T, '01-signup-educator');
   await T.click('[data-testid=ol-submit]');
+  await T.click('[data-testid=start-blocks]');
+  await T.click('[data-testid=ol-open]');
   await T.waitForSelector('[data-testid=ol-me]');
   await T.click('[data-testid=ol-tab-classes]');
   await T.fill('[data-testid=ol-new-class-name]', 'Form 2 Robotics');
@@ -169,11 +172,12 @@ try {
   // Phone size.
   const P = await mk('phone', { width: 390, height: 844 });
   await P.goto(BASE + '/');
-  await P.click('[data-testid=start-blocks]').catch(() => {});
-  await P.click('[data-testid=ol-open]');
   await P.fill('[data-testid=ol-name]', `teacher-${stamp}`);
   await P.fill('[data-testid=ol-password]', 'a-good-password');
+  await shot(P, '09-phone-signin');
   await P.click('[data-testid=ol-submit]');
+  await P.click('[data-testid=start-blocks]');
+  await P.click('[data-testid=ol-open]');
   await P.click('[data-testid=ol-tab-classes]');
   await P.click('[data-testid=ol-class-open]');
   await P.waitForSelector('[data-testid=ol-class-code]');

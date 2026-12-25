@@ -24,19 +24,11 @@ textarea.ol-input { height: auto; padding: 8px 10px; resize: vertical; width: 10
 .ol-select { height: 28px; font-size: var(--fs-sm); }
 .ol-input:focus, .ol-field input:focus { outline: 2px solid var(--brand); outline-offset: 1px; }
 .ol-check { display: flex; align-items: center; gap: var(--s2); }
-.ol-auth { display: flex; flex-direction: column; gap: var(--s3); width: min(440px, 100%); margin: var(--s2) auto; }
 .ol-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: var(--r-md); background: var(--surface-3); }
 .ol-seg button { all: unset; text-align: center; padding: 8px; border-radius: var(--r-sm); cursor: pointer; font-weight: 600; color: var(--text-2); }
 .ol-seg button.on { background: var(--surface-0); color: var(--text); box-shadow: var(--shadow-1, 0 1px 2px #0002); }
-.ol-kinds { border: 0; padding: 0; margin: 0; display: grid; gap: var(--s2); }
-.ol-kinds legend { font-weight: 600; margin-bottom: var(--s2); }
-.ol-kind { display: grid; grid-template-columns: auto 1fr; column-gap: var(--s2); padding: 10px 12px; border: 1.5px solid var(--border); border-radius: var(--r-md); cursor: pointer; }
-.ol-kind.on { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 6%, transparent); }
-.ol-kind input { grid-row: span 2; }
-.ol-kind small { color: var(--text-2); }
 .ol-field { display: flex; flex-direction: column; gap: 4px; font-weight: 600; }
 .ol-field small { color: var(--muted); font-weight: 500; }
-.ol-need { color: var(--warn, #b45309); font-size: var(--fs-sm); }
 .ol-code-card { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); padding: var(--s3) var(--s4); border-radius: var(--r-md); background: var(--surface-1); border: 1px solid var(--border); }
 .ol-code-card b { font-family: 'JetBrains Mono Variable', monospace; font-size: 26px; letter-spacing: 3px; margin-left: var(--s2); }
 .ol-code-card small { color: var(--muted); flex-basis: 100%; }
@@ -62,7 +54,7 @@ textarea.ol-input { height: auto; padding: 8px 10px; resize: vertical; width: 10
 .title-btn.ol-title-btn .ol-title-label { overflow: hidden; text-overflow: ellipsis; }
 .title-btn.ol-title-btn.ol-offline { cursor: default; opacity: 0.6; }
 .title-btn.ol-title-btn.ol-offline:hover { background: none; }
-.ol-panel .ol-body .ol-server-line { box-sizing: border-box; margin: 0 auto; width: min(440px, 100%); font-size: var(--fs-sm); color: var(--text-muted, var(--muted)); }
+
 
 /* The code agent */
 .agent-panel { position: fixed; z-index: 900; right: 12px; top: 96px; bottom: 12px; width: min(380px, calc(100vw - 24px)); display: flex; flex-direction: column; background: var(--surface-0); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-3); overflow: hidden; }
@@ -106,13 +98,7 @@ body:has(.live-view:not(.small)) .agent-panel { right: calc(min(440px, 100vw - 2
   .agent-panel, body:has(.live-view:not(.small)) .agent-panel { top: auto; height: 70dvh; right: 6px; left: 6px; width: auto; bottom: 6px; }
 }
 
-/* Google and GitHub sign-in, above the username form */
-.ol-providers { display: flex; flex-direction: column; gap: var(--s2); }
-.btn.ol-provider { justify-content: center; gap: 10px; font-weight: 600; }
-.ol-providers > small { text-align: center; }
-.ol-or { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: var(--fs-sm); }
-.ol-or::before, .ol-or::after { content: ''; flex: 1; height: 1px; background: var(--border-strong); }
-.link-btn.ol-forgot { align-self: flex-start; margin-top: -6px; font-size: var(--fs-sm); }
+/* Google, Facebook and GitHub sign-in, above the username form */
 .ol-muted { margin: 0; color: var(--text-muted, var(--muted)); font-size: var(--fs-sm); line-height: 1.5; }
 .ol-panel .link-btn { all: unset; color: var(--brand); font-weight: 600; cursor: pointer; }
 .ol-panel .link-btn:hover { text-decoration: underline; }
@@ -378,3 +364,11 @@ body:has(.live-view:not(.small)) .agent-panel { right: calc(min(440px, 100vw - 2
 .ol-compose .ol-input { flex: none; }
 .ol-compose .ol-select { height: var(--control-h); font-size: var(--fs-md); }
 .ol-page-title { font-size: 22px !important; }
+
+/* Deleting an account: a quiet way in, under the projects. */
+.ol-account-foot { margin: var(--s5) 0 0; }
+.ol-panel .ol-account-foot .link-btn { color: var(--text-2); font-size: var(--fs-sm); font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
+.ol-delete { max-width: 520px; display: grid; gap: var(--s4); justify-items: start; line-height: 1.5; overflow-wrap: anywhere; }
+.ol-delete h3, .ol-delete p, .ol-delete ul { margin: 0; }
+.ol-delete ul { padding-left: 20px; display: grid; gap: 6px; }
+.ol-delete .ol-field { width: min(320px, 100%); }

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { account, api, ApiError, EMAIL_RULE, NAME_RULE, navigate, onLinkClick, PASSWORD_MIN, useAccount, useCart, usePath, yearsSince } from './lib';
+import { account, api, ApiError, type Deletion, EMAIL_RULE, NAME_RULE, navigate, onLinkClick, PASSWORD_MIN, SERVICES, useAccount, useCart, usePath, yearsSince, type Service } from './lib';
 
 export function Link({ to, children, className, ...rest }: { to: string; children: ReactNode; className?: string } & Omit<React.AnchorHTMLAttributes<HTMLAnchorElement>, 'href'>) {
   return (
@@ -46,6 +46,7 @@ export const Icons = {
       <path d="M3 12h18M12 3c2.5 2.5 3.8 5.5 3.8 9s-1.3 6.5-3.8 9c-2.5-2.5-3.8-5.5-3.8-9S9.5 5.5 12 3Z" />
     </>,
   ),
+  Close: icon(<path d="M6 6l12 12M18 6 6 18" />),
   Check: icon(<path d="M5 12.5l4.5 4.5L19 7.5" />),
 };
 
@@ -83,7 +84,7 @@ export function Header() {
               {me.display}
             </Link>
           ) : (
-            <Link to="/account" className="cart-link hide-narrow" data-testid="site-signin-link">
+            <Link to="/signin" className="cart-link hide-narrow" data-testid="site-signin-link">
               Sign in
             </Link>
           )}
@@ -100,7 +101,7 @@ export function Header() {
           <Link to="/cart" className="cart-link" onClick={() => setOpen(false)}>
             Cart{items > 0 && <span className="count">{items}</span>}
           </Link>
-          <Link to="/account" className="cart-link" onClick={() => setOpen(false)}>
+          <Link to={me ? '/account' : '/signin'} className="cart-link" onClick={() => setOpen(false)}>
             {me ? me.display : 'Sign in'}
           </Link>
         </div>
@@ -120,6 +121,8 @@ export function Footer() {
           <Link to="/docs/troubleshooting">Troubleshooting</Link>
           <Link to="/shop">Shop</Link>
           <Link to="/download">Download</Link>
+          <Link to="/privacy">Privacy</Link>
+          <Link to="/terms">Terms</Link>
           <a href="/app/">Open Tariro Studio</a>
         </nav>
       </div>
@@ -129,9 +132,9 @@ export function Footer() {
 
 // ───────────────────────────── sign up and sign in
 
-type Errors = Partial<Record<'name' | 'password' | 'confirm' | 'dob' | 'classCode' | 'schoolName' | 'display' | 'email', string>>;
+type Errors = Partial<Record<'name' | 'password' | 'dob' | 'classCode' | 'schoolName' | 'display' | 'email', string>>;
 
-/** Google's and GitHub's own marks, as their sign-in button guidelines ask. */
+/** The sign-in services' own marks, as their sign-in button guidelines ask. */
 const GoogleMark = () => (
   <svg viewBox="0 0 48 48" width="20" height="20" aria-hidden="true">
     <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
@@ -149,30 +152,85 @@ const GitHubMark = () => (
   </svg>
 );
 
-/** "Continue with Google / GitHub", when this server has them set up. For 13 and over. */
+const FacebookMark = () => (
+  <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+    <circle cx="12" cy="12" r="12" fill="#0866FF" />
+    <path fill="#fff" d="M16.67 15.47 17.2 12h-3.33V9.75c0-.95.47-1.87 1.96-1.87h1.51V4.92s-1.37-.23-2.69-.23c-2.74 0-4.53 1.66-4.53 4.67V12H7.08v3.47h3.04v8.39a12.1 12.1 0 0 0 3.75 0v-8.39h2.8Z" />
+  </svg>
+);
+const MARKS: Record<Service, () => ReactNode> = { google: GoogleMark, facebook: FacebookMark, github: GitHubMark };
+
+/** Google, Facebook and GitHub side by side, for those this server has set up. For 13 and over. */
 function ProviderButtons({ returnTo = '/account' }: { returnTo?: string }) {
   const { providers } = useAccount();
-  if (!providers.google && !providers.github) return null;
-  const go = (p: 'google' | 'github') => `/api/auth/${p}/start?return=${encodeURIComponent(returnTo)}`;
+  const on = (Object.keys(SERVICES) as Service[]).filter((p) => providers[p]);
+  if (!on.length) return null;
+  const names = on.map((p) => SERVICES[p]).join(', ').replace(/, ([^,]*)$/, ' and $1');
   return (
     <div className="providers" data-testid="site-providers">
-      {providers.google && (
-        <a className="btn provider" href={go('google')} data-testid="site-google">
-          <GoogleMark />
-          Continue with Google
-        </a>
-      )}
-      {providers.github && (
-        <a className="btn provider" href={go('github')} data-testid="site-github">
-          <GitHubMark />
-          Continue with GitHub
-        </a>
-      )}
-      <p className="muted small">For 13 and over. Under 13? Use a username and your teacher’s class code below.</p>
-      <div className="or" aria-hidden="true">
-        <span>or</span>
+      <div className="provider-row">
+        {on.map((p) => {
+          const Mark = MARKS[p];
+          return (
+            <a key={p} className="btn provider" href={`/api/auth/${p}/start?return=${encodeURIComponent(returnTo)}`} aria-label={`Continue with ${SERVICES[p]}`} data-testid={`site-${p}`}>
+              <Mark />
+              {SERVICES[p]}
+            </a>
+          );
+        })}
       </div>
+      <p className="muted small">{names} {on.length > 1 ? 'are' : 'is'} for 13 and over</p>
     </div>
+  );
+}
+
+const KINDS = [
+  ['student', 'Student', 'Make projects, join classes and ask the code agent'],
+  ['educator', 'Educator', 'Run classes and live lessons, and see your students’ work'],
+  ['school', 'School', 'Bring your educators together, once Tariro has approved the school'],
+] as const;
+type AccountKind = (typeof KINDS)[number][0];
+
+/** Student, educator or school, with a line on what the chosen one is for. */
+function KindPicker({ kind, onPick, testid }: { kind: AccountKind; onPick: (k: AccountKind) => void; testid: string }) {
+  return (
+    <fieldset className="kinds">
+      <legend className="sr-only">I am a</legend>
+      <div className="kind-row">
+        {KINDS.map(([k, title]) => (
+          <label key={k} className="kind">
+            <input type="radio" name="kind" checked={kind === k} onChange={() => onPick(k)} data-testid={`${testid}-${k}`} />
+            {title}
+          </label>
+        ))}
+      </div>
+      <p className="muted small">{KINDS.find(([k]) => k === kind)![2]}</p>
+    </fieldset>
+  );
+}
+
+/** What someone agrees to by making an account. New tabs, so a half-filled form is not lost. */
+const Agree = () => (
+  <p className="muted small" data-testid="site-agree">
+    By creating an account you agree to the{' '}
+    <a href="/terms" target="_blank">
+      terms
+    </a>{' '}
+    and{' '}
+    <a href="/privacy" target="_blank">
+      privacy policy
+    </a>
+    . Under 18? Ask a parent or guardian first.
+  </p>
+);
+
+/** A form's title and the one line under it. */
+function Title({ children, sub }: { children: ReactNode; sub?: ReactNode }) {
+  return (
+    <header className="auth-head">
+      <h1>{children}</h1>
+      {sub && <p>{sub}</p>}
+    </header>
   );
 }
 
@@ -224,8 +282,7 @@ function ForgotForm({ onBack }: { onBack: () => void }) {
   };
   return (
     <form className="form" onSubmit={(e) => void submit(e)} noValidate data-testid="site-forgot-form">
-      <h2 className="form-title">Forgotten your password?</h2>
-      <p className="muted">Enter the email of your account and we send you a link to choose a new one. Accounts without an email: ask your teacher or the person who runs this server.</p>
+      <Title sub="We email you a link to choose a new one. No email on your account? Ask your teacher.">Forgotten your password?</Title>
       <label className="field">
         Email
         <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" maxLength={254} data-testid="site-forgot-email" />
@@ -241,22 +298,94 @@ function ForgotForm({ onBack }: { onBack: () => void }) {
   );
 }
 
-export function AccountForm({ initial = 'up' }: { initial?: 'in' | 'up' }) {
+/** Deleting an account: what goes, then the password. */
+function DeleteForm({ onBack, onDeleted }: { onBack: () => void; onDeleted: () => void }) {
+  const [what, setWhat] = useState<Deletion | null>(null);
+  const [password, setPassword] = useState('');
+  const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const fail = (e: unknown) => setNote({ text: e instanceof ApiError ? e.message : 'That did not work. Try again.', bad: true });
+  useEffect(() => void api<Deletion>('GET', '/api/account/deletion').then(setWhat, fail), []);
+  const stale = what?.proof === 'recent-sign-in' && !what.recent;
+  const submit = async (ev: React.FormEvent) => {
+    ev.preventDefault();
+    if (what?.proof === 'password' && !password) return setNote({ text: 'Enter your password.', bad: true });
+    setBusy(true);
+    try {
+      await account.remove(password);
+      onDeleted();
+    } catch (e) {
+      fail(e);
+      setBusy(false);
+    }
+  };
+  return (
+    <form className="form" onSubmit={(e) => void submit(e)} noValidate data-testid="site-delete-form">
+      <Title sub={what && !what.blocked ? 'This cannot be undone. Save copies of your projects first.' : undefined}>Delete your account</Title>
+      {what?.blocked && <p className="note">{what.blocked}</p>}
+      {what && !what.blocked && (
+        <>
+          <div className="gone" data-testid="site-delete-lines">
+            <b>This will be deleted</b>
+            <ul>
+              {what.lines.map((l) => (
+                <li key={l}>{l}</li>
+              ))}
+            </ul>
+            {what.kept.length > 0 && (
+              <>
+                <b>This stays, without your name</b>
+                <ul>
+                  {what.kept.map((l) => (
+                    <li key={l}>{l}</li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </div>
+          {what.proof === 'password' && (
+            <label className="field">
+              Your password
+              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" maxLength={200} data-testid="site-delete-password" />
+            </label>
+          )}
+          {stale && <p className="note">To show it is you, sign out and sign in again. Then come back here within 15 minutes.</p>}
+        </>
+      )}
+      <Note note={note} />
+      {what && !what.blocked && !stale && (
+        <button type="submit" className="btn primary" disabled={busy} data-testid="site-delete-submit">
+          {busy ? 'One moment…' : 'Delete my account'}
+        </button>
+      )}
+      <button type="button" className="link-btn" onClick={onBack} data-testid="site-delete-back">
+        {what?.blocked ? 'Back' : 'Keep my account'}
+      </button>
+    </form>
+  );
+}
+
+export function AccountForm({ initial = 'up', returnTo, classCode = '', onClassCode }: { initial?: 'in' | 'up'; returnTo?: string; classCode?: string; onClassCode?: (code: string) => void }) {
   const { online, checked, me, providers } = useAccount();
   const [mode, setMode] = useState<'in' | 'up' | 'forgot'>(initial);
-  const [kind, setKind] = useState<'student' | 'educator' | 'school'>('student');
-  const [f, setF] = useState({ name: '', password: '', confirm: '', dob: '', display: '', classCode: '', schoolName: '', email: '' });
+  const [deleting, setDeleting] = useState(false);
+  const [kind, setKind] = useState<AccountKind>('student');
+  const [f, setF] = useState({ name: '', password: '', dob: '', display: '', classCode, schoolName: '', email: '' });
   const { errors, setErrors, field, attrs } = useFields<keyof Errors>();
   const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [shown, setShown] = useState(false);
+  if (me && deleting)
+    return <DeleteForm onBack={() => setDeleting(false)} onDeleted={() => (setDeleting(false), setMode('in'), setNote({ text: 'Your account is deleted.' }))} />;
   if (me)
     return (
       <div className="form" data-testid="site-signed-in">
+        <Title>Your account</Title>
         <p className="note ok">
           Signed in as <b>{me.display}</b> ({me.name}), {me.seat ? 'a class seat' : `a${me.kind === 'educator' ? 'n' : ''} ${me.kind}`}.
         </p>
-        <p className="muted">Tariro Studio opens with this account: your projects online, your classes and the forum are under your name in its title bar.</p>
-        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+        <p className="muted">Your projects online, your classes and the forum are under your name in Tariro Studio’s title bar.</p>
+        <div className="form-actions">
           <a className="btn primary" href="/app/" data-testid="site-open-app-signed-in">
             Open Tariro Studio
           </a>
@@ -264,27 +393,35 @@ export function AccountForm({ initial = 'up' }: { initial?: 'in' | 'up' }) {
             Sign out
           </button>
         </div>
+        <button type="button" className="link-btn quiet" onClick={() => setDeleting(true)} data-testid="site-delete">
+          Delete my account
+        </button>
       </div>
     );
   if (checked && !online)
-    return <p className="note">Accounts are not available here. This copy of the site is not connected to a Tariro server. Tariro Studio itself works without an account.</p>;
+    return (
+      <div className="form">
+        <Title>Accounts are not available here</Title>
+        <p className="note">This copy of the site is not connected to a Tariro server. The installed Tariro Studio works without an account.</p>
+      </div>
+    );
   if (mode === 'forgot') return <ForgotForm onBack={() => (setMode('in'), setNote(null))} />;
   const age = f.dob && /^\d{4}-\d{2}-\d{2}$/.test(f.dob) ? yearsSince(f.dob) : null;
   const child = kind === 'student' && age !== null && age < 13;
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => {
     setF({ ...f, [k]: e.target.value });
+    if (k === 'classCode') onClassCode?.(e.target.value);
     if (errors[k as keyof Errors]) setErrors({ ...errors, [k]: undefined });
   };
   const validate = (): Errors => {
     const e: Errors = {};
     const name = f.name.trim();
-    if (!name) e.name = mode === 'in' ? 'Enter your username or email.' : 'Choose a username.';
+    if (!name) e.name = mode === 'in' ? 'Enter your email or username.' : 'Choose a username.';
     else if (mode === 'up' && !NAME_RULE.test(name)) e.name = 'Use 3 to 32 letters, digits, - or _. No spaces.';
     if (!f.password) e.password = 'Enter a password.';
     else if (mode === 'up' && f.password.length < PASSWORD_MIN) e.password = `Use at least ${PASSWORD_MIN} characters.`;
     else if (f.password.length > 200) e.password = 'Use 200 characters or fewer.';
     if (mode === 'in') return e;
-    if (f.confirm !== f.password) e.confirm = 'The two passwords are different.';
     if (f.email.trim() && !child && !EMAIL_RULE.test(f.email.trim().toLowerCase())) e.email = 'Check the email address.';
     if (kind === 'school') {
       if (!f.schoolName.trim()) e.schoolName = 'Enter the school’s name.';
@@ -328,93 +465,76 @@ export function AccountForm({ initial = 'up' }: { initial?: 'in' | 'up' }) {
       setBusy(false);
     }
   };
-  const switchTo = (m: 'in' | 'up') => (setMode(m), setErrors({}), setNote(null));
+  const switchTo = (m: 'in' | 'up') => (setMode(m), setErrors({}), setNote(null), setShown(false));
+  const up = mode === 'up';
   return (
-    <form className="form" onSubmit={(e) => void submit(e)} noValidate data-testid="site-account-form">
-      <div className="seg" role="tablist" aria-label="Sign up or sign in">
-        <button type="button" role="tab" aria-selected={mode === 'up'} onClick={() => switchTo('up')} data-testid="site-mode-up">
-          Sign up
-        </button>
-        <button type="button" role="tab" aria-selected={mode === 'in'} onClick={() => switchTo('in')} data-testid="site-mode-in">
-          Sign in
-        </button>
+    <form className={`form${up ? ' wide' : ''}`} onSubmit={(e) => void submit(e)} noValidate data-testid="site-account-form">
+      <Title sub={returnTo ? 'Tariro Studio online opens once you are signed in' : up ? 'For your projects, classes and live lessons' : 'Your projects and classes are where you left them'}>{up ? 'Create an account' : 'Sign in'}</Title>
+      {up && <KindPicker kind={kind} onPick={(k) => (setKind(k), setErrors({}))} testid="site-kind" />}
+      <div className="fields">
+        {field(
+          'name',
+          up ? 'Username' : 'Email or username',
+          <input value={f.name} onChange={set('name')} autoComplete="username" maxLength={up ? 32 : 254} {...attrs('name')} data-testid="site-name" />,
+          up ? 'Make one up, not your real name' : undefined,
+        )}
+        {up && kind !== 'school' && field('display', 'Display name (optional)', <input value={f.display} onChange={set('display')} maxLength={40} data-testid="site-display" />, 'What your class sees')}
+        {up && kind === 'school' && field('schoolName', 'School name', <input value={f.schoolName} onChange={set('schoolName')} maxLength={120} {...attrs('schoolName')} data-testid="site-schoolname" />)}
+        <div className="with-show">
+          {field(
+            'password',
+            'Password',
+            <input type={shown ? 'text' : 'password'} value={f.password} onChange={set('password')} autoComplete={up ? 'new-password' : 'current-password'} maxLength={200} {...attrs('password')} data-testid="site-password" />,
+            up ? `At least ${PASSWORD_MIN} characters` : 'Class seat? Use the login code from your teacher',
+          )}
+          <button type="button" className="link-btn show" onClick={() => setShown(!shown)} aria-pressed={shown} aria-label="Show password" data-testid="site-show-password">
+            {shown ? 'Hide' : 'Show'}
+          </button>
+        </div>
+        {up && kind !== 'school' && field('dob', 'Date of birth', <input type="date" value={f.dob} onChange={set('dob')} max={new Date().toISOString().slice(0, 10)} {...attrs('dob')} data-testid="site-dob" />, 'Only for the age rules')}
+        {up && !child && field('email', 'Email (optional)', <input type="email" value={f.email} onChange={set('email')} autoComplete="email" maxLength={254} {...attrs('email')} data-testid="site-email" />, providers.reset ? 'To sign in, and reset a lost password' : 'To sign in with, for 13 and over')}
+        {up &&
+          kind === 'student' &&
+          field(
+            'classCode',
+            child ? 'Class code' : 'Class code (optional)',
+            <input value={f.classCode} onChange={set('classCode')} maxLength={12} autoCapitalize="characters" className="code-input" {...attrs('classCode')} data-testid="site-classcode" />,
+            child ? 'Under 13, you join through your teacher’s class. No email needed' : 'If your teacher gave you one',
+          )}
       </div>
-      <ProviderButtons />
-      {mode === 'up' && (
-        <fieldset className="kinds">
-          <legend>I am</legend>
-          {(
-            [
-              ['student', 'A student', 'Projects, classes and the code agent'],
-              ['educator', 'An educator', 'Classes, live lessons, your students’ work'],
-              ['school', 'A school', 'Your educators together; approved by Tariro first'],
-            ] as const
-          ).map(([k, title, text]) => (
-            <label key={k} className="kind">
-              <input type="radio" name="kind" checked={kind === k} onChange={() => (setKind(k), setErrors({}))} data-testid={`site-kind-${k}`} />
-              <b>{title}</b>
-              <small>{text}</small>
-            </label>
-          ))}
-        </fieldset>
-      )}
-      {field(
-        'name',
-        mode === 'in' ? 'Username or email' : 'Username',
-        <input value={f.name} onChange={set('name')} autoComplete={mode === 'in' ? 'username' : 'username'} maxLength={mode === 'in' ? 254 : 32} {...attrs('name')} data-testid="site-name" />,
-        mode === 'up' ? 'Make one up: not your real name.' : undefined,
-      )}
-      {field(
-        'password',
-        'Password',
-        <input type="password" value={f.password} onChange={set('password')} autoComplete={mode === 'in' ? 'current-password' : 'new-password'} maxLength={200} {...attrs('password')} data-testid="site-password" />,
-        mode === 'up' ? `At least ${PASSWORD_MIN} characters.` : 'A class seat: the login code from your teacher.',
-      )}
-      {mode === 'in' && (
+      {!up && (
         <button type="button" className="link-btn forgot" onClick={() => (setMode('forgot'), setNote(null))} data-testid="site-forgot">
           Forgotten your password?
         </button>
       )}
-      {mode === 'up' && field('confirm', 'Password again', <input type="password" value={f.confirm} onChange={set('confirm')} autoComplete="new-password" maxLength={200} {...attrs('confirm')} data-testid="site-confirm" />)}
-      {mode === 'up' && kind !== 'school' && field('dob', 'Date of birth', <input type="date" value={f.dob} onChange={set('dob')} max={new Date().toISOString().slice(0, 10)} {...attrs('dob')} data-testid="site-dob" />, 'Only used to apply the right rules. Never shown to anyone.')}
-      {mode === 'up' &&
-        !child &&
-        field(
-          'email',
-          'Email (optional, 13 and over)',
-          <input type="email" value={f.email} onChange={set('email')} autoComplete="email" maxLength={254} {...attrs('email')} data-testid="site-email" />,
-          providers.reset ? 'Sign in with it instead of your username, and reset a forgotten password by email.' : 'Sign in with it instead of your username.',
-        )}
-      {mode === 'up' && kind === 'student' &&
-        field(
-          'classCode',
-          child ? 'Class code (needed under 13)' : 'Class code (optional)',
-          <input value={f.classCode} onChange={set('classCode')} maxLength={12} autoCapitalize="characters" {...attrs('classCode')} data-testid="site-classcode" />,
-          child ? 'Students under 13 join through their teacher’s class.' : 'If your teacher gave you one, you join their class straight away.',
-        )}
-      {mode === 'up' && kind === 'school' && field('schoolName', 'School name', <input value={f.schoolName} onChange={set('schoolName')} maxLength={120} {...attrs('schoolName')} data-testid="site-schoolname" />, 'Tariro checks schools before they can act as one.')}
-      {mode === 'up' && kind !== 'school' && field('display', 'Display name (optional)', <input value={f.display} onChange={set('display')} maxLength={40} data-testid="site-display" />, 'What your class sees. Leave it empty to use your username.')}
       <Note note={note} />
+      {up && <Agree />}
       <button type="submit" className="btn primary" disabled={busy || !checked} data-testid="site-account-submit">
-        {busy ? 'One moment…' : mode === 'in' ? 'Sign in' : 'Create account'}
+        {busy ? 'One moment…' : up ? 'Create account' : 'Sign in'}
       </button>
-      {mode === 'up' && child && <p className="muted" style={{ fontSize: 14 }}>No email is asked for under 13. A lost password is reset by your teacher.</p>}
+      <ProviderButtons {...(returnTo ? { returnTo } : {})} />
+      <p className="auth-switch">
+        {up ? 'Have an account?' : 'New to Tariro?'}{' '}
+        <button type="button" className="link-btn" onClick={() => switchTo(up ? 'in' : 'up')} data-testid={up ? 'site-mode-in' : 'site-mode-up'}>
+          {up ? 'Sign in' : 'Create an account'}
+        </button>
+      </p>
     </form>
   );
 }
 
-/** After Google or GitHub: the few things Tariro needs to finish the account (13 and over). */
+/** After a sign-in service: the few things Tariro needs to finish the account (13 and over). */
 export function FinishForm({ finish }: { finish: string }) {
-  const [info, setInfo] = useState<{ provider: 'google' | 'github'; email: string | null; name: string; app: boolean } | null>(null);
+  const [info, setInfo] = useState<{ provider: Service; email: string | null; name: string; app: boolean } | null>(null);
   const [gone, setGone] = useState<string | null>(null);
-  const [kind, setKind] = useState<'student' | 'educator' | 'school'>('student');
+  const [kind, setKind] = useState<AccountKind>('student');
   const [f, setF] = useState({ name: '', dob: '', display: '', schoolName: '' });
   const { setErrors, field, attrs } = useFields<'name' | 'dob' | 'schoolName' | 'display'>();
   const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null);
   const [done, setDone] = useState<'app' | 'site' | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    api<{ provider: 'google' | 'github'; email: string | null; name: string; app: boolean }>('GET', `/api/auth/finish/${encodeURIComponent(finish)}`).then(
+    api<{ provider: Service; email: string | null; name: string; app: boolean }>('GET', `/api/auth/finish/${encodeURIComponent(finish)}`).then(
       (i) => (setInfo(i), setF((v) => ({ ...v, name: i.name }))),
       (e: Error) => setGone(e.message),
     );
@@ -427,7 +547,7 @@ export function FinishForm({ finish }: { finish: string }) {
         <p className="note ok">Your account is ready. Go back to Tariro Studio: it carries on with your account. You can close this tab.</p>
       </div>
     );
-  const who = info.provider === 'google' ? 'Google' : 'GitHub';
+  const who = SERVICES[info.provider];
   const age = f.dob && /^\d{4}-\d{2}-\d{2}$/.test(f.dob) ? yearsSince(f.dob) : null;
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   const submit = async (ev: React.FormEvent) => {
@@ -466,30 +586,14 @@ export function FinishForm({ finish }: { finish: string }) {
   };
   return (
     <form className="form" onSubmit={(e) => void submit(e)} noValidate data-testid="site-finish-form">
-      <h2 className="form-title">Finish your account</h2>
-      <p className="muted">
-        {who} says you are {info.email ?? 'signed in'}. Tariro needs a username and, for its age rules, your date of birth. Next time, the {who} button signs you straight in.
-      </p>
-      <fieldset className="kinds">
-        <legend>I am</legend>
-        {(
-          [
-            ['student', 'A student'],
-            ['educator', 'An educator'],
-            ['school', 'A school'],
-          ] as const
-        ).map(([k, title]) => (
-          <label key={k} className="kind">
-            <input type="radio" name="kind" checked={kind === k} onChange={() => setKind(k)} data-testid={`site-finish-kind-${k}`} />
-            <b>{title}</b>
-          </label>
-        ))}
-      </fieldset>
+      <Title sub={`${who} says you are ${info.email ?? 'signed in'}. Next time, its button signs you straight in.`}>Finish your account</Title>
+      <KindPicker kind={kind} onPick={setKind} testid="site-finish-kind" />
       {field('name', 'Username', <input value={f.name} onChange={set('name')} maxLength={32} {...attrs('name')} data-testid="site-finish-name" />, 'What others see on the forum. Not your real name.')}
       {kind !== 'school' && field('dob', 'Date of birth', <input type="date" value={f.dob} onChange={set('dob')} max={new Date().toISOString().slice(0, 10)} {...attrs('dob')} data-testid="site-finish-dob" />, 'Only used to apply the right rules. Never shown to anyone.')}
       {kind === 'school' && field('schoolName', 'School name', <input value={f.schoolName} onChange={set('schoolName')} maxLength={120} {...attrs('schoolName')} data-testid="site-finish-schoolname" />)}
       {kind !== 'school' && field('display', 'Display name (optional)', <input value={f.display} onChange={set('display')} maxLength={40} data-testid="site-finish-display" />)}
       <Note note={note} />
+      <Agree />
       <button type="submit" className="btn primary" disabled={busy} data-testid="site-finish-submit">
         {busy ? 'One moment…' : 'Create account'}
       </button>
@@ -523,7 +627,7 @@ export function ResetForm({ token }: { token: string }) {
   };
   return (
     <form className="form" onSubmit={(e) => void submit(e)} noValidate data-testid="site-reset-form">
-      <h2 className="form-title">Choose a new password</h2>
+      <Title>Choose a new password</Title>
       {field('password', 'New password', <input type="password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} autoComplete="new-password" maxLength={200} {...attrs('password')} data-testid="site-reset-password" />, `At least ${PASSWORD_MIN} characters.`)}
       {field('confirm', 'New password again', <input type="password" value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} autoComplete="new-password" maxLength={200} {...attrs('confirm')} data-testid="site-reset-confirm" />)}
       <Note note={note} />

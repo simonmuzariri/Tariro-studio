@@ -3,6 +3,7 @@ import { Account } from './pages/Account';
 import { Docs } from './pages/Docs';
 import { Download } from './pages/Download';
 import { Home } from './pages/Home';
+import { Legal } from './pages/Legal';
 import { CartPage, Checkout, ProductPage, Shop } from './pages/Shop';
 import { usePath, useTitle } from './lib';
 import { Footer, Header, Link } from './ui';
@@ -28,12 +29,17 @@ function Page({ path }: { path: string }) {
   if (path === '/cart') return <CartPage />;
   if (path === '/checkout') return <Checkout />;
   if (path === '/download' || path === '/downloads') return <Download />;
-  if (path === '/account' || path === '/signin' || path === '/signup') return <Account />;
+  if (path === '/privacy' || path === '/terms') return <Legal key={path} page={path === '/privacy' ? 'privacy' : 'terms'} />;
+  if (isAccount(path)) return <Account />;
   return <NotFound />;
 }
 
+/** The sign-up and sign-in page is a screen of its own, with its own way back to the site. */
+const isAccount = (path: string) => path === '/account' || path === '/signin' || path === '/signup';
+
 export function App() {
   const path = usePath();
+  const bare = isAccount(path);
   // Arriving at /#features or /#account scrolls there once the page is drawn.
   useEffect(() => {
     if (location.hash) requestAnimationFrame(() => document.getElementById(location.hash.slice(1))?.scrollIntoView());
@@ -43,11 +49,11 @@ export function App() {
       <a href="#content" className="sr-only">
         Skip to the content
       </a>
-      <Header />
+      {!bare && <Header />}
       <div id="content">
         <Page path={path} />
       </div>
-      <Footer />
+      {!bare && <Footer />}
     </>
   );
 }

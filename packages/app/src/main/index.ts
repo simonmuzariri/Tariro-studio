@@ -687,9 +687,9 @@ function createMainWindow(): BrowserWindow {
   });
   win.webContents.setWindowOpenHandler(({ url }) => {
     // https links; and the Tariro Online server the learner chose, which may be plain http on a school
-    // network (its Google or GitHub sign-in starts there).
+    // network (its Google or GitHub sign-in starts there, and its terms and privacy policy are there).
     const online = onlineOrigin();
-    if (url.startsWith('https://') || (online && url.startsWith(`${online}/api/auth/`))) void shell.openExternal(url);
+    if (url.startsWith('https://') || (online && (url.startsWith(`${online}/api/auth/`) || url === `${online}/terms` || url === `${online}/privacy`))) void shell.openExternal(url);
     return { action: 'deny' };
   });
 
