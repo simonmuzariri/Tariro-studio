@@ -30,7 +30,9 @@ TARIRO_PARTS_DATA=/opt/tariro-data node packages/server/dist/cli.js add-account 
 ## The PCB Designer's part libraries (once)
 
 PCB projects online work without them, but only the starter parts can be placed. To add every symbol and footprint
-(about 450 MB on disk), after a deploy that has the script:
+(about 450 MB on disk), open the repository on GitHub: **Actions → Install part libraries → Run workflow**
+(`.github/workflows/pcb-libraries.yml`). It needs 2 GB free, restarts Tariro and says whether the libraries are in use.
+Or by hand on the server:
 
 ```bash
 bash /opt/tariro-studio/deploy/pcb-libraries.sh /opt/tariro-data/pcb-libraries

@@ -1,0 +1,55 @@
+# Actions → Install part libraries → Run workflow. Puts the PCB Designer's part libraries on the server
+# (deploy/pcb-libraries.sh) and restarts Tariro. Needed once; it never runs by itself.
+name: Install part libraries
+
+on:
+  workflow_dispatch:
+
+# Never at the same time as a deploy.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Configure SSH key
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.SERVER_SSH_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H ${{ secrets.SERVER_HOST }} >> ~/.ssh/known_hosts
+
+      - name: Install the libraries and restart Tariro
+        run: |
+          ssh -i ~/.ssh/deploy_key -o ServerAliveInterval=30 ${{ secrets.SERVER_USER }}@${{ secrets.SERVER_HOST }} 'bash -s' << 'EOF'
+            set -euo pipefail
+            free="$(df -Pm /opt/tariro-data | awk 'NR == 2 { print $4 }')"
+            echo "Free space: $free MB"
+            if [ "$free" -lt 2000 ]; then
+              echo 'The server needs 2000 MB free for this. Nothing was changed.'
+              exit 1
+            fi
+            # (Its input is closed, so that it cannot read the rest of these lines.)
+            bash /opt/tariro-studio/deploy/pcb-libraries.sh /opt/tariro-data/pcb-libraries < /dev/null
+            pm2 restart tariro-server < /dev/null
+            up=''
+            for i in $(seq 1 30); do
+              if curl -fs http://127.0.0.1:8787/api/health; then up=yes; break; fi
+              sleep 1
+            done
+            echo
+            # What the server said as it started: which libraries it found.
+            said="$(pm2 logs tariro-server --lines 100 --nostream < /dev/null 2>&1 | grep -F 'Tariro server on' | tail -1 || true)"
+            echo "$said"
+            [ -n "$up" ] || { echo 'Tariro did not start again.'; exit 1; }
+            case "$said" in
+              *'component libraries from'*) echo 'Done: the part libraries are in use.' ;;
+              *) echo 'The libraries are on the server, but Tariro did not find them.'; exit 1 ;;
+            esac
+          EOF
