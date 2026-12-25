@@ -1,0 +1,112 @@
+/* Signing in: the website's card, in the app. The browser shows it over everything until someone is
+   signed in (.ol-gate); the desktop and phone apps show it when Tariro Online is opened. */
+@font-face { font-family: 'Tariro Sign-in'; font-weight: 300 700; font-display: swap; src: url('@fontsource-variable/space-grotesk/files/space-grotesk-latin-wght-normal.woff2?inline') format('woff2'); }
+
+.ol-gate { position: fixed; inset: 0; z-index: 10002; overflow-y: auto; display: grid; place-items: center; align-content: center; gap: 12px; padding: 24px; background: #cfd4dd; color: var(--text); }
+:root[data-theme='dark'] .ol-gate { background: var(--bg); }
+
+.si-card { --si-font: 'Tariro Sign-in', var(--font-ui); --si-line: rgb(20 26 40 / 0.12);
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); width: min(1200px, 100%); min-height: min(800px, 100dvh - 48px); padding: 12px; border-radius: 32px; background: #f1f3f6; color: var(--text); box-shadow: 0 24px 64px rgb(17 19 24 / 0.16); }
+:root[data-theme='dark'] .si-card { --si-line: rgb(241 243 247 / 0.14); background: var(--surface-1); }
+.modal-backdrop > .si-card { width: min(1080px, calc(100vw - 24px)); min-height: 0; height: min(800px, calc(100dvh - 24px)); grid-template-rows: minmax(0, 1fr); animation: pop-in var(--t-med); }
+.modal-backdrop > .si-card .si-side { overflow-y: auto; }
+
+.si-side { position: relative; display: flex; flex-direction: column; padding: 80px 28px 12px; }
+.si-logo { position: absolute; z-index: 2; top: 16px; left: 16px; display: grid; place-items: center; height: 40px; padding: 0 16px; border-radius: 20px; background: #0f1115; }
+.si-logo img { display: block; }
+.si-close { all: unset; box-sizing: border-box; position: absolute; z-index: 2; top: 28px; right: 28px; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--surface-0); color: var(--text); cursor: pointer; transition: background-color 150ms ease; }
+.si-close:hover { background: var(--surface-3); }
+.si-close:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.si-body { flex: 1; display: grid; align-content: center; }
+.si-wait { margin: 0; text-align: center; color: var(--text-2); font-size: 15px; }
+.si-foot { margin: 0; padding-top: 24px; text-align: center; font-size: 14px; color: var(--text-2); overflow-wrap: anywhere; }
+.btn.si-retry { height: 44px; border-radius: 22px; }
+
+.ol-auth { display: grid; gap: 16px; width: min(360px, 100%); margin: 0 auto; }
+.ol-auth.wide { width: min(480px, 100%); }
+.ol-auth .pc-note { border-radius: 16px; padding: 12px 16px; font-size: 14px; }
+.si-head { margin-bottom: 8px; text-align: center; }
+.si-head h1 { margin: 0; font: 500 32px/1.15 var(--si-font); letter-spacing: -0.025em; }
+.si-head p { margin: 8px 0 0; color: var(--text-2); font-size: 15px; line-height: 1.5; text-wrap: balance; }
+.si-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+.si-kinds { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.si-kinds > small, .ol-providers > small { text-align: center; font-size: 13px; line-height: 1.5; color: var(--text-2); }
+.si-kind-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: 22px; background: var(--surface-3); box-shadow: inset 0 0 0 100px rgb(20 26 40 / 0.03); }
+.si-kind { position: relative; display: grid; place-items: center; height: 36px; border-radius: 18px; font: 500 15px var(--si-font); color: var(--text-2); cursor: pointer; transition: background-color 150ms ease, color 150ms ease; }
+.si-kind:hover { color: var(--text); }
+.si-kind input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.si-kind:has(input:checked) { background: var(--surface-0); color: var(--text); box-shadow: 0 0 0 1px var(--si-line); }
+.si-kind:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+.si-fields { display: grid; gap: 16px; }
+.wide .si-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; align-items: start; }
+.si-card .ol-field { gap: 6px; font-size: 14px; line-height: 22px; }
+.si-card .ol-field input { width: 100%; height: 44px; padding: 0 20px; border: 0; border-radius: 22px; box-shadow: 0 0 0 1px var(--si-line); font-size: 16px; font-weight: 400; }
+.si-card .ol-field input:focus { outline: 2px solid var(--text); outline-offset: -1px; }
+.si-card .ol-field small { padding-left: 4px; color: var(--text-2); font-size: 13px; line-height: 1.4; }
+.si-card .ol-field .si-code { font-family: var(--font-mono); text-transform: uppercase; }
+.si-password { position: relative; }
+.si-card .link-btn { all: unset; cursor: pointer; font-weight: 600; color: var(--brand-text); }
+.si-card .link-btn:hover { text-decoration: underline; }
+.si-card .link-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+.si-card .link-btn.si-show { position: absolute; top: 0; right: 4px; font-size: 13px; line-height: 22px; color: var(--text-2); }
+.si-card .link-btn.ol-forgot { justify-self: start; margin-top: -4px; padding-left: 4px; font-size: 14px; color: var(--text-2); }
+.ol-auth > .btn.primary, .ol-auth .ol-row .btn { height: 48px; border-radius: 24px; font: 500 16px var(--si-font); }
+.ol-auth .ol-row .btn { flex: 1; }
+.ol-providers { display: grid; gap: 8px; }
+.ol-providers > p { margin: 0; text-align: center; line-height: 1.5; }
+.ol-providers > .btn { height: 44px; border-radius: 22px; }
+.si-provider-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+.btn.ol-provider { height: 44px; padding: 0 8px; border-radius: 22px; background: transparent; box-shadow: inset 0 0 0 1px var(--border-strong); font: 500 14px var(--si-font); }
+.btn.ol-provider:hover:not(:disabled) { background: var(--surface-0); }
+.btn.ol-provider svg { flex: none; }
+.si-switch { margin: 0; text-align: center; font-size: 15px; color: var(--text-2); }
+
+.si-art { position: relative; overflow: hidden; border-radius: 20px; background: #d9d8cf; }
+.si-art > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 84% 50%; }
+.si-float { position: absolute; left: 24px; border-radius: 16px; background: #fff; color: #0f1115; box-shadow: 0 12px 32px rgb(17 19 24 / 0.18); animation: si-in 480ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.si-class { top: 24px; display: grid; gap: 10px; padding: 14px 16px 16px; }
+.si-class b { font: 500 14px/1.3 var(--si-font); }
+.si-keys { display: flex; gap: 4px; }
+.si-keys kbd { display: grid; place-items: center; width: 22px; height: 28px; border-radius: 6px; background: #f3f4f6; box-shadow: inset 0 0 0 1px rgb(15 17 21 / 0.18), inset 0 -3px 0 rgb(15 17 21 / 0.1); font: 600 13px/1 var(--font-mono); }
+.si-keys kbd.empty { background: transparent; box-shadow: inset 0 0 0 1px rgb(15 17 21 / 0.18); }
+.si-blocks { bottom: 24px; display: grid; justify-items: start; padding: 16px; animation-delay: 90ms; }
+.si-blk { position: relative; display: flex; align-items: center; gap: 6px; height: 38px; padding: 0 12px; border-radius: 4px; color: #fff; font-weight: 700; font-size: 14px; white-space: nowrap; }
+.si-blk i { display: grid; place-items: center; min-width: 30px; height: 24px; padding: 0 8px; border-radius: 12px; background: #fff; color: #4b5160; font-style: normal; }
+.si-blk.hat { background: #c88500; border-radius: 16px 4px 0 0; }
+.si-blk.servo { background: #b5432e; border-radius: 0 4px 4px 0; }
+.si-blk.wait { background: #d2661b; border-radius: 0 4px 4px 4px; }
+.si-blk + .si-blk::before { content: ''; position: absolute; top: 0; left: 14px; width: 18px; height: 5px; border-radius: 0 0 5px 5px; }
+.si-blk.servo::before { background: #c88500; }
+.si-blk.wait::before { background: #b5432e; }
+@keyframes si-in { from { opacity: 0; transform: translateY(8px); } }
+
+/* One column: the workbench is a strip above the form, behind the logo and the way out. */
+@media (max-width: 900px) {
+  .ol-gate { display: flex; flex-direction: column; align-items: stretch; padding: var(--sat, 0px) 0 var(--sab, 0px); background: #f1f3f6; }
+  :root[data-theme='dark'] .ol-gate { background: var(--surface-1); }
+  .btn.si-retry { flex: none; margin: 12px 12px 0; }
+  .si-card { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+  .ol-gate > .si-card { flex: 1 0 auto; border-radius: 0; box-shadow: none; }
+  .modal-backdrop > .si-card { width: min(560px, calc(100vw - 24px)); height: auto; max-height: calc(100dvh - 24px); grid-template-rows: auto auto; overflow-y: auto; }
+  .modal-backdrop > .si-card .si-side { overflow: visible; }
+  .si-art { order: -1; height: 144px; }
+  .si-art > img { object-position: 50% 30%; }
+  .si-float { display: none; }
+  .si-side { position: static; padding: 28px 12px 16px; }
+  .si-logo { top: 28px; left: 28px; }
+  .si-body { align-content: start; }
+}
+@media (min-width: 561px) and (max-width: 900px) and (min-height: 1000px) {
+  .ol-gate .si-art { height: 340px; }
+}
+@media (max-width: 560px) {
+  .wide .si-fields { grid-template-columns: minmax(0, 1fr); }
+  .btn.ol-provider { gap: 6px; font-size: 13px; }
+  .modal-backdrop > .si-card { width: 100%; height: 100%; max-height: none; grid-template-rows: auto 1fr; border-radius: 0; }
+}
+/* Too narrow for three names in a row: the marks alone. The buttons keep their names for screen readers. */
+@media (max-width: 350px) {
+  .btn.ol-provider { gap: 0; font-size: 0; }
+}

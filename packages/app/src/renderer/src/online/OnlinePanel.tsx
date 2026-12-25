@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { decodeProject, encodeProject, type Project } from '@tariro-studio/core';
 import { ArrowLeft, Bot, CloudOff, CloudUser, Copy, FolderOpen, GraduationCap, Plus, RotateCw, Save, Trash2, X } from '../ui/icons';
-import { api, linkClassCode, online, onlineIds, SERVICES, useOnline, when, type ClassSummary, type Me, type ProjectSummary, type Service } from './api';
+import { api, linkClassCode, online, onlineIds, useOnline, when, type ClassSummary, type Me, type ProjectSummary } from './api';
 import { lesson } from './lesson';
 import { Avatar, Keycaps } from './people';
+import { Note, ServerStep, SignInCard, useNote } from './SignIn';
 import './online.css';
 
 interface Props {
@@ -13,29 +14,6 @@ interface Props {
   onClose: () => void;
 }
 type View = { tab: 'projects' | 'classes' | 'forum' | 'school' | 'moderation' } | { tab: 'class'; id: number } | { tab: 'topic'; id: number } | { tab: 'category'; id: string };
-
-/** A line saying what happened, or what went wrong. */
-function useNote() {
-  const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null);
-  const run = useCallback(async (fn: () => Promise<unknown>, done?: string) => {
-    try {
-      await fn();
-      if (done) setNote({ text: done });
-      return true;
-    } catch (e) {
-      setNote({ text: e instanceof Error ? e.message : String(e), bad: true });
-      return false;
-    }
-  }, []);
-  return { note, setNote, run };
-}
-function Note({ note }: { note: { text: string; bad?: boolean } | null }) {
-  return note ? (
-    <p className={`pc-note${note.bad ? ' bad' : ''}`} role="status" data-testid="ol-note">
-      {note.text}
-    </p>
-  ) : null;
-}
 
 export function OnlinePanel({ project, onOpen, onClose }: Props) {
   const { me, mode, server, reachable } = useOnline();
@@ -47,15 +25,40 @@ export function OnlinePanel({ project, onOpen, onClose }: Props) {
     window.addEventListener('keydown', esc);
     return () => window.removeEventListener('keydown', esc);
   }, [onClose]);
-  const tabs: Array<[View['tab'], string]> = me
-    ? [
-        ['projects', 'My projects'],
-        ['classes', 'Classes'],
-        ['forum', 'Forum'],
-        ...(me.school?.status === 'owner' ? [['school', 'School'] as [View['tab'], string]] : []),
-        ...(me.role !== 'member' ? [['moderation', 'Moderation'] as [View['tab'], string]] : []),
-      ]
-    : [];
+  // Until someone is signed in, the panel is the sign-in card.
+  if (!me)
+    return (
+      <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+        <SignInCard
+          onClose={onClose}
+          foot={
+            mode === 'app' && !needServer && reachable !== undefined ? (
+              <p className="si-foot" data-testid="ol-server-line">
+                Server: {server.replace(/^https?:\/\//, '')}{' '}
+                <button type="button" className="link-btn" onClick={() => setChanging(true)} data-testid="ol-change-server">
+                  Change
+                </button>
+              </p>
+            ) : undefined
+          }
+        >
+          {needServer ? (
+            <ServerStep onStart={() => setChanging(true)} onDone={() => setChanging(false)} />
+          ) : mode === 'app' && reachable === undefined ? (
+            <p className="si-wait" data-testid="ol-connecting">
+              Connecting to {server}…
+            </p>
+          ) : undefined}
+        </SignInCard>
+      </div>
+    );
+  const tabs: Array<[View['tab'], string]> = [
+    ['projects', 'My projects'],
+    ['classes', 'Classes'],
+    ['forum', 'Forum'],
+    ...(me.school?.status === 'owner' ? [['school', 'School'] as [View['tab'], string]] : []),
+    ...(me.role !== 'member' ? [['moderation', 'Moderation'] as [View['tab'], string]] : []),
+  ];
   const top = view.tab === 'class' ? 'classes' : view.tab === 'topic' || view.tab === 'category' ? 'forum' : view.tab;
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -64,27 +67,23 @@ export function OnlinePanel({ project, onOpen, onClose }: Props) {
           <h2>
             <CloudUser className="icon" aria-hidden="true" /> Tariro Online
           </h2>
-          {me && (
-            <nav className="ol-tabs" aria-label="Tariro Online">
-              {tabs.map(([t, label]) => (
-                <button key={t} type="button" className={`ol-tab${top === t ? ' on' : ''}`} onClick={() => setView({ tab: t } as View)} data-testid={`ol-tab-${t}`}>
-                  {label}
-                </button>
-              ))}
-            </nav>
-          )}
-          {me && (
-            <span className="ol-me" data-testid="ol-me">
-              <Avatar name={me.name} display={me.display} size={28} />
-              <span className="ol-me-name">
-                {me.display}
-                <small>{me.seat ? 'Class seat' : me.kind[0]!.toUpperCase() + me.kind.slice(1)}</small>
-              </span>
-              <button type="button" className="btn small ghost" onClick={() => void online.signOut()} data-testid="ol-signout">
-                Sign out
+          <nav className="ol-tabs" aria-label="Tariro Online">
+            {tabs.map(([t, label]) => (
+              <button key={t} type="button" className={`ol-tab${top === t ? ' on' : ''}`} onClick={() => setView({ tab: t } as View)} data-testid={`ol-tab-${t}`}>
+                {label}
               </button>
+            ))}
+          </nav>
+          <span className="ol-me" data-testid="ol-me">
+            <Avatar name={me.name} display={me.display} size={28} />
+            <span className="ol-me-name">
+              {me.display}
+              <small>{me.seat ? 'Class seat' : me.kind[0]!.toUpperCase() + me.kind.slice(1)}</small>
             </span>
-          )}
+            <button type="button" className="btn small ghost" onClick={() => void online.signOut()} data-testid="ol-signout">
+              Sign out
+            </button>
+          </span>
           <button type="button" className="btn ghost icon-only" onClick={onClose} aria-label="Close" data-testid="ol-close">
             <X className="icon" />
           </button>
@@ -96,18 +95,6 @@ export function OnlinePanel({ project, onOpen, onClose }: Props) {
             <p className="ol-empty" data-testid="ol-connecting">
               Connecting to {server}…
             </p>
-          ) : !me ? (
-            <>
-              <Auth />
-              {mode === 'app' && (
-                <p className="ol-server-line" data-testid="ol-server-line">
-                  Server: {server.replace(/^https?:\/\//, '')}{' '}
-                  <button type="button" className="link-btn" onClick={() => setChanging(true)} data-testid="ol-change-server">
-                    Change
-                  </button>
-                </p>
-              )}
-            </>
           ) : view.tab === 'projects' ? (
             <Projects me={me} project={project} onOpen={onOpen} />
           ) : view.tab === 'classes' ? (
@@ -128,280 +115,6 @@ export function OnlinePanel({ project, onOpen, onClose }: Props) {
         </div>
       </section>
     </div>
-  );
-}
-
-// ───────────────────────────── the server (desktop and phone apps)
-
-/** Which Tariro server to use: asked once in the desktop and phone apps, kept on this device. */
-function ServerStep({ onStart, onDone }: { onStart: () => void; onDone: () => void }) {
-  const { server, reachable } = useOnline();
-  const [address, setAddress] = useState(server.replace(/^https:\/\//, ''));
-  const [busy, setBusy] = useState(false);
-  const [tried, setTried] = useState(false);
-  const { note, setNote, run } = useNote();
-  // Opened with a saved server that does not answer (before the learner tries an address here).
-  useEffect(() => {
-    if (!tried && server && reachable === false) setNote({ text: `${server} cannot be reached. Check that this device is on the network, or change the address.`, bad: true });
-  }, [tried, server, reachable, setNote]);
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    setTried(true);
-    setBusy(true);
-    // Stay on this form while the address is checked, so what went wrong is shown here.
-    onStart();
-    void run(() => online.setServer(address)).then((ok) => {
-      setBusy(false);
-      if (ok) onDone();
-    });
-  };
-  return (
-    <form className="ol-auth" onSubmit={submit} data-testid="ol-server">
-      <h3>Connect to Tariro Online</h3>
-      <p className="ol-muted">Sign in to keep your projects online, join your class and its live lessons, and use the forum. Your teacher or school gives you the server’s address. Tariro Studio works without it.</p>
-      <label className="ol-field">
-        <span>Server address</span>
-        <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="tariro.example.org or http://192.168.1.20:8787" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} required maxLength={200} data-testid="ol-server-address" />
-      </label>
-      <Note note={note} />
-      <div className="ol-row">
-        <button type="submit" className="btn primary" disabled={busy} data-testid="ol-server-connect">
-          {busy ? 'Connecting…' : 'Connect'}
-        </button>
-        {server && reachable === false && (
-          <button type="button" className="btn" onClick={() => void online.check()} data-testid="ol-server-retry">
-            Try again
-          </button>
-        )}
-      </div>
-    </form>
-  );
-}
-
-// ───────────────────────────── signing in and up
-
-/** The sign-in services' own marks, as their sign-in button guidelines ask. */
-const GoogleMark = () => (
-  <svg viewBox="0 0 48 48" width="18" height="18" aria-hidden="true">
-    <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
-    <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
-    <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
-    <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
-  </svg>
-);
-const GitHubMark = () => (
-  <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true">
-    <path
-      fill="currentColor"
-      d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"
-    />
-  </svg>
-);
-
-const FacebookMark = () => (
-  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-    <circle cx="12" cy="12" r="12" fill="#0866FF" />
-    <path fill="#fff" d="M16.67 15.47 17.2 12h-3.33V9.75c0-.95.47-1.87 1.96-1.87h1.51V4.92s-1.37-.23-2.69-.23c-2.74 0-4.53 1.66-4.53 4.67V12H7.08v3.47h3.04v8.39a12.1 12.1 0 0 0 3.75 0v-8.39h2.8Z" />
-  </svg>
-);
-const MARKS: Record<Service, () => ReactNode> = { google: GoogleMark, facebook: FacebookMark, github: GitHubMark };
-
-/** "Continue with Google / Facebook / GitHub", for those the server has set up (13 and over). */
-function ProviderButtons() {
-  const { providers, waiting } = useOnline();
-  const { note, run } = useNote();
-  const on = (Object.keys(SERVICES) as Service[]).filter((p) => providers[p]);
-  if (!on.length) return null;
-  if (waiting)
-    return (
-      <div className="ol-providers" data-testid="ol-waiting">
-        <p className="ol-muted">Finish signing in with {SERVICES[waiting]} in your browser. Tariro Studio carries on by itself when you are done.</p>
-        <button type="button" className="btn" onClick={() => online.cancelWaiting()} data-testid="ol-waiting-cancel">
-          Cancel
-        </button>
-      </div>
-    );
-  return (
-    <div className="ol-providers">
-      {on.map((p) => {
-        const Mark = MARKS[p];
-        return (
-          <button key={p} type="button" className="btn ol-provider" onClick={() => void run(() => online.signInWith(p))} data-testid={`ol-${p}`}>
-            <Mark />
-            Continue with {SERVICES[p]}
-          </button>
-        );
-      })}
-      <Note note={note} />
-      <small className="ol-muted">For 13 and over. Under 13: a username and your teacher’s class code.</small>
-      <div className="ol-or" aria-hidden="true">
-        <span>or with your email</span>
-      </div>
-    </div>
-  );
-}
-
-/** A forgotten password: a link by email, when the server can send one. */
-function Forgot({ onBack }: { onBack: () => void }) {
-  const { providers } = useOnline();
-  const [email, setEmail] = useState('');
-  const { note, run } = useNote();
-  return (
-    <form
-      className="ol-auth"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void run(() => online.forgot(email.trim()), 'If an account uses that email, a link to choose a new password is on its way. It works for an hour.');
-      }}
-      data-testid="ol-forgot-form"
-    >
-      <h3>Forgotten your password?</h3>
-      {providers.reset ? (
-        <p className="ol-muted">Enter the email of your account. We send you a link to choose a new password.</p>
-      ) : (
-        <p className="ol-muted">This server cannot send emails. Ask your teacher or the person who runs it to reset your password.</p>
-      )}
-      {providers.reset && (
-        <label className="ol-field">
-          Email
-          <input value={email} onChange={(e) => setEmail(e.target.value)} type="email" autoComplete="email" required maxLength={254} data-testid="ol-forgot-email" />
-        </label>
-      )}
-      <Note note={note} />
-      <div className="ol-row">
-        {providers.reset && (
-          <button type="submit" className="btn primary" data-testid="ol-forgot-submit">
-            Send the link
-          </button>
-        )}
-        <button type="button" className="btn" onClick={onBack} data-testid="ol-forgot-back">
-          Back to sign in
-        </button>
-      </div>
-    </form>
-  );
-}
-
-/** Whole years since a date (to show the under-13 rule as the date is entered; the server decides). */
-function yearsSince(iso: string): number {
-  const d = new Date(iso);
-  const now = new Date();
-  let y = now.getFullYear() - d.getFullYear();
-  if (now.getMonth() < d.getMonth() || (now.getMonth() === d.getMonth() && now.getDate() < d.getDate())) y--;
-  return y;
-}
-
-export function Auth() {
-  const [mode, setMode] = useState<'in' | 'up'>(linkClassCode ? 'up' : 'in');
-  const [kind, setKind] = useState<'student' | 'educator' | 'school'>('student');
-  const [f, setF] = useState({ name: '', password: '', dob: '', display: '', classCode: linkClassCode, schoolName: '', email: '' });
-  const [forgot, setForgot] = useState(false);
-  const { note, run } = useNote();
-  const field = (k: keyof typeof f) => ({ value: f[k], onChange: (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value }) });
-  const age = f.dob ? yearsSince(f.dob) : null;
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    void run(() =>
-      mode === 'in'
-        ? online.signIn(f.name.trim(), f.password)
-        : online.signUp({
-            kind,
-            name: f.name.trim(),
-            password: f.password,
-            ...(kind !== 'school' ? { dob: f.dob } : { schoolName: f.schoolName }),
-            ...(f.display ? { display: f.display } : {}),
-            ...(f.classCode ? { classCode: f.classCode } : {}),
-            ...(f.email.trim() && !(age !== null && age < 13 && kind === 'student') ? { email: f.email.trim() } : {}),
-          }),
-    );
-  };
-  if (forgot) return <Forgot onBack={() => setForgot(false)} />;
-  return (
-    <form className="ol-auth" onSubmit={submit} data-testid="ol-auth">
-      <div className="ol-seg" role="tablist">
-        <button type="button" role="tab" aria-selected={mode === 'in'} className={mode === 'in' ? 'on' : ''} onClick={() => setMode('in')} data-testid="ol-mode-in">
-          Sign in
-        </button>
-        <button type="button" role="tab" aria-selected={mode === 'up'} className={mode === 'up' ? 'on' : ''} onClick={() => setMode('up')} data-testid="ol-mode-up">
-          Sign up
-        </button>
-      </div>
-      <ProviderButtons />
-      {mode === 'up' && (
-        <fieldset className="ol-kinds">
-          <legend>I am</legend>
-          {(
-            [
-              ['student', 'A student', 'Make projects, join classes, ask the code agent.'],
-              ['educator', 'An educator', 'Run classes, teach live, see your students’ work.'],
-              ['school', 'A school', 'Bring your educators together. Approved by Tariro first.'],
-            ] as const
-          ).map(([k, title, text]) => (
-            <label key={k} className={`ol-kind${kind === k ? ' on' : ''}`}>
-              <input type="radio" name="kind" checked={kind === k} onChange={() => setKind(k)} data-testid={`ol-kind-${k}`} />
-              <b>{title}</b>
-              <small>{text}</small>
-            </label>
-          ))}
-        </fieldset>
-      )}
-      {mode === 'in' ? (
-        <label className="ol-field">
-          Email or username
-          <input {...field('name')} autoComplete="username" required maxLength={254} data-testid="ol-name" />
-        </label>
-      ) : (
-        <label className="ol-field">
-          Username
-          <input {...field('name')} autoComplete="username" required minLength={3} maxLength={32} pattern="[A-Za-z0-9_\-]+" data-testid="ol-name" />
-          <small>Letters, digits, - and _. Use a made-up name, not your real one.</small>
-        </label>
-      )}
-      <label className="ol-field">
-        Password {mode === 'in' && <small>(a class seat: the login code from your teacher)</small>}
-        <input {...field('password')} type="password" autoComplete={mode === 'in' ? 'current-password' : 'new-password'} required minLength={mode === 'in' ? 1 : 10} data-testid="ol-password" />
-      </label>
-      {mode === 'in' && (
-        <button type="button" className="link-btn ol-forgot" onClick={() => setForgot(true)} data-testid="ol-forgot">
-          Forgotten your password?
-        </button>
-      )}
-      {mode === 'up' && !(kind === 'student' && age !== null && age < 13) && (
-        <label className="ol-field">
-          Email <small>(optional, 13 and over: sign in with it, and reset a forgotten password)</small>
-          <input {...field('email')} type="email" autoComplete="email" maxLength={254} data-testid="ol-email" />
-        </label>
-      )}
-      {mode === 'up' && kind !== 'school' && (
-        <label className="ol-field">
-          Date of birth
-          <input {...field('dob')} type="date" required max={new Date().toISOString().slice(0, 10)} data-testid="ol-dob" />
-          <small>Used only to work out which rules apply to you. Never shown to anyone.</small>
-        </label>
-      )}
-      {mode === 'up' && kind === 'student' && (
-        <label className="ol-field">
-          Class code {age !== null && age < 13 ? <b className="ol-need">needed: under 13s join through a class</b> : <small>(if your teacher gave you one)</small>}
-          <input {...field('classCode')} maxLength={12} autoCapitalize="characters" required={age !== null && age < 13} data-testid="ol-classcode" />
-        </label>
-      )}
-      {mode === 'up' && kind === 'school' && (
-        <label className="ol-field">
-          School name
-          <input {...field('schoolName')} required maxLength={120} data-testid="ol-schoolname" />
-        </label>
-      )}
-      {mode === 'up' && kind !== 'school' && (
-        <label className="ol-field">
-          Display name <small>(what your class sees; optional)</small>
-          <input {...field('display')} maxLength={40} data-testid="ol-display" />
-        </label>
-      )}
-      <Note note={note} />
-      <button type="submit" className="btn primary" data-testid="ol-submit">
-        {mode === 'in' ? 'Sign in' : 'Create account'}
-      </button>
-    </form>
   );
 }
 

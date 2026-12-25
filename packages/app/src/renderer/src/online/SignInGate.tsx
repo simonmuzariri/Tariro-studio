@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { online, useOnline } from './api';
-import { Auth } from './OnlinePanel';
+import { SignInCard } from './SignIn';
 
 /**
  * In a browser, Tariro Studio is only for people who are signed in to the Tariro server the page came
@@ -29,16 +29,12 @@ export function SignInGate({ children }: { children: ReactNode }) {
       )}
       {locked && checked && (
         <div className="ol-gate" role="dialog" aria-modal="true" aria-labelledby="ol-gate-title" data-testid="signin-gate">
-          <main>
-            <h1 id="ol-gate-title">Sign in to {opened ? 'carry on' : 'open Tariro Studio'}</h1>
-            {opened && <p className="ol-muted">The project you had open is still here.</p>}
-            {unanswered && (
-              <button type="button" className="btn" onClick={() => void online.retry()} data-testid="signin-retry">
-                Tariro Online could not be reached. Try again
-              </button>
-            )}
-            <Auth />
-          </main>
+          {unanswered && (
+            <button type="button" className="btn si-retry" onClick={() => void online.retry()} data-testid="signin-retry">
+              Tariro Online could not be reached. Try again
+            </button>
+          )}
+          <SignInCard sub={opened ? 'The project you had open is still here' : 'Tariro Studio opens once you are signed in'} />
         </div>
       )}
     </>
