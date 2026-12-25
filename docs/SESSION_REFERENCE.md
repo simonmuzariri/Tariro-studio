@@ -895,3 +895,25 @@ EasyEDA. Tariro's own code; nothing of EasyEDA's (code, icons, name, parts) is u
 - **Credit for the libraries:** on the website's terms page, "Our work belongs to us". The app itself still names no KiCad.
 - **Next, stage 2:** the engine on the server (zone filling, Gerbers, 3D, full checks). It needs the server's
   processors, memory and disk first.
+
+## 22. The PCB Designer fills the window, with parts that look real (25 December 2026)
+
+What the user asked for: the whole screen for the drawing, menus that fold away, easier searching and dragging of
+parts, and parts that look as real as the workbench's. How it is built: "The window" and "Pictures of parts" in
+`docs/PCB_DESIGNER.md`.
+
+- **The window:** the designer covers the app (under the title bar on the desktop). One header row holds the project,
+  its tabs and where it is saved. Folding: `[` the side panel, `]` the details, `Ctrl+\` everything but the drawing.
+  With nothing open it always starts on Projects. A tool's options and tip float over the drawing.
+- **Parts panel:** one picker for the schematic and the board (`PartsPanel.tsx`): 59 common parts on shelves with
+  pictures, "Used lately", then the libraries. Click then place, or drag onto the drawing. A searches; Enter takes the
+  first match. A part placed on the board only has no net: the panel says so.
+- **Real / Layers:** the board is drawn as it will look (mask, gold pads, print, the parts from above with shadows).
+  Routing, vias, zones and the back layer switch to layer colours by themselves.
+- **Starter boards** leave room for a display's whole module, not only its header.
+- **Schematics keep the standard symbols;** the real pictures are in the Parts panel and the details.
+- **Slow computers:** pictures are made in a worker. Without a graphics chip the longest pause on opening a board fell from
+  9 seconds to about 1.
+- **Checked:** every unit suite, typecheck, the browser walk-through, the PCB screens at nine sizes
+  (`responsive-sweep.mjs`), light and dark. The desktop "template project…" test (section 19) was not run again.
+  `npx eslint .` reports the one older error. Not tried on a real phone.

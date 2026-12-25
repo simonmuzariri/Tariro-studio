@@ -75,6 +75,8 @@ in the page. The engine on Omorfo's server is stage 2 (not built). See "The PCB 
 | Item | Status |
 |---|---|
 | Select, move, drag, rotate, mirror, delete, copy, paste, undo, redo, zoom, pan | **Built** |
+| Drag a part from the Parts panel onto the sheet or the board | **Built** |
+| Realistic parts: pictures in the lists, and a Real view of the board | **Built** (schematics keep standard symbols) |
 | Wires, junctions, buses, bus entries, no-connects, net, global and hierarchical labels, power and ground | **Built** |
 | Text, lines | **Built** |
 | Rectangles and circles | **Partial**: shown and moved; no tool to draw them |

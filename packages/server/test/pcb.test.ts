@@ -132,7 +132,9 @@ describe('PCB projects online', () => {
 
 describe('parts online', () => {
   it('the libraries are searched and read, by exact library names only', async () => {
-    expect((await call('GET', '/library?kind=symbol&q=gates%20bits')).data['entries']).toEqual([{ lib: 'Bits', name: 'Gate2', description: 'Two gates' }]);
+    expect((await call('GET', '/library?kind=symbol&q=two%20bits')).data['entries']).toEqual([{ lib: 'Bits', name: 'Gate2', description: 'Two gates' }]);
+    // A plural finds its singular too.
+    expect(((await call('GET', '/library?kind=symbol&q=gates%20bits')).data['entries'] as unknown as Array<{ name: string }>).map((e) => e.name)).toContain('Gate2');
     expect((await call('GET', '/library/symbol?library=Bits&name=Gate2')).data.text).toMatch(/symbol "Gate2"/);
     expect((await call('GET', '/library/footprint?library=Bits&name=Pad')).data.text).toMatch(/footprint "Pad"/);
     expect((await call('GET', '/library/footprint?library=Bits&name=..%2F..%2Fsymbols%2FBits')).status).toBe(404);

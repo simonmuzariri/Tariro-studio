@@ -83,6 +83,24 @@ are Tariro's own code, so they run in the page; the server only keeps files and 
 * **Checked against KiCad (December 2026):** the netlist is the same as `kicad-cli`'s on 32 demo designs, and
   the quick ERC's errors (pin not connected, pin not driven, power not driven, pin conflicts) are equal on 7.
 
+## The window
+
+`PcbDesigner.tsx` is the shell: header, rail, side panel (Projects, Parts, History) and the open view. The two editors
+get `DrawingPanels` (`placing.ts`): the part to place, whether their details show, and a `DropTarget` they register so
+a part dragged from the panel follows the pointer over the canvas (`begin`, `over`, `drop`, `cancel`). Dragging uses
+pointer events, so it works by touch. Under 1100 px the side panel lies over the work, and hides while a part is dragged.
+A fitted drawing is fitted again when a panel folds; any other view keeps its middle.
+
+## Pictures of parts
+
+- `core/src/pcb/part-look.ts` works out what a footprint and value look like (body, pins, markings, resistor bands).
+- `partBodies.ts` builds that in 3D, with the workbench's own models for the resistor, LEDs, light sensor, buzzer and
+  OLED. `partStudio.ts` photographs it: at an angle for lists, from straight above and to scale for the board.
+- The studio runs in a worker (`partStudio.worker.ts`), so the page never waits. Without a graphics chip it makes
+  smaller pictures and skips reflections (preparing them alone took 10 seconds). Without 3D there are outlines.
+- The common parts' pictures ship in `assets/pcb/parts`. After changing a body, run
+  `node scripts/pcb-part-pictures.mjs` against the web dev server (`ONLY=led,buzzer` for a few).
+
 ## Finding KiCad
 
 `findKicad()` (in `kicad.ts`) tries, in order: `TARIRO_KICAD_CLI`; on Windows

@@ -1,6 +1,6 @@
 /** Small pieces the PCB Designer's views share: notes, a busy line, the IPC error check. */
 import { createContext, useContext, type ReactNode } from 'react';
-import { CircleAlert, CircleCheck, Info, LoaderCircle, TriangleAlert } from '../ui/icons';
+import { PanelLeftOpen, CircleAlert, CircleCheck, Info, LoaderCircle, TriangleAlert } from '../ui/icons';
 
 /** Where the projects are: `online` in the person's account (no PCB engine, but drawing, libraries and quick checks), else on this computer. */
 export const PcbHost = createContext<{ online: boolean }>({ online: false });
@@ -42,5 +42,14 @@ export function Note({ kind, children }: { kind: 'error' | 'warn' | 'info' | 'ok
       <I className="icon sm" aria-hidden="true" />
       <div>{children}</div>
     </div>
+  );
+}
+
+/** Folds the details beside a drawing away, and back. */
+export function DetailsButton({ open, onDetails, testid }: { open: boolean; onDetails(on: boolean): void; testid: string }) {
+  return (
+    <button type="button" className={`btn small icon-only sch-details-btn${open ? ' on' : ''}`} onClick={() => onDetails(!open)} aria-pressed={open} aria-label={open ? 'Fold the details away' : 'Show the details'} data-tip={open ? 'Fold the details away' : 'Show the details'} data-keys="]" data-testid={testid}>
+      <PanelLeftOpen className="icon sm" />
+    </button>
   );
 }

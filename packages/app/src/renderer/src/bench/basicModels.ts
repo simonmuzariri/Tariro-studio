@@ -78,7 +78,7 @@ export function loadBasic(url: string, group: THREE.Group, top: number, ready: (
 /** A resistor's colour bands painted round its body: the model's u runs along the body from leg 1. */
 const BAND_U = [0.27, 0.4, 0.53, 0.75];
 export function resistorBandTexture(bands: number[]): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
+  const c = (typeof document === 'undefined' ? new OffscreenCanvas(1, 1) : document.createElement('canvas')) as HTMLCanvasElement;
   c.width = 512;
   c.height = 64;
   const g = c.getContext('2d')!;

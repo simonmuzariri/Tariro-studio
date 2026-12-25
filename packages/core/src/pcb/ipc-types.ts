@@ -89,7 +89,13 @@ export const NetlistSchema = z.object({
 });
 export const ReviewFindingSchema = z.object({ severity: z.enum(['error', 'warning', 'info']), rule: z.string(), message: z.string(), refs: z.array(z.string()) });
 
-export const LibraryEntrySchema = z.object({ lib: z.string(), name: z.string(), description: z.string() });
+export const LibraryEntrySchema = z.object({
+  lib: z.string(),
+  name: z.string(),
+  description: z.string(),
+  /** The footprint a symbol names as its own, if it does. */
+  footprint: z.string().optional(),
+});
 export type LibraryEntry = z.infer<typeof LibraryEntrySchema>;
 
 export const PcbSnapshotSchema = z.object({ at: z.string(), files: z.array(z.string()) });

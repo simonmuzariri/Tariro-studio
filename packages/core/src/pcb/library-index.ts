@@ -5,6 +5,7 @@
  */
 import type { LibraryEntry } from './ipc-types.js';
 import { footprintFromFile, symbolFromLibrary, type KicadLibraries } from './kicad-writer.js';
+import { matchScore, searchWords } from './part-search.js';
 import type { SExpr } from './sexpr.js';
 
 /** One folder of library files. Names are relative to it; a missing file or folder reads as undefined or []. */
@@ -19,8 +20,10 @@ export interface LibraryFolder {
 const KEEP_CHARS = 24 * 1024 * 1024;
 const FOOTPRINT_MAX = 4 * 1024 * 1024;
 export const LIBRARY_RESULTS = 300;
-/** A symbol's first line, or its description, in a library file as the engine writes them. */
-const INDEX_LINE = /^(?:\t| {2})\(symbol "((?:[^"\\]|\\.)+)"|^(?:\t\t| {4})\(property "(?:ki_d|D)escription" "((?:[^"\\]|\\.)*)"/gm;
+/** A symbol's first line, or its description, footprint or keywords, in a library file as the engine writes them. */
+const INDEX_LINE = /^(?:\t| {2})\(symbol "((?:[^"\\]|\\.)+)"|^(?:\t\t| {4})\(property "(ki_description|Description|Footprint|ki_keywords)" "((?:[^"\\]|\\.)*)"/gm;
+/** A symbol as the search knows it: what is shown, and the words its library files it under. */
+type IndexedSymbol = LibraryEntry & { keywords?: string };
 
 /** One symbol's own text in a library file, without reading the rest of it. Undefined: not laid out as expected. */
 function symbolSlice(text: string, name: string): string | undefined {
@@ -35,8 +38,8 @@ function symbolSlice(text: string, name: string): string | undefined {
 }
 
 export class LibraryIndex implements KicadLibraries {
-  private symbolIndex: LibraryEntry[] | undefined;
-  private symbolIndexing: Promise<LibraryEntry[]> | undefined;
+  private symbolIndex: IndexedSymbol[] | undefined;
+  private symbolIndexing: Promise<IndexedSymbol[]> | undefined;
   private footprintIndex: LibraryEntry[] | undefined;
   private readonly kept = new Map<string, string>();
 
@@ -68,20 +71,25 @@ export class LibraryIndex implements KicadLibraries {
   }
 
   /** Every symbol's name and description. The first call reads all the libraries, one file at a time. */
-  allSymbols(): Promise<LibraryEntry[]> {
+  allSymbols(): Promise<IndexedSymbol[]> {
     if (this.symbolIndex) return Promise.resolve(this.symbolIndex);
     this.symbolIndexing ??= (async () => {
-      const out: LibraryEntry[] = [];
+      const out: IndexedSymbol[] = [];
       for (const lib of this.symbolLibraries()) {
         const text = await this.symbols!.readLater(`${lib}.kicad_sym`).catch(() => undefined);
         if (text === undefined) continue;
-        const found: LibraryEntry[] = [];
+        const found: IndexedSymbol[] = [];
         for (const m of text.matchAll(INDEX_LINE)) {
           if (m[1] !== undefined) found.push({ lib, name: m[1], description: '' });
-          else if (found.length && !found[found.length - 1]!.description) found[found.length - 1]!.description = m[2]!;
+          else if (found.length && m[3]) {
+            const last = found[found.length - 1]!;
+            if (m[2] === 'Footprint') last.footprint ??= m[3];
+            else if (m[2] === 'ki_keywords') last.keywords ??= m[3];
+            else if (!last.description) last.description = m[3];
+          }
         }
         // Copied: a piece of a string keeps the whole library's text in memory.
-        out.push(...(JSON.parse(JSON.stringify(found)) as LibraryEntry[]));
+        out.push(...(JSON.parse(JSON.stringify(found)) as IndexedSymbol[]));
       }
       this.symbolIndex = out;
       return out;
@@ -99,21 +107,23 @@ export class LibraryIndex implements KicadLibraries {
     return names(this.footprintFolders!.list(`${lib}.pretty`), '.kicad_mod').map((name) => ({ lib, name, description: '' }));
   }
 
-  /** What the library search shows: a library's parts, or every part with all the words asked for. */
+  /** What the library search shows: a library's parts, or every part with all the words asked for, the closest first. */
   async search(kind: 'symbol' | 'footprint', library: string, query: string): Promise<{ libraries: string[]; entries: LibraryEntry[]; truncated: boolean }> {
-    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const words = searchWords(query);
     const libraries = kind === 'symbol' ? this.symbolLibraries() : this.footprintLibraries();
-    let entries: LibraryEntry[] = [];
+    let entries: IndexedSymbol[] = [];
     if (library || words.length) {
       if (kind === 'symbol') entries = (await this.allSymbols()).filter((e) => !library || e.lib === library);
       else entries = library ? this.footprints(library) : this.allFootprints();
     }
     if (words.length)
-      entries = entries.filter((e) => {
-        const text = `${e.lib}:${e.name} ${e.description}`.toLowerCase();
-        return words.every((w) => text.includes(w));
-      });
-    return { libraries, entries: entries.slice(0, LIBRARY_RESULTS), truncated: entries.length > LIBRARY_RESULTS };
+      entries = entries
+        .map((e) => ({ e, score: matchScore(words, e.name, `${e.lib}:${e.name} ${e.description} ${e.keywords ?? ''}`) }))
+        .filter((x) => x.score > 0)
+        .sort((a, b) => b.score - a.score)
+        .map((x) => x.e);
+    const shown = entries.slice(0, LIBRARY_RESULTS).map(({ keywords: _, ...e }) => e);
+    return { libraries, entries: shown, truncated: entries.length > LIBRARY_RESULTS };
   }
 
   symbol(lib: string, name: string): SExpr[] | undefined {

@@ -13,9 +13,13 @@
  * what was drawn here, and the full PCB editor opens the same file unchanged.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { pcbLayout as B, type DesignRules, type LibraryEntry, type PcbProjectInfo, type SExpr } from '@tariro-studio/core';
-import { ArrowLeftRight, Copy, Eye, Lock, Maximize, Redo2, RotateCcw, Save, Search, Trash2, Undo2, Wand2, ZoomIn, ZoomOut } from '../ui/icons';
-import { Busy, Conflict, Note, isError, usePcbHost } from './ui';
+import { PCB_CATALOGUE, pcbLayout as B, type DesignRules, type PcbProjectInfo, type SExpr } from '@tariro-studio/core';
+import { ArrowLeftRight, Copy, Eye, Lock, Maximize, Redo2, RotateCcw, Save, Trash2, Undo2, Wand2, ZoomIn, ZoomOut } from '../ui/icons';
+import { Busy, Conflict, DetailsButton, Note, isError, usePcbHost } from './ui';
+import PartPicture from './PartPicture';
+import type { DrawingPanels, DropTarget, PlaceRequest } from './placing';
+import { bodyPictures } from './boardBodies';
+import ToolTip from './ToolTip';
 import { saveOnLeave, takeDraft, useAutosave } from './saving';
 import { drawBoard, hitTest, itemsInBox, layerColour, selectionBox, type Cam, type Overlay } from './boardDraw';
 import './schematic.css';
@@ -23,6 +27,17 @@ import './board.css';
 
 type Pt = B.Pt;
 type Tool = 'select' | 'route' | 'via' | 'footprint' | 'hole' | 'outline' | 'zone' | 'keepout' | 'line' | 'rect' | 'circle' | 'arc' | 'poly' | 'text' | 'dimension' | 'measure';
+/** What a click with the Place a part tool puts on the board. */
+interface Chosen {
+  libId: string;
+  def: SExpr[];
+  value: string;
+}
+/** Tools that work on the copper: the board shows its layers while one is in hand. */
+const COPPER_TOOLS: Tool[] = ['route', 'via', 'zone', 'keepout'];
+const LOOK = 'tariro.pcb.look';
+/** Room at the top of the canvas for the tool's options. */
+const TOP = 40;
 type RouteMode = 'walkaround' | 'highlight' | 'free';
 type Panel = 'props' | 'layers' | 'nets' | 'checks' | 'board';
 
@@ -39,7 +54,7 @@ const TOOL_GROUPS: ToolDef[][] = [
     { id: 'via', name: 'Via', key: 'V', hint: 'Click to place a via. It takes the net of the copper under it.' },
   ],
   [
-    { id: 'footprint', name: 'Place a footprint', key: 'A', hint: 'Search the footprint libraries, choose one, then click to place it. R turns it before placing.' },
+    { id: 'footprint', name: 'Place a part', key: 'A', hint: 'Choose a part in the Parts panel, then click to place it, or drag it straight onto the board. R turns it before placing.' },
     { id: 'hole', name: 'Mounting hole', key: 'H', hint: 'Click to place a mounting hole of the chosen size.' },
   ],
   [
@@ -176,7 +191,7 @@ export default function BoardEditor(props: {
   /** Asked from the schematic: bring the board up to date once it is open. */
   updateRequest: boolean;
   onUpdateTaken(): void;
-}) {
+} & DrawingPanels) {
   const { project, revision, kicadReady, editing } = props;
   const readOnly = editing;
   const { online } = usePcbHost();
@@ -209,6 +224,13 @@ export default function BoardEditor(props: {
       return {};
     }
   });
+  /** The board as it will look, or the layers it is made of. */
+  const [look, setLook] = useState<'real' | 'layers'>(() => (localStorage.getItem(LOOK) === 'layers' ? 'layers' : 'real'));
+  useEffect(() => localStorage.setItem(LOOK, look), [look]);
+  const [showBodies, setShowBodies] = useState(true);
+  /** Counts the pictures of parts that have come in, so the board is drawn again with them. */
+  const [bodiesIn, setBodiesIn] = useState(0);
+  const onBody = useCallback(() => setBodiesIn((n) => n + 1), []);
   const [grid, setGrid] = useState(0.25);
   const [showGrid, setShowGrid] = useState(true);
   const [origin, setOrigin] = useState<Pt>({ x: 0, y: 0 });
@@ -227,7 +249,7 @@ export default function BoardEditor(props: {
   const [outlineShape, setOutlineShape] = useState<'rect' | 'poly' | 'circle'>('rect');
   const [textValue, setTextValue] = useState('Tariro');
   const [holeSize, setHoleSize] = useState(2);
-  const [fpChoice, setFpChoice] = useState<{ libId: string; def: SExpr[] } | null>(null);
+  const [fpChoice, setFpChoice] = useState<Chosen | null>(null);
   const [placeAngle, setPlaceAngle] = useState(0);
   const [tracksFollow, setTracksFollow] = useState(true);
   const [clip, setClip] = useState<{ els: SExpr[][]; at: Pt } | null>(null);
@@ -244,6 +266,8 @@ export default function BoardEditor(props: {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const diskText = useRef<string | null>(null);
   const fitted = useRef(false);
+  /** The canvas's size when it was last looked at, and whether the whole board was fitted into it. */
+  const steady = useRef({ w: 0, h: 0, fit: false });
   const stopRoute = useRef(false);
 
   const view = useMemo(() => (doc ? B.buildBoardView(doc) : null), [doc]);
@@ -403,8 +427,9 @@ export default function BoardEditor(props: {
     const h = el.clientHeight;
     const bw = Math.max(b.x1 - b.x0, 5);
     const bh = Math.max(b.y1 - b.y0, 5);
-    const s = Math.min(200, Math.max(0.5, Math.min((w - pad * 2) / bw, (h - pad * 2) / bh)));
-    setCam({ s, x: w / 2 - ((b.x0 + b.x1) / 2) * s, y: h / 2 - ((b.y0 + b.y1) / 2) * s });
+    const s = Math.min(200, Math.max(0.5, Math.min((w - pad * 2) / bw, (h - TOP - pad * 2) / bh)));
+    steady.current = { w, h, fit: false };
+    setCam({ s, x: w / 2 - ((b.x0 + b.x1) / 2) * s, y: (h + TOP) / 2 - ((b.y0 + b.y1) / 2) * s });
   }, []);
   const fit = useCallback(() => {
     const v = live.current.view;
@@ -412,6 +437,7 @@ export default function BoardEditor(props: {
     const b = v.outline.loops[0] ? v.outline.loops[0].reduce((bb, p) => B.growBox(bb, p), B.emptyBox()) : v.box;
     if (B.boxOk(b)) fitTo(B.inflate(b, 3));
     else fitTo({ x0: 0, y0: 0, x1: 100, y1: 80 });
+    steady.current.fit = true;
   }, [fitTo]);
   useEffect(() => {
     if (view && !fitted.current) {
@@ -421,6 +447,7 @@ export default function BoardEditor(props: {
   }, [view, fit]);
   const zoomAt = useCallback((factor: number, sx?: number, sy?: number) => {
     const el = wrapRef.current;
+    steady.current.fit = false;
     setCam((c) => {
       const px = sx ?? (el ? el.clientWidth / 2 : 0);
       const py = sy ?? (el ? el.clientHeight / 2 : 0);
@@ -669,13 +696,93 @@ export default function BoardEditor(props: {
     queueMicrotask(() => void planUpdate());
   }, [updateRequest, opened, readOnly, onUpdateTaken, planUpdate]);
 
-  const placeChosenFootprint = useCallback(
-    (at: Pt) => {
-      if (!fpChoice) return;
-      run((root, v) => B.placeFootprint(root, v, fpChoice.def, { libId: fpChoice.libId, at, angle: placeAngle, side: active === 'B.Cu' ? 'bottom' : 'top', ref: B.nextRef(v, refPrefix(fpChoice.libId)), value: fpChoice.libId.split(':')[1] ?? '' }));
-    },
-    [fpChoice, placeAngle, active, run],
+  const placePart = useCallback(
+    (part: Chosen, at: Pt, angle: number) =>
+      run((root, v) => B.placeFootprint(root, v, part.def, { libId: part.libId, at, angle, side: live.current.active === 'B.Cu' ? 'bottom' : 'top', ref: B.nextRef(v, refPrefix(part.libId)), value: part.value })),
+    [run],
   );
+  /** Read a part chosen in the Parts panel, and take it in hand. */
+  const take = useCallback(
+    async (r: PlaceRequest): Promise<Chosen | null> => {
+      const failed = (text: string) => {
+        setStatus({ kind: 'error', text });
+        props.onPlacingDone();
+        return null;
+      };
+      setStatus(null);
+      let libId = r.kind === 'footprint' ? `${r.lib}:${r.name}` : r.kind === 'library' ? (r.footprint ?? '') : '';
+      let value = r.kind === 'footprint' ? r.name : r.kind === 'library' ? (r.value ?? r.name) : '';
+      if (r.kind === 'starter') {
+        const s = await window.studio.pcb.starterPart(project.id, r.partId);
+        if (isError(s)) return failed(s.error);
+        libId = s.footprint;
+        value = PCB_CATALOGUE.find((p) => p.id === r.partId)?.value ?? r.partId;
+      }
+      if (!libId) return failed('That part has no footprint of its own. Place it on the schematic and choose one there.');
+      const f = await window.studio.pcb.libFootprint(project.id, libId);
+      if (isError(f)) return failed(f.error);
+      const def = B.parseBoard(`(kicad_pcb ${f.text})`).find((x): x is SExpr[] => Array.isArray(x) && (x[0] as { atom: string }).atom === 'footprint');
+      if (!def) return failed('That footprint could not be read.');
+      const part = { libId, def, value };
+      setTool('footprint');
+      setFpChoice(part);
+      return part;
+    },
+    [project.id, setTool], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  useEffect(() => {
+    const r = props.placeRequest;
+    if (!r || readOnly) return;
+    props.onPlaceTaken();
+    queueMicrotask(() => void take(r));
+  }, [props.placeRequest]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (tool !== 'footprint') props.onPlacingDone();
+  }, [tool]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** The Place a part tool opens the Parts panel, ready to type. */
+  const pickTool = useCallback(
+    (t: Tool) => {
+      setTool(t);
+      if (t === 'footprint') props.onFindParts();
+    },
+    [setTool], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
+  // A part dragged from the Parts panel: it follows the pointer, and stays where it is let go.
+  const dragged = useRef<Promise<Chosen | null> | null>(null);
+  const placeOver = (x: number, y: number): Pt | null => {
+    const r = wrapRef.current?.getBoundingClientRect();
+    return r && canvasRef.current && x > r.left && x < r.right && y > r.top && y < r.bottom ? snapPt(toBoard(x, y)) : null;
+  };
+  const target: DropTarget = {
+    begin: (r) => {
+      setPlaceAngle(0);
+      dragged.current = readOnly ? Promise.resolve(null) : take(r);
+    },
+    over: (x, y) => {
+      const at = placeOver(x, y);
+      setCursor(at);
+      return !!at;
+    },
+    drop: (x, y) => {
+      const waiting = dragged.current;
+      dragged.current = null;
+      const at = placeOver(x, y);
+      void waiting?.then((part) => {
+        setTool('select');
+        if (part && at) placePart(part, at, 0);
+      });
+    },
+    cancel: () => {
+      const waiting = dragged.current;
+      dragged.current = null;
+      void waiting?.then(() => setTool('select'));
+      setCursor(null);
+    },
+  };
+  const { onDropTarget } = props;
+  useLayoutEffect(() => onDropTarget(target));
+  useEffect(() => () => onDropTarget(null), [onDropTarget]);
   const placeHole = useCallback(
     async (at: Pt) => {
       const h = HOLES[holeSize]!;
@@ -770,8 +877,8 @@ export default function BoardEditor(props: {
         return;
       }
       case 'footprint':
-        if (!fpChoice) return setStatus({ kind: 'info', text: 'Choose a footprint in the bar above first.' });
-        placeChosenFootprint(p);
+        if (!fpChoice) return setStatus({ kind: 'info', text: 'Choose a part in the Parts panel first' });
+        placePart(fpChoice, p, placeAngle);
         return;
       case 'hole':
         void placeHole(p);
@@ -821,6 +928,7 @@ export default function BoardEditor(props: {
     const raw = toBoard(e.clientX, e.clientY);
     const p = snapPt(raw);
     setCursor(p);
+    if (drag?.kind === 'pan') steady.current.fit = false;
     if (drag?.kind === 'pan') return setCam((c) => ({ ...c, x: drag.cx + e.clientX - drag.sx, y: drag.cy + e.clientY - drag.sy }));
     if (drag?.kind === 'move') return setDrag({ ...drag, d: { x: p.x - drag.from.x, y: p.y - drag.from.y } });
     if (drag?.kind === 'box') return setDrag({ ...drag, b: raw });
@@ -967,18 +1075,30 @@ export default function BoardEditor(props: {
       else if (k === '-') zoomAt(0.8);
       else {
         const tl = TOOL_BY_KEY.get(k);
-        if (tl && !(k === 'v' && r)) setTool(tl);
+        if (tl && !(k === 'v' && r)) pickTool(tl);
         else return;
       }
       e.preventDefault();
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [save, undo, redo, finishRoute, addRouteVia, rotateSel, deleteSel, run, fillZones, copperAt, cursor, clip, grid, pts, fit, zoomAt, setTool, expandGroups]);
+  }, [save, undo, redo, finishRoute, addRouteVia, rotateSel, deleteSel, run, fillZones, copperAt, cursor, clip, grid, pts, fit, zoomAt, setTool, pickTool, expandGroups]);
 
   // ── drawing ──
+  /** The part in hand, laid out about its own origin. */
+  const held = useMemo(() => {
+    if (!fpChoice) return null;
+    try {
+      const blank = B.parseBoard('(kicad_pcb (version 20240108) (generator "tariro_studio") (layers (0 "F.Cu" signal) (31 "B.Cu" signal)))');
+      const placed = B.placeFootprint(blank, B.buildBoardView(blank), fpChoice.def, { libId: fpChoice.libId, at: { x: 0, y: 0 }, angle: placeAngle, side: active === 'B.Cu' ? 'bottom' : 'top', ref: '', value: fpChoice.value });
+      return B.buildBoardView(placed.root).footprints[0] ?? null;
+    } catch {
+      return null;
+    }
+  }, [fpChoice, placeAngle, active]);
   const overlays = useMemo<Overlay[]>(() => {
     const o: Overlay[] = [];
+    if (tool === 'footprint' && held && cursor) o.push({ kind: 'part', at: cursor, fp: held });
     if (routing) {
       for (const r of routing.runs) if (r.pts.length > 1) o.push({ kind: 'track', pts: r.pts, width: routing.width, layer: r.layer });
       for (const v of routing.vias) o.push({ kind: 'via', at: v, size: via.size, drill: via.drill });
@@ -999,7 +1119,8 @@ export default function BoardEditor(props: {
     if (cursor && tool !== 'select') o.push({ kind: 'cursor', at: cursor });
     if (cursor && tool === 'via' && world) o.push({ kind: 'via', at: cursor, size: via.size, drill: via.drill, bad: !world.viaClear(cursor, via.size, via.drill, '', clearance) });
     return o;
-  }, [routing, preview, pts, cursor, tool, drag, via, world, clearance, active, colours, drawLayer, outlineShape]);
+  }, [routing, preview, pts, cursor, tool, drag, via, world, clearance, active, colours, drawLayer, outlineShape, held]);
+  const real = look === 'real' && active !== 'B.Cu' && !COPPER_TOOLS.includes(tool);
 
   const markers = useMemo(() => (drc ? drc.violations.filter((x) => x.code !== 'unconnected_items').slice(0, 2000).map((x) => ({ at: x.at, severity: x.severity })) : []), [drc]);
   const frame = useRef(0);
@@ -1040,17 +1161,27 @@ export default function BoardEditor(props: {
         overlays,
         grid,
         showGrid,
+        real,
+        bodies: showBodies ? (f) => bodyPictures(f, onBody) : null,
       });
       canvas.dataset.ready = 'yes';
     });
-  }, [view, conn, cam, active, hidden, colours, selection, hover, highlightNet, drag, showRats, markers, focus, overlays, grid, showGrid]);
+  }, [view, conn, cam, active, hidden, colours, selection, hover, highlightNet, drag, showRats, markers, focus, overlays, grid, showGrid, real, showBodies, bodiesIn, onBody]);
   useEffect(() => {
     const el = wrapRef.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setCam((c) => ({ ...c })));
+    // A panel folded away or opened: the fitted board fills the new room, any other view keeps its middle.
+    const ro = new ResizeObserver(() => {
+      const was = steady.current;
+      const [w, h] = [el.clientWidth, el.clientHeight];
+      if (was.fit && (w !== was.w || h !== was.h)) return fit();
+      const moved = was.w > 0;
+      steady.current = { w, h, fit: was.fit };
+      setCam((c) => ({ ...c, x: c.x + (moved ? (w - was.w) / 2 : 0), y: c.y + (moved ? (h - was.h) / 2 : 0) }));
+    });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [view]);
+  }, [view === null, fit]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => localStorage.setItem('tariro.pcb.colours', JSON.stringify(colours)), [colours]);
 
   // Test hook (the Electron tests drive the editor through it).
@@ -1136,6 +1267,13 @@ export default function BoardEditor(props: {
           Fill zones
         </button>
         <span className="sch-grow" />
+        <div className="segmented small" role="group" aria-label="How the board is drawn">
+          {(['real', 'layers'] as const).map((l) => (
+            <button key={l} type="button" className={look === l ? 'on' : ''} aria-pressed={look === l} onClick={() => setLook(l)} data-tip={l === 'real' ? 'The board as it will look, with its parts on it' : 'Every layer in its own colour, for routing'} data-testid={`brd-look-${l}`}>
+              {l === 'real' ? 'Real' : 'Layers'}
+            </button>
+          ))}
+        </div>
         <label className="brd-select" data-tip="The copper layer you route and place on" data-keys="PgUp PgDn">
           <span className="brd-swatch" style={{ background: layerColour(active, colours) }} />
           <select value={active} onChange={(e) => setActive(e.target.value)} data-testid="brd-layer" aria-label="Active layer">
@@ -1151,17 +1289,18 @@ export default function BoardEditor(props: {
           {editing ? 'Full editor is open' : 'Full editor'}
         </button>
         )}
+        <DetailsButton open={props.details} onDetails={props.onDetails} testid="brd-details" />
       </div>
 
       {readOnly && <Note kind="info">The full PCB editor has this board open, so editing here is paused. Save and close it there to continue here.</Note>}
       {conflict !== null && <Conflict what="board" onLoad={() => openText(conflict)} onKeep={() => setConflict(null)} />}
 
-      <div className="sch-work">
+      <div className={`sch-work${props.details ? '' : ' no-details'}`}>
         <div className="sch-tools" role="toolbar" aria-label="Board tools" aria-orientation="vertical">
           {TOOL_GROUPS.map((group, gi) => (
             <div key={gi} className="sch-tool-group">
               {group.map((t) => (
-                <button key={t.id} type="button" className={tool === t.id ? 'on' : ''} onClick={() => setTool(t.id)} aria-label={t.name} aria-pressed={tool === t.id} data-tip={t.name} data-keys={t.key || undefined} data-testid={`brd-tool-${t.id}`}>
+                <button key={t.id} type="button" className={tool === t.id ? 'on' : ''} onClick={() => pickTool(t.id)} aria-label={t.name} aria-pressed={tool === t.id} data-tip={t.name} data-keys={t.key || undefined} data-testid={`brd-tool-${t.id}`}>
                   <ToolGlyph tool={t.id} />
                 </button>
               ))}
@@ -1170,123 +1309,133 @@ export default function BoardEditor(props: {
         </div>
 
         <div className="sch-canvas-col">
-          <div className="sch-options" data-testid="brd-options">
-            <strong>{toolDef.name}</strong>
-            {tool === 'route' && (
-              <>
-                <label className="sch-opt">
-                  Mode
-                  <select value={routeMode} onChange={(e) => setRouteMode(e.target.value as RouteMode)} data-testid="brd-route-mode">
-                    <option value="walkaround">Walk around</option>
-                    <option value="highlight">Highlight collisions</option>
-                    <option value="free">Free angle</option>
-                  </select>
-                </label>
-                <label className="sch-opt">
-                  Corners
-                  <select value={posture90 ? '90' : arcRadius > 0 ? 'arc' : '45'} onChange={(e) => {
-                    setPosture90(e.target.value === '90');
-                    setArcRadius(e.target.value === 'arc' ? Math.max(0.5, width * 4) : 0);
-                  }}>
-                    <option value="45">45°</option>
-                    <option value="90">90°</option>
-                    <option value="arc">Rounded (arcs)</option>
-                  </select>
-                </label>
-              </>
-            )}
-            {(tool === 'route' || tool === 'select') && (
-              <label className="sch-opt" data-tip="New tracks; the Default class gives the starting width">
-                Track
-                <select value={String(width)} onChange={(e) => setTrackWidth(Number(e.target.value))} data-testid="brd-width">
-                  {[...new Set([rules.netclass.trackMm, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.8, 1, 1.5, 2].filter((w) => w >= rules.minTrackMm))].sort((a, b) => a - b).map((w) => (
-                    <option key={w} value={w}>
-                      {w} mm{w === rules.netclass.trackMm ? ' (class)' : ''}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {(tool === 'route' || tool === 'via') && (
-              <label className="sch-opt">
-                Via
-                <select value={`${via.size}/${via.drill}`} onChange={(e) => {
-                  const [s, d] = e.target.value.split('/').map(Number);
-                  setViaSize({ size: s!, drill: d! });
-                }}>
-                  {[[rules.netclass.viaDiameterMm, rules.netclass.viaDrillMm], [0.45, 0.2], [0.6, 0.3], [0.8, 0.4], [1, 0.5]].filter(([s, d]) => s! >= rules.minViaDiameterMm && d! >= rules.minHoleMm).map(([s, d]) => (
-                    <option key={`${s}/${d}`} value={`${s}/${d}`}>
-                      {s} / {d} mm
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {(tool === 'zone') && (
-              <label className="sch-opt">
-                Net
-                <select value={zoneNet} onChange={(e) => setZoneNet(e.target.value)} data-testid="brd-zone-net">
-                  {[...new Set([...view.nets.filter((n) => !n.startsWith('unconnected-')), zoneNet])].map((n) => (
-                    <option key={n} value={n}>
-                      {n || '(none)'}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {tool === 'outline' && (
-              <label className="sch-opt">
-                Shape
-                <select value={outlineShape} onChange={(e) => setOutlineShape(e.target.value as 'rect' | 'poly' | 'circle')}>
-                  <option value="rect">Rectangle</option>
-                  <option value="poly">Polygon</option>
-                  <option value="circle">Circle</option>
-                </select>
-              </label>
-            )}
-            {['line', 'rect', 'circle', 'arc', 'poly', 'text'].includes(tool) && (
-              <label className="sch-opt">
-                Layer
-                <select value={drawLayer} onChange={(e) => setDrawLayer(e.target.value)}>
-                  {[...view.copper, ...drawLayers].map((l) => (
-                    <option key={l} value={l}>
-                      {l}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {tool === 'text' && (
-              <label className="sch-opt grow">
-                Text
-                <input value={textValue} onChange={(e) => setTextValue(e.target.value)} />
-              </label>
-            )}
-            {tool === 'hole' && (
-              <label className="sch-opt">
-                Size
-                <select value={holeSize} onChange={(e) => setHoleSize(Number(e.target.value))}>
-                  {HOLES.map((h, i) => (
-                    <option key={h.name} value={i}>
-                      {h.name} ({h.drill} mm)
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {tool === 'footprint' && <FootprintPicker project={project} chosen={fpChoice?.libId ?? null} onChoose={setFpChoice} onError={(t) => setStatus({ kind: 'error', text: t })} />}
-            {tool === 'select' && (
-              <label className="sch-opt" data-tip="Tracks ending on a part's pads stretch to follow it">
-                <input type="checkbox" checked={tracksFollow} onChange={(e) => setTracksFollow(e.target.checked)} /> Tracks follow parts
-              </label>
-            )}
-            <span className="sch-hint" title={toolDef.hint}>
-              {toolDef.hint}
-            </span>
-          </div>
-
           <div ref={wrapRef} className={`sch-canvas brd-canvas tool-${tool}${drag?.kind === 'pan' ? ' panning' : ''}`} onContextMenu={(e) => e.preventDefault()}>
             <canvas ref={canvasRef} className="brd-canvas-el" data-testid="brd-canvas" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onDoubleClick={onDoubleClick} onPointerLeave={() => setHover(null)} />
+            <div className={`sch-float${tool === 'select' ? ' resting' : ''}`}>
+              <div className="sch-options" data-testid="brd-options">
+                <strong>{toolDef.name}</strong>
+                {tool === 'route' && (
+                  <>
+                    <label className="sch-opt">
+                      Mode
+                      <select value={routeMode} onChange={(e) => setRouteMode(e.target.value as RouteMode)} data-testid="brd-route-mode">
+                        <option value="walkaround">Walk around</option>
+                        <option value="highlight">Highlight collisions</option>
+                        <option value="free">Free angle</option>
+                      </select>
+                    </label>
+                    <label className="sch-opt">
+                      Corners
+                      <select value={posture90 ? '90' : arcRadius > 0 ? 'arc' : '45'} onChange={(e) => {
+                        setPosture90(e.target.value === '90');
+                        setArcRadius(e.target.value === 'arc' ? Math.max(0.5, width * 4) : 0);
+                      }}>
+                        <option value="45">45°</option>
+                        <option value="90">90°</option>
+                        <option value="arc">Rounded (arcs)</option>
+                      </select>
+                    </label>
+                  </>
+                )}
+                {(tool === 'route' || tool === 'select') && (
+                  <label className="sch-opt" data-tip="New tracks; the Default class gives the starting width">
+                    Track
+                    <select value={String(width)} onChange={(e) => setTrackWidth(Number(e.target.value))} data-testid="brd-width">
+                      {[...new Set([rules.netclass.trackMm, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.8, 1, 1.5, 2].filter((w) => w >= rules.minTrackMm))].sort((a, b) => a - b).map((w) => (
+                        <option key={w} value={w}>
+                          {w} mm{w === rules.netclass.trackMm ? ' (class)' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {(tool === 'route' || tool === 'via') && (
+                  <label className="sch-opt">
+                    Via
+                    <select value={`${via.size}/${via.drill}`} onChange={(e) => {
+                      const [s, d] = e.target.value.split('/').map(Number);
+                      setViaSize({ size: s!, drill: d! });
+                    }}>
+                      {[[rules.netclass.viaDiameterMm, rules.netclass.viaDrillMm], [0.45, 0.2], [0.6, 0.3], [0.8, 0.4], [1, 0.5]].filter(([s, d]) => s! >= rules.minViaDiameterMm && d! >= rules.minHoleMm).map(([s, d]) => (
+                        <option key={`${s}/${d}`} value={`${s}/${d}`}>
+                          {s} / {d} mm
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {(tool === 'zone') && (
+                  <label className="sch-opt">
+                    Net
+                    <select value={zoneNet} onChange={(e) => setZoneNet(e.target.value)} data-testid="brd-zone-net">
+                      {[...new Set([...view.nets.filter((n) => !n.startsWith('unconnected-')), zoneNet])].map((n) => (
+                        <option key={n} value={n}>
+                          {n || '(none)'}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {tool === 'outline' && (
+                  <label className="sch-opt">
+                    Shape
+                    <select value={outlineShape} onChange={(e) => setOutlineShape(e.target.value as 'rect' | 'poly' | 'circle')}>
+                      <option value="rect">Rectangle</option>
+                      <option value="poly">Polygon</option>
+                      <option value="circle">Circle</option>
+                    </select>
+                  </label>
+                )}
+                {['line', 'rect', 'circle', 'arc', 'poly', 'text'].includes(tool) && (
+                  <label className="sch-opt">
+                    Layer
+                    <select value={drawLayer} onChange={(e) => setDrawLayer(e.target.value)}>
+                      {[...view.copper, ...drawLayers].map((l) => (
+                        <option key={l} value={l}>
+                          {l}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {tool === 'text' && (
+                  <label className="sch-opt grow">
+                    Text
+                    <input value={textValue} onChange={(e) => setTextValue(e.target.value)} />
+                  </label>
+                )}
+                {tool === 'hole' && (
+                  <label className="sch-opt">
+                    Size
+                    <select value={holeSize} onChange={(e) => setHoleSize(Number(e.target.value))}>
+                      {HOLES.map((h, i) => (
+                        <option key={h.name} value={i}>
+                          {h.name} ({h.drill} mm)
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {tool === 'footprint' && (
+                  <span className="sch-armed">
+                    {fpChoice ? (
+                      <>
+                        Placing <b>{fpChoice.value || fpChoice.libId}</b>
+                        {placeAngle ? `, turned ${B.normDeg(placeAngle)}°` : ''}
+                      </>
+                    ) : (
+                      'Choose a part in the Parts panel'
+                    )}
+                  </span>
+                )}
+                {tool === 'select' && (
+                  <label className="sch-opt" data-tip="Tracks ending on a part's pads stretch to follow it">
+                    <input type="checkbox" checked={tracksFollow} onChange={(e) => setTracksFollow(e.target.checked)} /> Tracks follow parts
+                  </label>
+                )}
+              </div>
+              {tool !== 'select' && <ToolTip text={toolDef.hint} />}
+            </div>
             {(status || busy || routeJob) && (
               <div className="sch-status-note" role="status" data-testid="brd-status">
                 {routeJob ? (
@@ -1311,11 +1460,13 @@ export default function BoardEditor(props: {
             )}
             {plan && <UpdateDialog plan={plan.plan} onApply={(rm) => void applyPlan(plan, rm)} onCancel={() => setPlan(null)} />}
             <div className="sch-zoom">
-              <span className="sch-coords" aria-live="off" data-testid="brd-coords">
-                {cursor ? `X ${fmt(rel(cursor).x)}  Y ${fmt(rel(cursor).y)}` : ' '}
-              </span>
+              {cursor && (
+                <span className="sch-coords" aria-live="off" data-testid="brd-coords">
+                  X {fmt(rel(cursor).x)} Y {fmt(rel(cursor).y)}
+                </span>
+              )}
               <label className="sch-gridtoggle" data-tip="Grid (snap)">
-                <input type="checkbox" checked={showGrid} onChange={(e) => setShowGrid(e.target.checked)} aria-label="Show the grid" />
+                <input type="checkbox" checked={showGrid} onChange={(e) => setShowGrid(e.target.checked)} aria-label="Show the grid" /> Grid
                 <select value={grid} onChange={(e) => setGrid(Number(e.target.value))} aria-label="Grid" data-testid="brd-grid">
                   {GRIDS.map((g) => (
                     <option key={g} value={g}>
@@ -1344,7 +1495,7 @@ export default function BoardEditor(props: {
               {conn.unrouted ? `${conn.unrouted} connection${conn.unrouted === 1 ? '' : 's'} to route` : 'Every connection routed'}
             </span>
             {drc && (
-              <button type="button" className={`brd-link ${drc.errors ? 'bad' : 'ok'}`} onClick={() => setPanel('checks')} data-testid="brd-drc-count">
+              <button type="button" className={`brd-link ${drc.errors ? 'bad' : 'ok'}`} onClick={() => (setPanel('checks'), props.onDetails(true))} data-testid="brd-drc-count">
                 {drc.errors} error{drc.errors === 1 ? '' : 's'}, {drc.warnings} warning{drc.warnings === 1 ? '' : 's'}
               </button>
             )}
@@ -1354,10 +1505,13 @@ export default function BoardEditor(props: {
               </button>
             )}
             <span className="sch-grow" />
-            <span>{view.footprints.length} parts · {view.tracks.length} tracks · {view.vias.length} vias</span>
+            <span>
+              {view.footprints.length} parts, {view.tracks.length} tracks, {view.vias.length} vias
+            </span>
           </div>
         </div>
 
+        {props.details && (
         <aside className="pcb-side-panel sch-inspector brd-inspector" aria-label="Board details" data-testid="brd-inspector">
           <div className="brd-tabs" role="tablist">
             {(
@@ -1376,7 +1530,7 @@ export default function BoardEditor(props: {
             ))}
           </div>
           {panel === 'props' && <Properties view={view} conn={conn} selected={selected} readOnly={readOnly} run={run} onAlign={(how) => run((root, v) => alignItems(root, v, selection, how))} />}
-          {panel === 'layers' && <LayersPanel view={view} hidden={hidden} setHidden={setHidden} colours={colours} setColours={setColours} active={active} setActive={setActive} showRats={showRats} setShowRats={setShowRats} />}
+          {panel === 'layers' && <LayersPanel view={view} hidden={hidden} setHidden={setHidden} colours={colours} setColours={setColours} active={active} setActive={setActive} showRats={showRats} setShowRats={setShowRats} showBodies={showBodies} setShowBodies={setShowBodies} />}
           {panel === 'nets' && <NetsPanel view={view} conn={conn} highlight={highlightNet} onHighlight={setHighlightNet} onSelect={(ids) => setSelection(ids)} />}
           {panel === 'checks' && (
             <ChecksPanel
@@ -1393,6 +1547,7 @@ export default function BoardEditor(props: {
           )}
           {panel === 'board' && <BoardPanel view={view} rules={rules} readOnly={readOnly} run={run} onGoRules={props.onGoRules} onArrange={() => run((root, v) => arrangeAll(root, v, selection))} onEngineAutoroute={props.onEngineAutoroute} kicadReady={kicadReady} />}
         </aside>
+        )}
       </div>
     </div>
   );
@@ -1512,6 +1667,7 @@ function Properties({ view, conn, selected, readOnly, run, onAlign }: { view: B.
             .map((f) => (
               <li key={f.uuid}>
                 <span className="brd-part-row">
+                  <PartPicture footprint={f.lib} value={f.value} />
                   <strong>{f.ref || '—'}</strong>
                   <span>{f.value}</span>
                   <small>{f.side === 'bottom' ? 'bottom' : ''}</small>
@@ -1563,6 +1719,9 @@ function Properties({ view, conn, selected, readOnly, run, onAlign }: { view: B.
     const f = s.item;
     return (
       <section data-testid="brd-props-footprint">
+        <div className="sch-look">
+          <PartPicture footprint={f.lib} value={f.value} />
+        </div>
         <h4>Part {f.ref}</h4>
         <p className="sch-libid">{f.lib}</p>
         <TextField label="Reference" value={f.ref} onCommit={(t) => run((root, v) => B.setFootprintField(root, v, f.uuid, 'Reference', t))} disabled={readOnly} testid="brd-prop-ref" />
@@ -1798,7 +1957,7 @@ function TuneLength({ track, view, run, readOnly }: { track: B.BrdTrack; view: B
   );
 }
 
-function LayersPanel(p: { view: B.BoardView; hidden: Set<string>; setHidden(h: Set<string>): void; colours: Record<string, string>; setColours(c: Record<string, string>): void; active: string; setActive(l: string): void; showRats: boolean; setShowRats(b: boolean): void }) {
+function LayersPanel(p: { view: B.BoardView; hidden: Set<string>; setHidden(h: Set<string>): void; colours: Record<string, string>; setColours(c: Record<string, string>): void; active: string; setActive(l: string): void; showRats: boolean; setShowRats(b: boolean): void; showBodies: boolean; setShowBodies(on: boolean): void }) {
   const { view, hidden } = p;
   const toggle = (l: string) => {
     const n = new Set(hidden);
@@ -1840,6 +1999,9 @@ function LayersPanel(p: { view: B.BoardView; hidden: Set<string>; setHidden(h: S
       <div className="sch-flags">
         <label>
           <input type="checkbox" checked={p.showRats} onChange={(e) => p.setShowRats(e.target.checked)} /> Show unrouted connections (ratsnest)
+        </label>
+        <label>
+          <input type="checkbox" checked={p.showBodies} onChange={(e) => p.setShowBodies(e.target.checked)} data-testid="brd-bodies" /> Show the parts on the board
         </label>
       </div>
       <button type="button" className="btn small" onClick={() => p.setColours({})}>
@@ -2025,54 +2187,6 @@ function BoardPanel({ view, rules, readOnly, run, onGoRules, onArrange, onEngine
         )}
       </div>
     </section>
-  );
-}
-
-function FootprintPicker({ project, chosen, onChoose, onError }: { project: PcbProjectInfo; chosen: string | null; onChoose(c: { libId: string; def: SExpr[] }): void; onError(t: string): void }) {
-  const [q, setQ] = useState('');
-  const [found, setFound] = useState<LibraryEntry[]>([]);
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    const t = setTimeout(() => {
-      if (q.trim().length < 2) return setFound([]);
-      void window.studio.pcb.libSearch('footprint', '', q.trim()).then((r) => {
-        if (alive && !isError(r)) setFound(r.entries.slice(0, 60));
-      });
-    }, 200);
-    return () => {
-      alive = false;
-      clearTimeout(t);
-    };
-  }, [q]);
-  const pick = async (e: LibraryEntry) => {
-    const libId = `${e.lib}:${e.name}`;
-    const r = await window.studio.pcb.libFootprint(project.id, libId);
-    if (isError(r)) return onError(r.error);
-    const def = B.parseBoard(`(kicad_pcb ${r.text})`).find((x): x is SExpr[] => Array.isArray(x) && (x[0] as { atom: string }).atom === 'footprint');
-    if (!def) return onError('That footprint could not be read.');
-    onChoose({ libId, def });
-    setOpen(false);
-  };
-  return (
-    <div className="brd-fp-picker">
-      <label className="sch-opt grow">
-        <Search className="icon sm" />
-        <input value={q} onChange={(e) => (setQ(e.target.value), setOpen(true))} onFocus={() => setOpen(true)} placeholder={chosen ?? 'R_0805, SOIC-8, PinHeader_1x04…'} data-testid="brd-fp-search" />
-      </label>
-      {open && found.length > 0 && (
-        <ul className="brd-fp-results" data-testid="brd-fp-results">
-          {found.map((e) => (
-            <li key={`${e.lib}:${e.name}`}>
-              <button type="button" onClick={() => void pick(e)}>
-                {e.name}
-                <small>{e.lib}</small>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
   );
 }
 

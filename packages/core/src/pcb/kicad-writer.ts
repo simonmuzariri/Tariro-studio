@@ -11,6 +11,7 @@
 import { L, clone, child, children, head, isAtom, isList, numAt, atomAt, parseSExpr, str, sym, writeSExpr, type SExpr } from './sexpr.js';
 import { isPowerNet, resolveDesign, type ResolvedDesign, type ResolvedPart } from './design.js';
 import type { CataloguePart, PadSpec } from './catalogue.js';
+import { partLook } from './part-look.js';
 
 export const KICAD_SCH_VERSION = 20231120;
 export const KICAD_PCB_VERSION = 20240108;
@@ -620,7 +621,7 @@ function writePcb(rd: ResolvedDesign, placed: PlacedSymbol[], base: string, seed
   const gap = 3;
   const items = placed
     .filter((s) => !s.r.part.mechanical)
-    .map((s) => ({ s, bounds: footprintBounds(s.fpDef) }))
+    .map((s) => ({ s, bounds: roomFor(s) }))
     .sort((a, c) => (c.bounds.y1 - c.bounds.y0) * (c.bounds.x1 - c.bounds.x0) - (a.bounds.y1 - a.bounds.y0) * (a.bounds.x1 - a.bounds.x0));
   const totalArea = items.reduce((t, i) => t + (i.bounds.x1 - i.bounds.x0 + gap) * (i.bounds.y1 - i.bounds.y0 + gap), 0);
   const widest = Math.max(10, ...items.map((i) => i.bounds.x1 - i.bounds.x0));
@@ -708,6 +709,15 @@ function writePcb(rd: ResolvedDesign, placed: PlacedSymbol[], base: string, seed
 const round2 = (v: number) => Math.round(v * 100) / 100;
 /** A design net's name on the board. */
 const boardNet = (n: string) => (isPowerNet(n) ? n : `/${n}`);
+
+/** The room a part takes: its footprint, and the whole of a module that plugs into a plain header. */
+function roomFor(s: PlacedSymbol) {
+  const bounds = footprintBounds(s.fpDef);
+  const look = partLook(s.fpId, { value: s.r.value });
+  if (look?.kind !== 'oled' && look?.kind !== 'breakout') return bounds;
+  const b = look.body;
+  return { x0: Math.min(bounds.x0, b.x0), y0: Math.min(bounds.y0, b.y0), x1: Math.max(bounds.x1, b.x1), y1: Math.max(bounds.y1, b.y1) };
+}
 
 function placeFootprint(s: PlacedSymbol, at: { x: number; y: number }, padNet: Map<string, string>, netIndex: Map<string, number>, seed: string, sheetFile: string): SExpr[] {
   const pinNames = new Map(symbolPins(s.def).map((p) => [p.number, p.name]));

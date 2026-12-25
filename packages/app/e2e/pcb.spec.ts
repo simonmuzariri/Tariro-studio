@@ -154,7 +154,7 @@ test('PCB: KiCad library search draws a symbol', async () => {
   await expect(page.getByTestId('pcb-part-detail')).toContainText('4.7 kΩ');
   await shot('9-parts');
   await page.getByTestId('pcb-parts-libraries').click();
-  await page.getByTestId('pcb-lib-search').fill('AMS1117-3.3');
+  await page.getByTestId('pcb-part-search').fill('AMS1117-3.3');
   await page.locator('.pcb-libresults button', { hasText: 'AMS1117-3.3' }).first().click({ timeout: 90_000 });
   await expect(page.locator('.pcb-libpreview img')).toBeVisible({ timeout: 60_000 });
   await shot('10-library');
@@ -219,13 +219,13 @@ test('PCB: schematic editor: draw, wire, label, move, undo, save and check', asy
 
   // Parts: a resistor and an LED from the starter set.
   await page.getByTestId('sch-tool-part').click();
-  await expect(page.getByTestId('sch-part-picker')).toBeVisible();
-  await page.getByTestId('sch-starter-resistor').click();
+  await expect(page.getByTestId('pcb-parts')).toBeVisible();
+  await page.getByTestId('pcb-part-resistor').click();
   await expect(page.getByTestId('sch-options')).toContainText('Placing');
   let p = await at(101.6, 76.2);
   await page.mouse.move(p.x, p.y);
   await page.mouse.click(p.x, p.y);
-  await page.getByTestId('sch-starter-led').click();
+  await page.getByTestId('pcb-part-led').click();
   p = await at(139.7, 76.2);
   await page.mouse.move(p.x, p.y);
   await page.mouse.click(p.x, p.y);

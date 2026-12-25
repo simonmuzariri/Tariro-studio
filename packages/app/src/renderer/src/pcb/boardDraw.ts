@@ -4,6 +4,7 @@
  * top, each in its own colour; a highlighted net dims everything else.
  */
 import { pcbLayout as B } from '@tariro-studio/core';
+import type { TopPicture } from './partPictures';
 
 type Pt = B.Pt;
 export interface Cam {
@@ -51,6 +52,8 @@ export type Overlay =
   | { kind: 'measure'; a: Pt; b: Pt }
   | { kind: 'box'; a: Pt; b: Pt; crossing: boolean }
   | { kind: 'conflict'; shapes: B.Shape[] }
+  /** A part in hand, laid out about its own origin. */
+  | { kind: 'part'; at: Pt; fp: B.BrdFootprint }
   | { kind: 'cursor'; at: Pt };
 
 export interface DrawState {
@@ -74,7 +77,14 @@ export interface DrawState {
   overlays: Overlay[];
   grid: number;
   showGrid: boolean;
+  /** The board as it will look (solder mask, gold pads, the parts on it), not its layers. */
+  real: boolean;
+  /** The picture of a part from above; null draws the board bare. */
+  bodies: ((f: B.BrdFootprint) => TopPicture | null | undefined) | null;
 }
+
+/** The colours of a finished board. */
+const REAL = { mask: '#12613c', track: '#2a8a58', pour: '#1b7347', under: '#0a3f27', underPour: '#0f5735', gold: '#dcb556', goldEdge: '#a98634', hole: '#0c1210', silk: '#f4f4ee', edge: '#cdb878', via: '#3d9c6b', net: '#ffd84d' };
 
 const alphaHex = (a: number) =>
   Math.round(Math.max(0, Math.min(1, a)) * 255)
@@ -147,8 +157,15 @@ export function drawBoard(ctx: CanvasRenderingContext2D, st: DrawState) {
       c.forEach((p) => ctx.lineTo(p.x, p.y));
       ctx.closePath();
     }
-    ctx.fillStyle = layerColour('board', st.colours);
+    ctx.fillStyle = st.real ? REAL.mask : layerColour('board', st.colours);
+    if (st.real) {
+      // It lies on the table.
+      ctx.shadowColor = '#000000b0';
+      ctx.shadowBlur = 22 * dpr;
+      ctx.shadowOffsetY = 6 * dpr;
+    }
     ctx.fill('evenodd');
+    ctx.shadowColor = 'transparent';
   }
 
   // Grid dots when they are far enough apart.
@@ -159,7 +176,7 @@ export function drawBoard(ctx: CanvasRenderingContext2D, st: DrawState) {
     const y0 = Math.floor(-cam.y / cam.s / g) * g;
     const x1 = (st.w - cam.x) / cam.s;
     const y1 = (st.h - cam.y) / cam.s;
-    ctx.fillStyle = '#ffffff2e';
+    ctx.fillStyle = st.real ? '#ffffff1c' : '#ffffff2e';
     const r = 0.9 * px;
     for (let x = x0; x <= x1; x += g) for (let y = y0; y <= y1; y += g) ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
   }
@@ -226,6 +243,8 @@ export function drawBoard(ctx: CanvasRenderingContext2D, st: DrawState) {
     if (off) ctx.restore();
   };
 
+  if (st.real) drawReal(ctx, st, graphicsOn, drawGraphic);
+  else {
   // Back to front: back drawings, back copper, inner copper, front copper (the active layer last), front drawings.
   const copperOrder = [...view.copper].reverse().filter((l) => l !== st.active);
   if (view.copper.includes(st.active)) copperOrder.push(st.active);
@@ -387,6 +406,8 @@ export function drawBoard(ctx: CanvasRenderingContext2D, st: DrawState) {
     }
   }
 
+  }
+
   // Selected footprints: their box.
   for (const f of view.footprints) {
     if (!isSel(st, f.uuid) && st.hover !== f.uuid) continue;
@@ -446,7 +467,24 @@ export function drawBoard(ctx: CanvasRenderingContext2D, st: DrawState) {
 
   // Tool previews.
   for (const o of st.overlays) {
-    if (o.kind === 'track') {
+    if (o.kind === 'part') {
+      ctx.save();
+      ctx.translate(o.at.x, o.at.y);
+      ctx.globalAlpha = 0.85;
+      const pic = st.bodies?.(o.fp);
+      for (const p of o.fp.pads) {
+        fillShape(ctx, p.copper, REAL.gold);
+        if (p.drill) fillShape(ctx, B.padShape(p.at, p.angle, 'oval', p.drill.w, p.drill.h), REAL.hole);
+      }
+      if (pic && st.real) ctx.drawImage(pic.image, pic.box.x0, pic.box.y0, pic.box.x1 - pic.box.x0, pic.box.y1 - pic.box.y0);
+      const b = o.fp.box;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = px;
+      ctx.setLineDash([4 * px, 3 * px]);
+      ctx.strokeRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
+      ctx.setLineDash([]);
+      ctx.restore();
+    } else if (o.kind === 'track') {
       polyline(ctx, o.pts);
       ctx.strokeStyle = (o.bad ? '#ff4d4d' : layerColour(o.layer, st.colours)) + 'd8';
       ctx.lineWidth = o.width;
@@ -520,6 +558,98 @@ export function drawBoard(ctx: CanvasRenderingContext2D, st: DrawState) {
       ctx.stroke();
     }
   }
+}
+
+/** The finished board from above: copper under green mask, gold pads, white print, and the parts standing on it. */
+function drawReal(ctx: CanvasRenderingContext2D, st: DrawState, graphicsOn: (layer: string) => B.BrdGraphic[], drawGraphic: (g: B.BrdGraphic, colour: string) => void) {
+  const { view } = st;
+  const px = 1 / st.cam.s;
+  const lit = (net: string) => !!st.highlightNet && B.realNet(net) === st.highlightNet;
+  const moved = (id: string, draw: () => void) => {
+    const off = shifted(st, id);
+    if (!off) return draw();
+    ctx.save();
+    ctx.translate(off.x, off.y);
+    draw();
+    ctx.restore();
+  };
+  const vis = (l: string) => !st.hidden.has(l);
+  const back = view.copper[view.copper.length - 1];
+  for (const layer of [back, 'F.Cu']) {
+    if (!layer || !vis(layer)) continue;
+    const front = layer === 'F.Cu';
+    for (const z of view.zones)
+      for (const f of z.filled) {
+        if (f.layer !== layer) continue;
+        polyline(ctx, f.pts, true);
+        ctx.fillStyle = front ? REAL.pour : REAL.underPour;
+        ctx.fill();
+      }
+    for (const t of view.tracks) {
+      if (t.layer !== layer) continue;
+      moved(t.uuid, () => {
+        polyline(ctx, t.pts);
+        ctx.strokeStyle = isSel(st, t.uuid) ? '#ffffff' : lit(t.net) ? REAL.net : st.hover === t.uuid ? '#8fd6ae' : front ? REAL.track : REAL.under;
+        ctx.lineWidth = t.width;
+        ctx.stroke();
+      });
+    }
+  }
+  // The outlines of zones, so they can still be found and chosen.
+  for (const z of view.zones)
+    moved(z.uuid, () => {
+      polyline(ctx, z.outline, true);
+      ctx.strokeStyle = isSel(st, z.uuid) ? '#ffffff' : z.keepout ? '#ff7a7a' : '#ffffff40';
+      ctx.lineWidth = px;
+      ctx.setLineDash([4 * px, 3 * px]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    });
+  for (const g of graphicsOn('F.Cu')) if (vis('F.Cu')) drawGraphic(g, REAL.gold);
+  for (const v of view.vias)
+    moved(v.uuid, () => {
+      ctx.beginPath();
+      ctx.arc(v.at.x, v.at.y, v.size / 2, 0, Math.PI * 2);
+      ctx.fillStyle = isSel(st, v.uuid) ? '#ffffff' : lit(v.net) ? REAL.net : REAL.via;
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(v.at.x, v.at.y, v.drill / 2, 0, Math.PI * 2);
+      ctx.fillStyle = REAL.hole;
+      ctx.fill();
+    });
+  for (const f of view.footprints)
+    moved(f.uuid, () => {
+      for (const p of f.pads) {
+        const through = p.kind === 'thru_hole' || p.kind === 'np_thru_hole';
+        if (!through && !p.layers.includes('F.Cu')) continue;
+        if (p.kind !== 'np_thru_hole')
+          for (const s of [p.copper, ...(p.extra ?? [])]) {
+            fillShape(ctx, s, REAL.goldEdge);
+            // A lighter middle: the solder lies a little higher there.
+            fillShape(ctx, { ...s, r: Math.max(0, s.r - 0.08) } as B.Shape, lit(p.net) ? REAL.net : REAL.gold);
+          }
+        if (p.drill) fillShape(ctx, B.padShape(p.at, p.angle, 'oval', p.drill.w, p.drill.h), REAL.hole);
+      }
+    });
+  if (vis('F.SilkS')) graphicsOn('F.SilkS').forEach((g) => drawGraphic(g, REAL.silk));
+  for (const l of ['Edge.Cuts', 'Dwgs.User']) if (vis(l)) graphicsOn(l).forEach((g) => drawGraphic(g, l === 'Edge.Cuts' ? REAL.edge : layerColour(l, st.colours)));
+  for (const f of view.footprints)
+    moved(f.uuid, () => {
+      const pic = st.bodies?.(f);
+      if (pic) {
+        ctx.drawImage(pic.image, f.at.x + pic.box.x0, f.at.y + pic.box.y0, pic.box.x1 - pic.box.x0, pic.box.y1 - pic.box.y0);
+        return;
+      }
+      // Parts on the other side, and parts whose picture is not here (yet): where they are.
+      if (f.courtyard && (f.side === 'bottom' || pic === undefined)) {
+        polyline(ctx, f.courtyard, true);
+        ctx.strokeStyle = '#ffffff55';
+        ctx.lineWidth = px;
+        ctx.setLineDash([2 * px, 3 * px]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    });
 }
 
 // ───────────────────────── picking

@@ -50,7 +50,6 @@ import {
   type Clip,
   type ItemView,
   type LabelKind,
-  type LibraryEntry,
   type PcbProjectInfo,
   type Pt,
   type SchBox,
@@ -58,10 +57,12 @@ import {
   type SExpr,
   type SheetContext,
 } from '@tariro-studio/core';
-import { CircuitBoard, Redo2, Save, Search, Trash2, Undo2, X, ZoomIn, ZoomOut, Copy, Maximize } from '../ui/icons';
-import PartGlyph from './PartGlyph';
+import { CircuitBoard, Redo2, Save, Trash2, Undo2, X, ZoomIn, ZoomOut, Copy, Maximize } from '../ui/icons';
+import PartPicture from './PartPicture';
+import type { DrawingPanels, DropTarget, PlaceRequest } from './placing';
+import ToolTip from './ToolTip';
 import schematicIcon from '../assets/pcb/schematic.png';
-import { Busy, Conflict, Note, isError, usePcbHost } from './ui';
+import { Busy, Conflict, DetailsButton, Note, isError, usePcbHost } from './ui';
 import { saveOnLeave, takeDraft, useAutosave } from './saving';
 import './schematic.css';
 
@@ -187,9 +188,6 @@ interface Armed {
   name: string;
 }
 
-/** A part to place, sent from the side panel's Parts list. */
-export type PlaceRequest = { kind: 'starter'; partId: string } | { kind: 'library'; lib: string; name: string };
-
 // ───────────────────────── drawing ─────────────────────────
 
 const BLANK = () => parseSchematic('(kicad_sch (version 20231120) (generator "tariro_studio") (uuid "00000000-0000-0000-0000-000000000000") (paper "A4") (lib_symbols))');
@@ -295,14 +293,12 @@ export default function SchematicEditor(props: {
   /** The full schematic editor has this project open: editing here would overwrite each other. */
   editing: boolean;
   onOpenFullEditor(): void;
-  placeRequest: PlaceRequest | null;
-  onPlaceTaken(): void;
   /** Parts selected on the board (cross-probing), and where to report the parts selected here. */
   probe?: { refs: string[]; n: number } | null;
   onProbe?(refs: string[]): void;
   /** Go to the board and bring it up to date with this schematic (already saved). */
   onToBoard(): void;
-}) {
+} & DrawingPanels) {
   const { project, revision, kicadReady, editing } = props;
   const readOnly = editing;
   const { online } = usePcbHost();
@@ -350,6 +346,8 @@ export default function SchematicEditor(props: {
   const spaceHeld = useRef(false);
   const pressWire = useRef<{ x: number; y: number } | null>(null);
   const fitted = useRef(false);
+  /** The canvas's size when it was last looked at, and whether the whole drawing was fitted into it. */
+  const steady = useRef({ w: 0, h: 0, fit: false });
 
   const shown = preview ?? doc;
   const view = useMemo(() => (shown && ctx ? buildView(shown, ctx) : null), [shown, ctx]);
@@ -542,6 +540,7 @@ export default function SchematicEditor(props: {
     const bw = Math.max(b.x1 - b.x0, 10);
     const bh = Math.max(b.y1 - b.y0, 10);
     const s = Math.min(40, Math.max(0.3, Math.min((w - pad * 2) / bw, (h - pad * 2) / bh)));
+    steady.current = { w, h, fit: false };
     setCam({ s, x: w / 2 - ((b.x0 + b.x1) / 2) * s, y: h / 2 - ((b.y0 + b.y1) / 2) * s });
   }, []);
   const contentBox = useCallback((): SchBox | null => {
@@ -584,8 +583,27 @@ export default function SchematicEditor(props: {
   }, [selection]);
   const fit = useCallback(() => {
     const b = contentBox();
-    if (b) fitTo(b);
+    if (!b) return;
+    // A few parts on a new sheet are not blown up to fill it: there is room left to draw.
+    const [mx, my] = [Math.max(0, ROOM.w - (b.x1 - b.x0)) / 2, Math.max(0, ROOM.h - (b.y1 - b.y0)) / 2];
+    fitTo({ x0: b.x0 - mx, y0: b.y0 - my, x1: b.x1 + mx, y1: b.y1 + my });
+    steady.current.fit = true;
   }, [contentBox, fitTo]);
+  // A panel folded away or opened: the fitted drawing fills the new room, any other view keeps its middle.
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      const was = steady.current;
+      const [w, h] = [el.clientWidth, el.clientHeight];
+      if (!was.w || (w === was.w && h === was.h)) return;
+      if (was.fit) return fit();
+      steady.current = { w, h, fit: false };
+      setCam((c) => ({ ...c, x: c.x + (w - was.w) / 2, y: c.y + (h - was.h) / 2 }));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [fit, doc === null]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (view && !fitted.current) {
       fitted.current = true;
@@ -597,6 +615,7 @@ export default function SchematicEditor(props: {
   }, [sheet.file]);
   const zoomAt = useCallback((factor: number, sx?: number, sy?: number) => {
     const el = wrapRef.current;
+    steady.current.fit = false;
     setCam((c) => {
       const px = sx ?? (el ? el.clientWidth / 2 : 0);
       const py = sy ?? (el ? el.clientHeight / 2 : 0);
@@ -613,6 +632,7 @@ export default function SchematicEditor(props: {
       e.preventDefault();
       const r = el.getBoundingClientRect();
       if (!e.ctrlKey && Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.5) {
+        steady.current.fit = false;
         setCam((c) => ({ ...c, x: c.x - e.deltaX, y: c.y - e.deltaY }));
         return;
       }
@@ -773,7 +793,7 @@ export default function SchematicEditor(props: {
     }
     if (tool === 'wire' || tool === 'bus' || tool === 'line') return wireClick(p);
     if (tool === 'part' || tool === 'power') {
-      if (!armed) return setStatus({ kind: 'info', text: tool === 'part' ? 'Choose a part from the list first.' : 'Choose a power port from the list first.' });
+      if (!armed) return setStatus({ kind: 'info', text: tool === 'part' ? 'Choose a part in the Parts panel first' : 'Choose a power port from the list first' });
       placeAt(snapClick(p, tool === 'power'));
       return;
     }
@@ -797,6 +817,7 @@ export default function SchematicEditor(props: {
     const p = toSheet(m);
     if (d?.kind === 'pan') {
       const moved = d.moved || Math.abs(m.clientX - d.sx) + Math.abs(m.clientY - d.sy) > 3;
+      if (moved) steady.current.fit = false;
       setCam((cc) => ({ ...cc, x: d.cx + (m.clientX - d.sx), y: d.cy + (m.clientY - d.sy) }));
       if (moved !== d.moved) setDrag({ ...d, moved });
       return;
@@ -864,7 +885,8 @@ export default function SchematicEditor(props: {
     if (hit?.kind === 'sheet' && hit.sheetFile) void enterSheet(hit);
     else if (hit) {
       setSelection([hit.uuid]);
-      requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.sch-inspector input, .sch-inspector textarea')?.focus());
+      props.onDetails(true);
+      setTimeout(() => document.querySelector<HTMLInputElement>('.sch-inspector input, .sch-inspector textarea')?.focus(), 60);
     }
   };
 
@@ -950,8 +972,18 @@ export default function SchematicEditor(props: {
   };
 
   const arm = useCallback(
-    async (req: PlaceRequest | { kind: 'power'; net: string }) => {
+    async (req: PlaceRequest | { kind: 'power'; net: string }): Promise<Armed | null> => {
       setStatus(null);
+      const failed = (text: string) => {
+        setStatus({ kind: 'error', text });
+        props.onPlacingDone();
+        return null;
+      };
+      const carry = (t: 'part' | 'power', a: Armed) => {
+        setToolState(t);
+        setArmed(a);
+        return a;
+      };
       try {
         if (req.kind === 'power') {
           let def: SExpr[] | undefined;
@@ -963,28 +995,24 @@ export default function SchematicEditor(props: {
           const custom = !known;
           def ??= powerPortSymbol(custom ? (/GND/i.test(req.net) ? 'GND' : 'VCC') : req.net);
           const libId = custom ? `power:${/GND/i.test(req.net) ? 'GND' : 'VCC'}` : `power:${req.net}`;
-          setToolState('power');
-          setArmed({ def, libId, value: req.net, name: req.net });
-          return;
+          return carry('power', { def, libId, value: req.net, name: req.net });
         }
         if (req.kind === 'starter') {
           const part = PCB_CATALOGUE.find((p) => p.id === req.partId);
           const r = await window.studio.pcb.starterPart(project.id, req.partId);
-          if (isError(r)) return setStatus({ kind: 'error', text: r.error });
-          setToolState('part');
-          setArmed({ def: parseSymbolDef(r.symbol), libId: r.libId, value: part?.value, footprint: r.footprint, name: part?.name ?? req.partId });
+          if (isError(r)) return failed(r.error);
           if (r.generated) setStatus({ kind: 'info', text: `${part?.name ?? 'This part'} uses a symbol or footprint Tariro drew (kept in the project's own library). Check it against the datasheet before ordering boards.` });
-          return;
+          return carry('part', { def: parseSymbolDef(r.symbol), libId: r.libId, value: part?.value, footprint: r.footprint, name: part?.name ?? req.partId });
         }
+        if (req.kind === 'footprint') return failed('That is a footprint: it goes on the board, not the schematic');
         const r = await window.studio.pcb.libSymbol(req.lib, req.name);
-        if (isError(r)) return setStatus({ kind: 'error', text: r.error });
-        setToolState('part');
-        setArmed({ def: parseSymbolDef(r.text), libId: `${req.lib}:${req.name}`, name: req.name });
+        if (isError(r)) return failed(r.error);
+        return carry('part', { def: parseSymbolDef(r.text), libId: `${req.lib}:${req.name}`, name: req.value ?? req.name, ...(req.value ? { value: req.value } : {}), ...(req.footprint ? { footprint: req.footprint } : {}) });
       } catch (err) {
-        setStatus({ kind: 'error', text: `That part could not be read: ${(err as Error).message}` });
+        return failed(`That part could not be read: ${(err as Error).message}`);
       }
     },
-    [ready, project.id],
+    [ready, project.id], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   // A part chosen in the side panel's Parts list.
@@ -994,6 +1022,56 @@ export default function SchematicEditor(props: {
     props.onPlaceTaken();
     queueMicrotask(() => void arm(req));
   }, [props.placeRequest]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (tool !== 'part') props.onPlacingDone();
+  }, [tool]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** The Place a part tool with nothing chosen yet opens the Parts panel, ready to type. */
+  const pickTool = useCallback(
+    (t: SchTool) => {
+      setTool(t);
+      if (t === 'part') props.onFindParts();
+    },
+    [setTool], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
+  // A part dragged from the Parts panel: its symbol follows the pointer, and stays where it is let go.
+  const dragged = useRef<Promise<Armed | null> | null>(null);
+  const target: DropTarget = {
+    begin: (r) => {
+      setSelection([]);
+      setOrient({ angle: 0, mirror: null });
+      dragged.current = readOnly ? Promise.resolve(null) : arm(r);
+    },
+    over: (x, y) => {
+      const r = wrapRef.current?.getBoundingClientRect();
+      const inside = !!r && x > r.left && x < r.right && y > r.top && y < r.bottom;
+      setCursor(inside ? snapClick(toSheet({ clientX: x, clientY: y })) : null);
+      return inside;
+    },
+    drop: (x, y) => {
+      const waiting = dragged.current;
+      dragged.current = null;
+      const r = wrapRef.current?.getBoundingClientRect();
+      const at = r && x > r.left && x < r.right && y > r.top && y < r.bottom ? snapClick(toSheet({ clientX: x, clientY: y })) : null;
+      void waiting?.then((a) => {
+        const { doc: d, ctx: c } = live.current;
+        setTool('select');
+        if (!a || !at || !d || !c) return;
+        const placed = placeSymbol(d, a.def, a.libId, at, { value: a.value, footprint: a.footprint, ctx: c });
+        commit(placed.root, [placed.id]);
+      });
+    },
+    cancel: () => {
+      const waiting = dragged.current;
+      dragged.current = null;
+      void waiting?.then(() => setTool('select'));
+      setCursor(null);
+    },
+  };
+  const { onDropTarget } = props;
+  useLayoutEffect(() => onDropTarget(target));
+  useEffect(() => () => onDropTarget(null), [onDropTarget]);
 
   // ── keyboard ──
 
@@ -1063,7 +1141,7 @@ export default function SchematicEditor(props: {
       const tool = TOOL_BY_KEY.get(k);
       if (tool) {
         handled();
-        setTool(tool);
+        pickTool(tool);
       }
     };
     const onUp = (e: KeyboardEvent) => {
@@ -1075,7 +1153,7 @@ export default function SchematicEditor(props: {
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('keyup', onUp, true);
     };
-  }, [act, fit, redo, save, setTool, undo, zoomAt]);
+  }, [act, fit, pickTool, redo, save, setTool, undo, zoomAt]);
 
   // ── drawing the overlay ──
 
@@ -1172,6 +1250,7 @@ export default function SchematicEditor(props: {
           {editing ? 'Full editor is open' : 'Full editor'}
         </button>
         )}
+        <DetailsButton open={props.details} onDetails={props.onDetails} testid="sch-details" />
       </div>
 
       {readOnly && (
@@ -1181,12 +1260,12 @@ export default function SchematicEditor(props: {
       )}
       {conflict !== null && <Conflict what="schematic" onLoad={() => openText(conflict, projectName.current, sheet)} onKeep={() => setConflict(null)} />}
 
-      <div className="sch-work">
+      <div className={`sch-work${props.details ? '' : ' no-details'}`}>
         <div className="sch-tools" role="toolbar" aria-label="Schematic tools" aria-orientation="vertical">
           {TOOL_GROUPS.map((group, gi) => (
             <div key={gi} className="sch-tool-group">
               {group.map((t) => (
-                <button key={t.id} type="button" className={tool === t.id ? 'on' : ''} aria-pressed={tool === t.id} aria-label={t.name} data-tip={t.name} data-keys={t.key} disabled={readOnly && t.id !== 'select'} onClick={() => setTool(t.id)} data-testid={`sch-tool-${t.id}`}>
+                <button key={t.id} type="button" className={tool === t.id ? 'on' : ''} aria-pressed={tool === t.id} aria-label={t.name} data-tip={t.name} data-keys={t.key} disabled={readOnly && t.id !== 'select'} onClick={() => pickTool(t.id)} data-testid={`sch-tool-${t.id}`}>
                   <ToolGlyph tool={t.id} />
                 </button>
               ))}
@@ -1195,46 +1274,6 @@ export default function SchematicEditor(props: {
         </div>
 
         <div className="sch-canvas-col">
-          <div className="sch-options" data-testid="sch-options">
-            <strong>{toolDef.name}</strong>
-            {(tool === 'label' || tool === 'global' || tool === 'hier') && (
-              <>
-                <label className="sch-opt">
-                  Name
-                  <input value={labelText} onChange={(e) => setLabelText(e.target.value)} maxLength={80} spellCheck={false} data-testid="sch-label-text" />
-                </label>
-                {tool !== 'label' && (
-                  <label className="sch-opt">
-                    Signal
-                    <select value={labelShape} onChange={(e) => setLabelShapeState(e.target.value)}>
-                      {LABEL_SHAPES.map((s) => (
-                        <option key={s} value={s}>
-                          {SHAPE_NAME[s]}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-              </>
-            )}
-            {tool === 'text' && (
-              <label className="sch-opt grow">
-                Text
-                <input value={noteText} onChange={(e) => setNoteText(e.target.value)} maxLength={400} />
-              </label>
-            )}
-            {(tool === 'part' || tool === 'power') && armed && (
-              <span className="sch-armed">
-                Placing <b>{armed.name}</b>
-                {orient.angle ? `, turned ${orient.angle}°` : ''}
-                {orient.mirror ? ', flipped' : ''}
-              </span>
-            )}
-            <span className="sch-hint" title={toolDef.hint}>
-              {toolDef.hint}
-            </span>
-          </div>
-
           <div className={`sch-canvas tool-${tool}${drag?.kind === 'pan' ? ' panning' : ''}`} ref={wrapRef}>
             <svg
               ref={svgRef}
@@ -1301,8 +1340,48 @@ export default function SchematicEditor(props: {
                 </button>
               </div>
             )}
-            {tool === 'part' && !readOnly && <PartPicker kicadReady={ready} armed={armed} onPick={(r) => void arm(r)} />}
-            {tool === 'power' && !readOnly && <PowerPicker armed={armed} onPick={(net) => void arm({ kind: 'power', net })} />}
+            {tool !== 'select' && (
+              <div className="sch-float">
+                <div className="sch-options" data-testid="sch-options">
+                  <strong>{toolDef.name}</strong>
+                  {(tool === 'label' || tool === 'global' || tool === 'hier') && (
+                    <>
+                      <label className="sch-opt">
+                        Name
+                        <input value={labelText} onChange={(e) => setLabelText(e.target.value)} maxLength={80} spellCheck={false} data-testid="sch-label-text" />
+                      </label>
+                      {tool !== 'label' && (
+                        <label className="sch-opt">
+                          Signal
+                          <select value={labelShape} onChange={(e) => setLabelShapeState(e.target.value)}>
+                            {LABEL_SHAPES.map((s) => (
+                              <option key={s} value={s}>
+                                {SHAPE_NAME[s]}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                    </>
+                  )}
+                  {tool === 'text' && (
+                    <label className="sch-opt grow">
+                      Text
+                      <input value={noteText} onChange={(e) => setNoteText(e.target.value)} maxLength={400} />
+                    </label>
+                  )}
+                  {(tool === 'part' || tool === 'power') && armed && (
+                    <span className="sch-armed">
+                      Placing <b>{armed.name}</b>
+                      {orient.angle ? `, turned ${orient.angle}°` : ''}
+                      {orient.mirror ? ', flipped' : ''}
+                    </span>
+                  )}
+                </div>
+                <ToolTip text={toolDef.hint} />
+                {tool === 'power' && !readOnly && <PowerPicker armed={armed} onPick={(net) => void arm({ kind: 'power', net })} />}
+              </div>
+            )}
             <div className="sch-zoom">
               <span className="sch-coords" aria-live="off">
                 {cursor ? `${cursor.x.toFixed(2)}, ${cursor.y.toFixed(2)} mm` : `${view.paper.name}`}
@@ -1324,6 +1403,7 @@ export default function SchematicEditor(props: {
           </div>
         </div>
 
+        {props.details && (
         <Inspector
           view={view}
           conn={conn}
@@ -1344,11 +1424,14 @@ export default function SchematicEditor(props: {
           }}
           onEnterSheet={(v) => void enterSheet(v)}
         />
+        )}
       </div>
     </div>
   );
 }
 
+/** The least of the sheet a fitted view shows (mm). */
+const ROOM = { w: 200, h: 130 };
 const SHAPE_NAME: Record<string, string> = { input: 'In', output: 'Out', bidirectional: 'Both ways', tri_state: 'Tri-state', passive: 'Passive' };
 
 function IconBtn({ label, keys, onClick, disabled, children, testid }: { label: string; keys?: string; onClick(): void; disabled?: boolean; children: ReactNode; testid?: string }) {
@@ -1372,66 +1455,6 @@ const SelectionBoxes = memo(function SelectionBoxes({ items }: { items: ItemView
 });
 
 // ───────────────────────── pickers ─────────────────────────
-
-function PartPicker({ kicadReady, armed, onPick }: { kicadReady: boolean; armed: Armed | null; onPick(r: PlaceRequest): void }) {
-  const [query, setQuery] = useState('');
-  const [found, setFound] = useState<{ q: string; r: { entries: LibraryEntry[]; truncated: boolean } | { error: string } } | null>(null);
-  const q = query.trim();
-  useEffect(() => {
-    if (!kicadReady || q.length < 2) return;
-    const t = setTimeout(() => void window.studio.pcb.libSearch('symbol', '', q).then((r) => setFound({ q, r: isError(r) ? r : { entries: r.entries, truncated: r.truncated } })), 220);
-    return () => clearTimeout(t);
-  }, [q, kicadReady]);
-  const busy = q.length >= 2 && found?.q !== q;
-  const result = found?.r ?? null;
-  const starters = PCB_CATALOGUE.filter((p) => !p.mechanical && (!q || `${p.name} ${p.value} ${p.category} ${p.description}`.toLowerCase().includes(q.toLowerCase())));
-  return (
-    <div className="sch-picker" data-testid="sch-part-picker" onPointerDown={(e) => e.stopPropagation()}>
-      <label className="pcb-search">
-        <Search className="icon sm" aria-hidden="true" />
-        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Resistor, LED, LM358, ESP32" aria-label="Search for a part" autoFocus data-testid="sch-part-search" />
-      </label>
-      <div className="sch-picker-scroll">
-        {starters.length > 0 && <h5>Starter parts</h5>}
-        <div className="sch-picker-grid">
-          {starters.map((p) => (
-            <button key={p.id} type="button" className={armed?.name === p.name ? 'on' : ''} onClick={() => onPick({ kind: 'starter', partId: p.id })} title={p.description} data-testid={`sch-starter-${p.id}`}>
-              <PartGlyph part={p.id} />
-              <span>{p.name}</span>
-            </button>
-          ))}
-        </div>
-        {kicadReady ? (
-          <>
-            <h5>Component libraries</h5>
-            {q.length < 2 ? (
-              <p className="pcb-empty">Type at least two letters to search every symbol library.</p>
-            ) : busy && !result ? (
-              <Busy text="Searching (the first search takes a few seconds)…" />
-            ) : result && isError(result) ? (
-              <p className="pcb-empty">{result.error}</p>
-            ) : result ? (
-              <ul className="sch-libresults">
-                {result.entries.slice(0, 120).map((e) => (
-                  <li key={`${e.lib}:${e.name}`}>
-                    <button type="button" className={armed?.libId === `${e.lib}:${e.name}` ? 'on' : ''} onClick={() => onPick({ kind: 'library', lib: e.lib, name: e.name })}>
-                      <strong>{e.name}</strong> <span className="muted">{e.lib}</span>
-                      {e.description && <small>{e.description}</small>}
-                    </button>
-                  </li>
-                ))}
-                {!result.entries.length && <li className="pcb-empty">Nothing found</li>}
-                {(result.truncated || result.entries.length > 120) && <li className="pcb-empty">More results: type more to narrow them</li>}
-              </ul>
-            ) : null}
-          </>
-        ) : (
-          <p className="pcb-empty">Install the PCB engine to search its component libraries. The starter parts work without it.</p>
-        )}
-      </div>
-    </div>
-  );
-}
 
 function PowerPicker({ armed, onPick }: { armed: Armed | null; onPick(net: string): void }) {
   const [custom, setCustom] = useState('');
@@ -1544,6 +1567,11 @@ function Inspector(props: {
     const pins = one.pins ?? [];
     body = (
       <section data-testid="sch-properties">
+        {!one.power && one.footprint && (
+          <div className="sch-look">
+            <PartPicture footprint={one.footprint} value={one.value ?? ''} />
+          </div>
+        )}
         <h4>{one.power ? 'Power port' : 'Part'}</h4>
         <p className="sch-libid">{one.libId}</p>
         {one.power ? (
@@ -1684,6 +1712,7 @@ function Inspector(props: {
             {parts.map((p) => (
               <li key={p.uuid}>
                 <button type="button" onClick={() => props.onSelect([p.uuid], p.box)}>
+                  <PartPicture footprint={p.footprint ?? ''} value={p.value ?? ''} />
                   <strong>{p.ref}</strong>
                   <span>{p.value}</span>
                 </button>
@@ -1691,7 +1720,7 @@ function Inspector(props: {
             ))}
           </ul>
         ) : (
-          <p className="pcb-empty">No parts yet. Press A, or pick the part tool on the left, to place one.</p>
+          <p className="pcb-empty">No parts yet. Drag one in from the Parts panel, or press A to search.</p>
         )}
         <h4>Connections</h4>
         <p className={`sch-live${open ? ' warn' : ''}`} data-testid="sch-open-pins">
@@ -1707,7 +1736,7 @@ function Inspector(props: {
   }
 
   return (
-    <aside className="sch-inspector pcb-inspector" aria-label="Properties">
+    <aside className="sch-inspector" aria-label="Properties">
       {body}
       {erc && <ErcList erc={erc} ctx={ctx} view={view} onFocus={props.onFocus} onSelect={props.onSelect} dirty={props.dirty} />}
     </aside>

@@ -21,7 +21,6 @@ import {
   type DesignProposal,
   type EngineSetupState,
   type KicadStatus,
-  type LibraryEntry,
   type Netlist,
   type PcbEditor,
   type PcbExportKind,
@@ -42,16 +41,20 @@ import {
   Upload,
   X,
   Cpu,
+  Maximize,
+  Minimize,
+  PanelLeftClose,
 } from '../ui/icons';
 import BoardThumb from './BoardThumb';
-import PartGlyph from './PartGlyph';
 import pcbIcon from '../assets/pcb/pcb-designer.png';
 import schematicIcon from '../assets/pcb/schematic.png';
 import assistantIcon from '../assets/pcb/assistant.png';
 import { useOnline } from '../online/api';
 import { Busy, isError, Note, PcbHost, usePcbHost } from './ui';
 import { AutoroutePanel, ManufacturingWizard, RulesTab } from './StudioTools';
-import SchematicEditor, { type PlaceRequest } from './SchematicEditor';
+import SchematicEditor from './SchematicEditor';
+import PartsPanel from './PartsPanel';
+import { requestKey, type DrawingPanels, type DropTarget, type PartDrag, type PlaceRequest } from './placing';
 import BoardEditor, { type BoardProbe } from './BoardEditor';
 import Calculators from './Calculators';
 import './pcb.css';
@@ -64,6 +67,17 @@ type Side = 'projects' | 'parts' | 'history';
 
 /** The side panel lies over the work on narrow windows (pcb.css uses the same width). */
 const sideOverlays = () => window.matchMedia('(max-width: 1100px)').matches;
+
+/** Whether the details beside a drawing were showing when it was last left. */
+const PANELS = 'tariro.pcb.panels';
+function keptDetails(): boolean {
+  if (sideOverlays()) return !window.matchMedia('(max-width: 900px)').matches;
+  try {
+    return (JSON.parse(localStorage.getItem(PANELS) ?? '{}') as { details?: boolean }).details !== false;
+  } catch {
+    return true;
+  }
+}
 
 /** The tabs that have a picture of their own. */
 const TAB_ICON: Partial<Record<Tab, string>> = { schematic: schematicIcon, board: pcbIcon, assistant: assistantIcon };
@@ -83,7 +97,6 @@ const TABS: Array<[Tab, string]> = [
 /** Views that draw a board or schematic: they sit on the work surface. */
 const CANVAS_TABS: Tab[] = ['schematic', 'board', '3d'];
 
-const svgUrl = (svg: string) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 /** Zoom and pan over one of KiCad's drawings. */
@@ -112,6 +125,21 @@ export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose:
   // Where there is no room for it beside the work, the side panel opens over it: closed until asked for.
   const [side, setSide] = useState<Side | null>(() => (sideOverlays() ? null : 'projects'));
   const doneWithSide = () => sideOverlays() && setSide(null);
+  /** The details beside a drawing (properties, layers, checks). */
+  const [details, setDetails] = useState(keptDetails);
+  /** Every panel folded away: only the drawing and its tools. */
+  const [only, setOnly] = useState(false);
+  useEffect(() => {
+    if (!sideOverlays()) localStorage.setItem(PANELS, JSON.stringify({ details }));
+  }, [details]);
+  const showSide = (next: Side | null) => {
+    setSide(next);
+    setOnly(false);
+  };
+  const showDetails = useCallback((on: boolean) => {
+    setDetails(on);
+    setOnly(false);
+  }, []);
   const [message, setMessage] = useState<{ kind: 'error' | 'ok' | 'info' | 'warn'; text: string } | null>(null);
   const [editors, setEditors] = useState<Set<string>>(new Set());
   /** Bumped when KiCad saves the open project's files, so the previews redraw. */
@@ -121,6 +149,16 @@ export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose:
   const [routing, setRouting] = useState(false);
   /** A part chosen in the Parts panel, for the schematic editor to place. */
   const [placeRequest, setPlaceRequest] = useState<PlaceRequest | null>(null);
+  /** The part being placed, marked in the Parts panel until the drawing is done with it. */
+  const [placing, setPlacing] = useState<string | null>(null);
+  const onPlacingDone = useCallback(() => setPlacing(null), []);
+  /** Counts the times the search box of the Parts panel was asked for (the Place a part tool). */
+  const [partsFocus, setPartsFocus] = useState(0);
+  const findParts = useCallback(() => {
+    setSide('parts');
+    setOnly(false);
+    setPartsFocus((n) => n + 1);
+  }, []);
   /** Cross-probing: parts selected in one editor are selected in the other. */
   const [probe, setProbe] = useState<(BoardProbe & { from: 'schematic' | 'board' }) | null>(null);
   const probeFrom = (from: 'schematic' | 'board') => (refs: string[]) => setProbe((p) => ({ refs, from, n: (p?.n ?? 0) + 1 }));
@@ -169,11 +207,31 @@ export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose:
     });
   }, [current]);
 
+  const lastSide = useRef<Side>('projects');
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !e.defaultPrevented && onClose();
+    if (side) lastSide.current = side;
+  }, [side]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      if (e.key === 'Escape') return onClose();
+      const t = e.target as HTMLElement | null;
+      if (t && (['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName) || t.isContentEditable)) return;
+      if (e.key === '\\' && (e.ctrlKey || e.metaKey)) setOnly((x) => !x);
+      else if (e.ctrlKey || e.metaKey || e.altKey) return;
+      else if (e.key === '[') {
+        // With every panel put away, the key brings its own back.
+        setSide((x) => (x && !only ? null : lastSide.current));
+        setOnly(false);
+      } else if (e.key === ']') {
+        setDetails((x) => only || !x);
+        setOnly(false);
+      } else return;
+      e.preventDefault();
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [onClose, only]);
 
   // A project without a schematic or board gets one when it is first saved: the views that need it open up.
   const currentId = current && !(current.hasBoard && current.hasSchematic) ? current.id : null;
@@ -234,30 +292,110 @@ export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose:
     setMessage({ kind: 'ok', text: isOnline ? `Imported "${r.name}" into your account` : `Imported "${r.name}" into the projects folder` });
     opened(r);
   };
+  /** Drawing a schematic needs the parts, not the list of projects. */
+  const toDraw = (id: Tab) => {
+    if (id === 'schematic' && side === 'projects' && !sideOverlays()) setSide('parts');
+    setTab(id);
+  };
   function opened(p: PcbProjectInfo, goTo: Tab = 'overview') {
     openPressed.current++;
     setCurrent(p);
-    setTab(goTo);
+    toDraw(goTo);
     setRevision((x) => x + 1);
     void refreshList();
   }
+
+  // ── a part dragged from the Parts panel ──
+  const dropOn = useRef<DropTarget | null>(null);
+  const setDropTarget = useCallback((t: DropTarget | null) => {
+    dropOn.current = t;
+  }, []);
+  const carried = useRef<{ request: PlaceRequest; to: DropTarget | null } | null>(null);
+  const [carrying, setCarrying] = useState(false);
+  const drag: PartDrag = {
+    start: (request) => {
+      carried.current = { request, to: null };
+      setCarrying(true);
+      setPlacing(requestKey(request));
+      if (tab !== 'schematic' && tab !== 'board') setTab('schematic');
+    },
+    move: (x, y) => {
+      const c = carried.current;
+      const t = dropOn.current;
+      if (!c || !t) return false;
+      if (!c.to) t.begin(c.request);
+      c.to = t;
+      return t.over(x, y);
+    },
+    end: (x, y) => {
+      setCarrying(false);
+      doneWithSide();
+      if (carried.current?.to) dropOn.current?.drop(x, y);
+      else setPlacing(null);
+      carried.current = null;
+    },
+    cancel: () => {
+      setCarrying(false);
+      setPlacing(null);
+      if (carried.current?.to) dropOn.current?.cancel();
+      carried.current = null;
+    },
+  };
+  const onDrawing = tab === 'schematic' || tab === 'board';
+  const sideShown = side && !only ? side : null;
   const openEditors = current ? (['schematic', 'pcb'] as const).filter((e) => editors.has(`${current.id}:${e}`)) : [];
 
   return (
     <PcbHost.Provider value={host}>
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <section className="modal ai-panel pcb-panel" role="dialog" aria-label="PCB Designer" data-testid="pcb-panel">
-        <header className="ai-head pcb-head">
-          <h2>
+    <div className="modal-backdrop pcb-full">
+      <section className={`modal ai-panel pcb-panel${only ? ' only' : ''}`} role="dialog" aria-label="PCB Designer" data-testid="pcb-panel">
+        <header className="pcb-head">
+          <h2 title={current ? `${current.name}, in the PCB Designer` : undefined}>
             <img className="pcb-app-icon lg" src={pcbIcon} alt="" aria-hidden="true" />
-            PCB Designer
+            <span>{current ? current.name : 'PCB Designer'}</span>
           </h2>
-          <p>{current ? current.name : 'Circuit boards from schematic to manufacturing files, inside Tariro Studio'}</p>
-          <button type="button" className="btn ghost icon-only" onClick={onClose} aria-label="Close" data-testid="pcb-close">
+          <div className="pcb-tabs" role="tablist" aria-label="Views">
+            {tabs.map(([id, label]) => {
+              const needsProject = id !== 'overview' && id !== 'assistant' && id !== 'calc';
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === id}
+                  className={tab === id ? 'on' : ''}
+                  disabled={needsProject && !current}
+                  title={needsProject && !current ? 'Open or create a project first' : undefined}
+                  onClick={() => {
+                    tabPressed.current++;
+                    toDraw(id);
+                    setMessage(null);
+                  }}
+                  data-testid={`pcb-tab-${id}`}
+                >
+                  {TAB_ICON[id] && <img className="pcb-app-icon" src={TAB_ICON[id]} alt="" aria-hidden="true" />}
+                  {id === 'overview' && !current ? 'Start' : label}
+                </button>
+              );
+            })}
+          </div>
+          <div className="pcb-status" data-testid="pcb-status">
+            {openEditors.map((e) => (
+              <span key={e}>{e === 'pcb' ? 'PCB editor open' : 'Schematic editor open'}</span>
+            ))}
+            <span className={`pcb-engine${kicadReady || isOnline ? ' ok' : status === null ? '' : ' off'}`} data-testid="pcb-engine" title={kicadReady && status?.version ? `PCB engine ${status.version}` : isOnline ? 'Your work is saved in your Tariro account' : undefined}>
+              <i className="pcb-ring" aria-hidden="true" />
+              <span>{status === null ? 'Starting' : isOnline ? 'Saved in your account' : kicadReady ? 'PCB engine ready' : 'PCB engine not installed'}</span>
+            </span>
+          </div>
+          <button type="button" className={`btn ghost icon-only${only ? ' on' : ''}`} onClick={() => setOnly(!only)} aria-pressed={only} aria-label={only ? 'Show the panels' : 'Hide the panels'} data-tip={only ? 'Show the panels' : 'Hide the panels'} data-keys="Ctrl \\" data-testid="pcb-only">
+            {only ? <Minimize className="icon" /> : <Maximize className="icon" />}
+          </button>
+          <button type="button" className="btn ghost icon-only" onClick={onClose} aria-label="Close the PCB Designer" data-testid="pcb-close">
             <X className="icon" />
           </button>
         </header>
-        <div className={`pcb-body${side ? '' : ' no-side'}`}>
+        <div className={`pcb-body${sideShown ? '' : ' no-side'}`}>
           <nav className="pcb-rail" aria-label="Panels">
             {(
               [
@@ -266,16 +404,22 @@ export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose:
                 ['history', 'History', History],
               ] as const
             ).map(([id, label, Icon]) => (
-              <button key={id} type="button" className={side === id ? 'on' : ''} aria-pressed={side === id} onClick={() => setSide(side === id ? null : id)} data-testid={`pcb-rail-${id}`} data-tip={side === id ? `Hide ${label.toLowerCase()}` : undefined}>
+              <button key={id} type="button" className={sideShown === id ? 'on' : ''} aria-pressed={sideShown === id} onClick={() => showSide(sideShown === id ? null : id)} data-testid={`pcb-rail-${id}`} data-tip={sideShown === id ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`} data-keys={side === id ? '[' : undefined}>
                 <Icon className="icon" aria-hidden="true" />
                 <span>{label}</span>
               </button>
             ))}
           </nav>
-          {side && <button type="button" className="pcb-side-shade" onClick={() => setSide(null)} aria-label="Close the panel" tabIndex={-1} />}
-          {side && (
-            <aside className="pcb-side" aria-label={side}>
-              {side === 'projects' && (
+          {sideShown && !carrying && <button type="button" className="pcb-side-shade" onClick={() => setSide(null)} aria-label="Close the panel" tabIndex={-1} />}
+          {sideShown && (
+            <aside className={`pcb-side${carrying ? ' carrying' : ''}`} aria-label={sideShown}>
+              <header className="pcb-side-head">
+                <h3>{sideShown === 'projects' ? 'Projects' : sideShown === 'parts' ? 'Parts' : 'History'}</h3>
+                <button type="button" className="btn ghost small icon-only" onClick={() => setSide(null)} aria-label="Fold this panel away" data-tip="Fold away" data-keys="[" data-testid="pcb-side-fold">
+                  <PanelLeftClose className="icon sm" />
+                </button>
+              </header>
+              {sideShown === 'projects' && (
                 <Explorer
                   list={list}
                   current={current}
@@ -295,51 +439,27 @@ export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose:
                   onMessage={setMessage}
                 />
               )}
-              {side === 'parts' && (
+              {sideShown === 'parts' && (
                 <PartsPanel
                   status={status}
-                  onPlace={
-                    current
-                      ? (r) => {
-                          doneWithSide();
-                          setTab('schematic');
-                          setPlaceRequest(r);
-                        }
-                      : undefined
-                  }
+                  place={!current ? null : tab === 'board' ? 'board' : 'schematic'}
+                  placing={placing}
+                  focus={partsFocus}
+                  onPlace={(r) => {
+                    doneWithSide();
+                    if (!onDrawing) setTab('schematic');
+                    setPlacing(requestKey(r));
+                    setPlaceRequest(r);
+                  }}
+                  drag={drag}
                 />
               )}
-              {side === 'history' && <HistoryPanel project={current} revision={revision} onMessage={setMessage} onRestored={() => setRevision((x) => x + 1)} />}
+              {sideShown === 'history' && <HistoryPanel project={current} revision={revision} onMessage={setMessage} onRestored={() => setRevision((x) => x + 1)} />}
             </aside>
           )}
           <div className="pcb-main">
-            <div className="pcb-tabs" role="tablist" aria-label="Views">
-              {tabs.map(([id, label]) => {
-                const needsProject = id !== 'overview' && id !== 'assistant' && id !== 'calc';
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    role="tab"
-                    aria-selected={tab === id}
-                    className={tab === id ? 'on' : ''}
-                    disabled={needsProject && !current}
-                    title={needsProject && !current ? 'Open or create a project first' : undefined}
-                    onClick={() => {
-                      tabPressed.current++;
-                      setTab(id);
-                      setMessage(null);
-                    }}
-                    data-testid={`pcb-tab-${id}`}
-                  >
-                    {TAB_ICON[id] && <img className="pcb-app-icon" src={TAB_ICON[id]} alt="" aria-hidden="true" />}
-                    {id === 'overview' && !current ? 'Start' : label}
-                  </button>
-                );
-              })}
-            </div>
             {message && (
-              <div className="pcb-message">
+              <div className={`pcb-message ${message.kind}`}>
                 <Note kind={message.kind}>{message.text}</Note>
                 <button type="button" className="btn ghost small icon-only" onClick={() => setMessage(null)} aria-label="Dismiss">
                   <X className="icon sm" />
@@ -354,7 +474,7 @@ export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose:
                     editors={editors}
                     kicadReady={kicadReady}
                     onEdit={openEditor}
-                    onGo={setTab}
+                    onGo={toDraw}
                     onRemoved={(error) => {
                       if (error) return setMessage({ kind: 'error', text: error });
                       setCurrent(null);
@@ -390,6 +510,11 @@ export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose:
                   onOpenFullEditor={() => void openEditor('schematic')}
                   placeRequest={placeRequest}
                   onPlaceTaken={() => setPlaceRequest(null)}
+                  onPlacingDone={onPlacingDone}
+                  onFindParts={findParts}
+                  onDropTarget={setDropTarget}
+                  details={details && !only}
+                  onDetails={showDetails}
                   probe={probe?.from === 'board' ? probe : null}
                   onProbe={probeFrom('schematic')}
                   onToBoard={() => {
@@ -399,7 +524,18 @@ export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose:
                   }}
                 />
               )}
-              {tab === 'board' && current && <BoardTab project={current} revision={revision} kicadReady={kicadReady} onEdit={() => void openEditor('pcb')} editing={editors.has(`${current.id}:pcb`)} log={log} routing={routing} onRouting={setRouting} onApplied={() => setRevision((x) => x + 1)} onGoRules={() => setTab('rules')} probe={probe?.from === 'schematic' ? probe : null} onProbe={probeFrom('board')} updateRequest={updateBoard} onUpdateTaken={onUpdateTaken} />}
+              {tab === 'board' && current && (
+                <BoardTab
+                  project={current} revision={revision} kicadReady={kicadReady} onEdit={() => void openEditor('pcb')} editing={editors.has(`${current.id}:pcb`)} log={log} routing={routing} onRouting={setRouting} onApplied={() => setRevision((x) => x + 1)} onGoRules={() => setTab('rules')} probe={probe?.from === 'schematic' ? probe : null} onProbe={probeFrom('board')} updateRequest={updateBoard} onUpdateTaken={onUpdateTaken}
+                  placeRequest={placeRequest}
+                  onPlaceTaken={() => setPlaceRequest(null)}
+                  onPlacingDone={onPlacingDone}
+                  onFindParts={findParts}
+                  onDropTarget={setDropTarget}
+                  details={details && !only}
+                  onDetails={showDetails}
+                />
+              )}
               {tab === '3d' && current && <ThreeDTab project={current} revision={revision} kicadReady={kicadReady} dark={theme === 'dark'} onUseOnBench={onUseOnBench} />}
               {tab === 'rules' && current && <RulesTab project={current} revision={revision} kicadReady={kicadReady} editing={editors.has(`${current.id}:pcb`)} onEdit={() => void openEditor('pcb')} />}
               {tab === 'checks' && current && <ChecksTab project={current} kicadReady={kicadReady} />}
@@ -420,23 +556,6 @@ export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose:
             </div>
           </div>
         </div>
-        <footer className="pcb-status" data-testid="pcb-status">
-          <span className={`pcb-engine${kicadReady || isOnline ? ' ok' : status === null ? '' : ' off'}`} data-testid="pcb-engine" title={kicadReady && status?.version ? `PCB engine ${status.version}` : undefined}>
-            <i className="pcb-ring" aria-hidden="true" />
-            {status === null ? 'Starting' : isOnline ? 'Saved in your account' : kicadReady ? 'PCB engine ready' : 'PCB engine not installed'}
-          </span>
-          {current && !isOnline && (
-            <button type="button" className="pcb-status-path" onClick={() => void window.studio.pcb.reveal(current.id, 'project')} title="Show the project files">
-              {current.path.replace(/^\/home\/[^/]+/, '~')}
-            </button>
-          )}
-          <span className="pcb-status-right">
-            {openEditors.map((e) => (
-              <span key={e}>{e === 'pcb' ? 'PCB editor open' : 'Schematic editor open'}</span>
-            ))}
-            {current && !isOnline && <span>Saved {when(current.modifiedAt)}</span>}
-          </span>
-        </footer>
       </section>
     </div>
     </PcbHost.Provider>
@@ -918,12 +1037,12 @@ function ProjectOverview({ project, editors, kicadReady, onEdit, onGo, onRemoved
 
 // ───────────────────────── schematic & board ─────────────────────────
 
-function BoardTab(props: { project: PcbProjectInfo; revision: number; kicadReady: boolean; onEdit(): void; editing: boolean; log: string[]; routing: boolean; onRouting(on: boolean): void; onApplied(): void; onGoRules(): void; probe: BoardProbe | null; onProbe(refs: string[]): void; updateRequest: boolean; onUpdateTaken(): void }) {
+function BoardTab(props: { project: PcbProjectInfo; revision: number; kicadReady: boolean; onEdit(): void; editing: boolean; log: string[]; routing: boolean; onRouting(on: boolean): void; onApplied(): void; onGoRules(): void; probe: BoardProbe | null; onProbe(refs: string[]): void; updateRequest: boolean; onUpdateTaken(): void } & DrawingPanels) {
   const { project, revision, kicadReady, onEdit, editing, routing } = props;
   return (
     <div className="pcb-stage">
       <div className={`pcb-board-work${routing ? ' with-tool' : ''}`}>
-        <BoardEditor key={project.id} project={project} revision={revision} kicadReady={kicadReady} editing={editing} onOpenFullEditor={onEdit} onEngineAutoroute={() => props.onRouting(true)} onGoRules={props.onGoRules} probe={props.probe} onProbe={props.onProbe} updateRequest={props.updateRequest} onUpdateTaken={props.onUpdateTaken} />
+        <BoardEditor key={project.id} project={project} revision={revision} kicadReady={kicadReady} editing={editing} onOpenFullEditor={onEdit} onEngineAutoroute={() => props.onRouting(true)} onGoRules={props.onGoRules} probe={props.probe} onProbe={props.onProbe} updateRequest={props.updateRequest} onUpdateTaken={props.onUpdateTaken} placeRequest={props.placeRequest} onPlaceTaken={props.onPlaceTaken} onPlacingDone={props.onPlacingDone} onFindParts={props.onFindParts} onDropTarget={props.onDropTarget} details={props.details} onDetails={props.onDetails} />
         {routing && kicadReady && project.hasBoard && <AutoroutePanel project={project} editing={editing} log={props.log} onClose={() => props.onRouting(false)} onApplied={props.onApplied} />}
       </div>
     </div>
@@ -1024,180 +1143,6 @@ function ThreeDTab({ project, revision, kicadReady, dark, onUseOnBench }: { proj
       )}
       {render === 'busy' && <Busy text="Ray-tracing the board…" />}
       {render && typeof render === 'object' && ('error' in render ? <Note kind="error">{render.error}</Note> : <img className="pcb-render" src={render.url} alt="Ray-traced board" />)}
-    </div>
-  );
-}
-
-// ───────────────────────── library ─────────────────────────
-
-/** The side panel's parts: the starter parts by category, and search across the component libraries. */
-function PartsPanel({ status, onPlace }: { status: KicadStatus | null; onPlace?: (r: PlaceRequest) => void }) {
-  const [mode, setMode] = useState<'starter' | 'libraries'>('starter');
-  const [chosen, setChosen] = useState<string | null>(null);
-  const [kind, setKind] = useState<'symbol' | 'footprint'>('symbol');
-  const [library, setLibrary] = useState('');
-  const [query, setQuery] = useState('');
-  const [result, setResult] = useState<{ libraries: string[]; entries: LibraryEntry[]; truncated: boolean } | { error: string } | null>(null);
-  const [picked, setPicked] = useState<LibraryEntry | null>(null);
-  const loadedPreview = useLoaded(picked ? `${kind}|${picked.lib}|${picked.name}` : null, () => window.studio.pcb.libPreview(kind, picked!.lib, picked!.name));
-  const preview = picked ? (loadedPreview ?? 'busy') : null;
-  const hasLibs = kind === 'symbol' ? !!status?.libraries.symbols : !!status?.libraries.footprints;
-  /** The search the shown result answers (results arrive after a short pause in typing). */
-  const [answered, setAnswered] = useState('');
-  const searchKey = `${kind}|${library}|${query}`;
-  useEffect(() => {
-    if (mode !== 'libraries' || !hasLibs) return;
-    const t = setTimeout(
-      () =>
-        void window.studio.pcb.libSearch(kind, library, query).then((r) => {
-          setResult(r);
-          setAnswered(searchKey);
-        }),
-      200,
-    );
-    return () => clearTimeout(t);
-  }, [mode, kind, library, query, hasLibs, searchKey]);
-  const searching = hasLibs && answered !== searchKey && (!!query || !!library);
-  const libraries = result && !isError(result) ? result.libraries : [];
-  const categories = useMemo(() => [...new Set(PCB_CATALOGUE.map((p) => p.category))], []);
-  const part = PCB_CATALOGUE.find((p) => p.id === chosen);
-
-  return (
-    <div className="pcb-parts" data-testid="pcb-parts">
-      <div className="segmented small pcb-parts-mode" role="tablist" aria-label="Parts">
-        <button type="button" role="tab" aria-selected={mode === 'starter'} className={mode === 'starter' ? 'on' : ''} onClick={() => setMode('starter')}>
-          Starter parts
-        </button>
-        <button type="button" role="tab" aria-selected={mode === 'libraries'} className={mode === 'libraries' ? 'on' : ''} onClick={() => setMode('libraries')} data-testid="pcb-parts-libraries">
-          Libraries
-        </button>
-      </div>
-      {mode === 'starter' ? (
-        <>
-          <div className="pcb-parts-scroll">
-            {categories.map((c) => (
-              <section key={c} className="pcb-parts-group">
-                <h4>{c}</h4>
-                <div className="pcb-parts-grid">
-                  {PCB_CATALOGUE.filter((p) => p.category === c).map((p) => (
-                    <button key={p.id} type="button" className={`pcb-part${chosen === p.id ? ' on' : ''}`} onClick={() => setChosen(chosen === p.id ? null : p.id)} title={p.name} data-testid={`pcb-part-${p.id}`}>
-                      <PartGlyph part={p.id} />
-                      <span>{p.value}</span>
-                    </button>
-                  ))}
-                </div>
-              </section>
-            ))}
-          </div>
-          {part && (
-            <div className="pcb-parts-detail" data-testid="pcb-part-detail">
-              <h4>{part.name}</h4>
-              <p>{part.description}</p>
-              {part.notes
-                ?.filter((n) => !part.description.toLowerCase().includes(n.toLowerCase().slice(0, 12)))
-                .map((n) => (
-                <p key={n} className="pcb-hint">
-                  {n}
-                </p>
-              ))}
-              <dl>
-                <dt>Symbol</dt>
-                <dd>{part.symbol ?? 'Tariro (generated)'}</dd>
-                <dt>Footprint</dt>
-                <dd>{part.footprint ?? 'Tariro (generated)'}</dd>
-              </dl>
-              {onPlace && !part.mechanical && (
-                <button type="button" className="btn primary small" onClick={() => onPlace({ kind: 'starter', partId: part.id })} data-testid="pcb-part-place">
-                  Place on the schematic
-                </button>
-              )}
-            </div>
-          )}
-        </>
-      ) : !hasLibs ? (
-        <Note kind="info">{status?.online ? 'The component libraries are not set up on this server yet. The starter parts work.' : `The ${kind} libraries were not found on this computer${status?.found ? '' : ' (the PCB engine is not installed)'}.`}</Note>
-      ) : (
-        <>
-          <div className="pcb-parts-search">
-            <div className="segmented small" role="tablist" aria-label="Library kind">
-              <button
-                type="button"
-                className={kind === 'symbol' ? 'on' : ''}
-                onClick={() => {
-                  setKind('symbol');
-                  setLibrary('');
-                  setPicked(null);
-                }}
-              >
-                Symbols
-              </button>
-              <button
-                type="button"
-                className={kind === 'footprint' ? 'on' : ''}
-                onClick={() => {
-                  setKind('footprint');
-                  setLibrary('');
-                  setPicked(null);
-                }}
-              >
-                Footprints
-              </button>
-            </div>
-            <select value={library} onChange={(e) => setLibrary(e.target.value)} aria-label="Library" data-testid="pcb-lib-select">
-              <option value="">{kind === 'symbol' ? 'All libraries' : 'Choose a library'}</option>
-              {libraries.map((l) => (
-                <option key={l} value={l}>
-                  {l}
-                </option>
-              ))}
-            </select>
-            <label className="pcb-search">
-              <Search className="icon sm" aria-hidden="true" />
-              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={kind === 'symbol' ? 'Resistor, LM358, ESP32' : 'Search this library'} aria-label="Search the libraries" data-testid="pcb-lib-search" />
-            </label>
-          </div>
-          <ul className="pcb-libresults">
-            {searching && (
-              <li>
-                <Busy text="Searching the libraries (the first search takes a few seconds)…" />
-              </li>
-            )}
-            {result && isError(result) && <li className="muted">{result.error}</li>}
-            {!searching && result && !isError(result) && !result.entries.length && <li className="pcb-empty">{kind === 'symbol' ? 'Type to search every symbol library' : 'Choose a footprint library'}</li>}
-            {result &&
-              !isError(result) &&
-              result.entries.map((e) => (
-                <li key={`${e.lib}:${e.name}`}>
-                  <button type="button" className={picked?.lib === e.lib && picked.name === e.name ? 'on' : ''} onClick={() => setPicked(e)}>
-                    <strong>{e.name}</strong> <span className="muted">{e.lib}</span>
-                    {e.description && <small>{e.description}</small>}
-                  </button>
-                </li>
-              ))}
-            {result && !isError(result) && result.truncated && <li className="pcb-empty">More results: narrow the search</li>}
-          </ul>
-          {picked && (
-            <div className="pcb-libpreview">
-              <h4>
-                {picked.lib}:{picked.name}
-              </h4>
-              {preview === 'busy' ? <Busy text="Drawing…" /> : preview && isError(preview) ? <Note kind="error">{preview.error}</Note> : preview ? <img src={svgUrl(preview.svg)} alt={picked.name} /> : null}
-              {kind === 'symbol' && onPlace ? (
-                <button type="button" className="btn primary small" onClick={() => onPlace({ kind: 'library', lib: picked.lib, name: picked.name })} data-testid="pcb-lib-place">
-                  Place on the schematic
-                </button>
-              ) : (
-                <p className="pcb-hint">
-                  In {kind === 'symbol' ? 'Schematic press A' : 'PCB layout press A'} and search for <code>{picked.name}</code>
-                </p>
-              )}
-              <button type="button" className="btn small" onClick={() => void navigator.clipboard.writeText(`${picked.lib}:${picked.name}`)}>
-                Copy name
-              </button>
-            </div>
-          )}
-        </>
-      )}
     </div>
   );
 }

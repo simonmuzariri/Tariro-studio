@@ -135,6 +135,8 @@ const SCREENS = {
         await pcbProject(page);
         await page.getByTestId('pcb-tab-board').click();
         await page.getByTestId('brd-canvas').waitFor();
+        // Small screens start with the details folded away.
+        if (!(await page.getByTestId('brd-inspector').isVisible())) await page.getByTestId('brd-details').click();
         await page.getByTestId(`brd-panel-${s}`).click();
       },
     ]),

@@ -50,7 +50,7 @@ try {
   // Draw: a resistor, an LED and a two-pin header, in a loop.
   const place = async (starter, x, y, turned = false) => {
     await id(page, 'sch-tool-part').click();
-    await id(page, `sch-starter-${starter}`).click();
+    await id(page, `pcb-part-${starter}`).click();
     await page.waitForFunction(() => document.querySelector('.sch-armed'));
     const at = await page.evaluate(([a, b]) => window.__tariroSchematic.screenOf({ x: a, y: b }), [x, y]);
     await page.mouse.move(at.x, at.y);
@@ -61,13 +61,36 @@ try {
   };
   const starters = await page.evaluate(() => 0).then(async () => {
     await id(page, 'sch-tool-part').click();
-    return page.locator('[data-testid^="sch-starter-"]').evaluateAll((l) => l.map((e) => e.dataset.testid.slice(12)));
+    return page.locator('.pcb-tiles [data-testid^="pcb-part-"]').evaluateAll((l) => l.map((e) => e.dataset.testid.slice(9)));
   });
   console.log('starters:', starters.join(' '));
   const pick = (re) => starters.find((s) => re.test(s));
   await place(pick(/^resistor|^r-|^res/), 101.6, 76.2, true);
   await place(pick(/^led/), 121.92, 76.2);
-  await place(pick(/header|conn/), 101.6, 101.6);
+  // The header is found by typing what it is, and dragged onto the sheet.
+  await page.keyboard.press('a');
+  await page.keyboard.type('header');
+  const header = pick(/header|conn/);
+  await id(page, `pcb-part-${header}`).waitFor();
+  const from = await id(page, `pcb-part-${header}`).boundingBox();
+  const to = await page.evaluate(() => window.__tariroSchematic.screenOf({ x: 101.6, y: 101.6 }));
+  await page.mouse.move(from.x + 40, from.y + 40);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 80, from.y + 50, { steps: 4 });
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  await page.waitForTimeout(300);
+  await shot(page, '2a-dragging');
+  await page.mouse.up();
+  await page.waitForFunction(() => window.__tariroSchematic.refs().some((r) => /^J|^P/.test(r)));
+  await id(page, 'pcb-part-search').fill('');
+  await id(page, 'pcb-part-search').blur();
+  // Every panel folds away for the drawing, and comes back.
+  const wide = () => id(page, 'sch-canvas').evaluate((e) => e.getBoundingClientRect().width);
+  const before = await wide();
+  await id(page, 'pcb-only').click();
+  const alone = await wide();
+  await id(page, 'pcb-only').click();
+  check('the drawing takes the window when the panels are put away', alone > 1380 && (await wide()) === before, `${before} → ${alone} of 1440`);
   // Not the blank board's mounting holes.
   const refs = (await page.evaluate(() => window.__tariroSchematic.refs())).filter((r) => !r.startsWith('H'));
   check('three parts were placed', refs.length === 3, refs.join(' '));
@@ -121,19 +144,22 @@ try {
   console.log('drc:', (await id(page, 'pcb-report-drc').innerText()).replace(/\n+/g, ' | ').slice(0, 300));
 
   // The libraries.
-  await id(page, 'pcb-rail-parts').click();
+  if (!(await id(page, 'pcb-parts').isVisible())) await id(page, 'pcb-rail-parts').click();
   await id(page, 'pcb-parts-libraries').click();
-  await id(page, 'pcb-lib-search').fill('NE555');
+  await id(page, 'pcb-part-search').fill('NE555');
   await page.locator('.pcb-libresults button').first().waitFor({ timeout: 25_000 });
   await page.locator('.pcb-libresults button').first().click();
   await page.locator('.pcb-libpreview img').waitFor();
   await shot(page, '7-library-symbol');
-  await page.getByRole('button', { name: 'Footprints', exact: true }).click();
+  // With the board open the same search finds footprints.
+  await id(page, 'pcb-tab-board').click();
+  await id(page, 'pcb-part-search').fill('DIP-8_W7.62mm');
+  await page.locator('.pcb-libresults button').first().waitFor({ timeout: 25_000 });
   await id(page, 'pcb-lib-select').selectOption('Package_DIP');
-  await id(page, 'pcb-lib-search').fill('DIP-8_W7.62mm');
   await page.locator('.pcb-libresults button', { hasText: /^DIP-8_W7.62mm / }).first().click();
   await page.locator('.pcb-libpreview img').waitFor();
   await shot(page, '8-library-footprint');
+  await page.keyboard.press('Escape');
 
   for (const t of ['rules', 'export', 'overview', 'calc', 'assistant']) {
     await id(page, `pcb-tab-${t}`).click();
