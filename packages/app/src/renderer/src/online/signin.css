@@ -61,6 +61,8 @@
 .btn.ol-provider { height: 44px; padding: 0 8px; border-radius: 22px; background: transparent; box-shadow: inset 0 0 0 1px var(--border-strong); font: 500 14px var(--si-font); }
 .btn.ol-provider:hover:not(:disabled) { background: var(--surface-0); }
 .btn.ol-provider svg { flex: none; }
+.si-agree { margin: 0; text-align: center; font-size: 13px; line-height: 1.5; color: var(--text-2); }
+.si-agree a { color: inherit; }
 .si-switch { margin: 0; text-align: center; font-size: 15px; color: var(--text-2); }
 
 .si-art { position: relative; overflow: hidden; border-radius: 20px; background: #d9d8cf; }

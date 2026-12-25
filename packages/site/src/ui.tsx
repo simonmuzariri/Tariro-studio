@@ -121,6 +121,8 @@ export function Footer() {
           <Link to="/docs/troubleshooting">Troubleshooting</Link>
           <Link to="/shop">Shop</Link>
           <Link to="/download">Download</Link>
+          <Link to="/privacy">Privacy</Link>
+          <Link to="/terms">Terms</Link>
           <a href="/app/">Open Tariro Studio</a>
         </nav>
       </div>
@@ -206,6 +208,21 @@ function KindPicker({ kind, onPick, testid }: { kind: AccountKind; onPick: (k: A
     </fieldset>
   );
 }
+
+/** What someone agrees to by making an account. New tabs, so a half-filled form is not lost. */
+const Agree = () => (
+  <p className="muted small" data-testid="site-agree">
+    By creating an account you agree to the{' '}
+    <a href="/terms" target="_blank">
+      terms
+    </a>{' '}
+    and{' '}
+    <a href="/privacy" target="_blank">
+      privacy policy
+    </a>
+    . Under 18? Ask a parent or guardian first.
+  </p>
+);
 
 /** A form's title and the one line under it. */
 function Title({ children, sub }: { children: ReactNode; sub?: ReactNode }) {
@@ -418,6 +435,7 @@ export function AccountForm({ initial = 'up', returnTo, classCode = '', onClassC
         </button>
       )}
       <Note note={note} />
+      {up && <Agree />}
       <button type="submit" className="btn primary" disabled={busy || !checked} data-testid="site-account-submit">
         {busy ? 'One moment…' : up ? 'Create account' : 'Sign in'}
       </button>
@@ -502,6 +520,7 @@ export function FinishForm({ finish }: { finish: string }) {
       {kind === 'school' && field('schoolName', 'School name', <input value={f.schoolName} onChange={set('schoolName')} maxLength={120} {...attrs('schoolName')} data-testid="site-finish-schoolname" />)}
       {kind !== 'school' && field('display', 'Display name (optional)', <input value={f.display} onChange={set('display')} maxLength={40} data-testid="site-finish-display" />)}
       <Note note={note} />
+      <Agree />
       <button type="submit" className="btn primary" disabled={busy} data-testid="site-finish-submit">
         {busy ? 'One moment…' : 'Create account'}
       </button>

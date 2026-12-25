@@ -245,7 +245,7 @@ a.card:hover { color: inherit; box-shadow: 0 0 0 1px var(--hairline-strong), var
 .auth-head { text-align: center; margin-bottom: 8px; }
 .auth-head h1, .auth-wait { font-size: 32px; font-weight: 500; line-height: 1.15; letter-spacing: -0.025em; text-align: center; }
 .auth-head p { margin-top: 8px; color: var(--text-2); font-size: 15px; line-height: 1.5; text-wrap: balance; }
-.auth-foot { padding-top: 24px; text-align: center; font-size: 14px; }
+.auth-foot { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 20px; padding-top: 24px; text-align: center; font-size: 14px; }
 .auth-foot a { color: var(--text-2); }
 .auth-switch { text-align: center; font-size: 15px; color: var(--text-2); }
 .auth-switch .link-btn { color: var(--accent-ink); }
@@ -327,6 +327,10 @@ a.card:hover { color: inherit; box-shadow: 0 0 0 1px var(--hairline-strong), var
 .doc td { color: var(--text-2); }
 .doc code, .kbd { font: 500 0.9em var(--mono); padding: 1px 6px; border-radius: 4px; background: var(--surface-2); color: var(--text); }
 .doc pre { margin-top: 12px; padding: 12px 16px; border-radius: var(--r-md); background: var(--ink); color: #e8ecf4; overflow-x: auto; font: 13px/1.6 var(--mono); }
+.doc ol { padding-left: 24px; }
+.legal section { scroll-margin-top: 84px; }
+.legal .updated { font-size: 15px; color: var(--muted); }
+.legal th { width: 11em; }
 .doc .pager { display: flex; justify-content: space-between; gap: 16px; margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--hairline); }
 .doc details { margin-top: 12px; padding: 12px 16px; border-radius: var(--r-md); background: var(--surface); box-shadow: 0 0 0 1px var(--hairline); }
 .doc summary { cursor: pointer; font-weight: 600; color: var(--text); }
@@ -438,4 +442,10 @@ main + .foot { border-top: 1px solid var(--ink-line); }
 /* An upright tablet has the height to show the bench properly. */
 @media (min-width: 561px) and (max-width: 900px) and (min-height: 1000px) {
   .auth-art { height: 340px; }
+}
+
+/* The policy's tables on a phone: each label above its text. */
+@media (max-width: 560px) {
+  .legal th, .legal td { display: block; width: auto; padding-inline: 0; }
+  .legal th { padding-bottom: 0; border-bottom: 0; }
 }

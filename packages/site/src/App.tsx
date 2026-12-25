@@ -3,6 +3,7 @@ import { Account } from './pages/Account';
 import { Docs } from './pages/Docs';
 import { Download } from './pages/Download';
 import { Home } from './pages/Home';
+import { Legal } from './pages/Legal';
 import { CartPage, Checkout, ProductPage, Shop } from './pages/Shop';
 import { usePath, useTitle } from './lib';
 import { Footer, Header, Link } from './ui';
@@ -28,6 +29,7 @@ function Page({ path }: { path: string }) {
   if (path === '/cart') return <CartPage />;
   if (path === '/checkout') return <Checkout />;
   if (path === '/download' || path === '/downloads') return <Download />;
+  if (path === '/privacy' || path === '/terms') return <Legal key={path} page={path === '/privacy' ? 'privacy' : 'terms'} />;
   if (isAccount(path)) return <Account />;
   return <NotFound />;
 }

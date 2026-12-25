@@ -91,7 +91,9 @@ export function Account() {
             )}
           </div>
           <p className="auth-foot">
-            <Link to="/docs/classes">How accounts and classes work</Link>
+            <Link to="/docs/classes">How accounts work</Link>
+            <Link to="/privacy">Privacy</Link>
+            <Link to="/terms">Terms</Link>
           </p>
         </section>
         <Bench code={code} />

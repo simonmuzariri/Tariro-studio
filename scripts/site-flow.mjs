@@ -41,7 +41,7 @@ const check = (cond, what) => {
     log('FAIL', what);
   } else log('ok  ', what);
 };
-const PAGES = ['/', '/docs', '/docs/getting-started', '/docs/wiring', '/docs/uploading', '/docs/troubleshooting', '/docs/kits-and-boards', '/shop', '/shop/robotics-kit', '/cart', '/checkout', '/download', '/account', '/nowhere'];
+const PAGES = ['/', '/docs', '/docs/getting-started', '/docs/wiring', '/docs/uploading', '/docs/troubleshooting', '/docs/kits-and-boards', '/shop', '/shop/robotics-kit', '/cart', '/checkout', '/download', '/account', '/privacy', '/terms', '/nowhere'];
 
 for (const [label, viewport, mobile] of [
   ['desktop', { width: 1440, height: 900 }, false],

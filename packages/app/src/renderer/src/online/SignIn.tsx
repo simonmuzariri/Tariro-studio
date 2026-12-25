@@ -211,6 +211,7 @@ function Auth({ sub, onClassCode }: { sub?: string | undefined; onClassCode: (co
   const [f, setF] = useState({ name: '', password: '', dob: '', display: '', classCode: linkClassCode, schoolName: '', email: '' });
   const [forgot, setForgot] = useState(false);
   const [shown, setShown] = useState(false);
+  const { server } = useOnline();
   const { note, setNote, run } = useNote();
   const field = (k: keyof typeof f) => ({ value: f[k], onChange: (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value }) });
   const child = kind === 'student' && f.dob !== '' && yearsSince(f.dob) < 13;
@@ -322,6 +323,19 @@ function Auth({ sub, onClassCode }: { sub?: string | undefined; onClassCode: (co
         </button>
       )}
       <Note note={note} />
+      {up && (
+        <p className="si-agree" data-testid="ol-agree">
+          By creating an account you agree to the{' '}
+          <a href={`${server}/terms`} target="_blank" rel="noopener">
+            terms
+          </a>{' '}
+          and{' '}
+          <a href={`${server}/privacy`} target="_blank" rel="noopener">
+            privacy policy
+          </a>
+          . Under 18? Ask a parent or guardian first.
+        </p>
+      )}
       <button type="submit" className="btn primary" data-testid="ol-submit">
         {up ? 'Create account' : 'Sign in'}
       </button>

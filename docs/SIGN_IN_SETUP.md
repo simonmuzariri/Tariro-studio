@@ -28,7 +28,7 @@ This is the address people type to reach the site, with no slash at the end. Goo
 1. Open the [Google Cloud console](https://console.cloud.google.com/), and make a project for Tariro, or choose one.
 2. Under **APIs & Services → OAuth consent screen**:
    - Choose External.
-   - Give the app name (Tariro Studio), a support email and the logo.
+   - Give the app name (Tariro Studio), a support email, the logo, and the addresses of the privacy policy (`/privacy`) and the terms (`/terms`).
    - Add the scopes `openid`, `email` and `profile`.
    - Publish it when you are ready. While it is in testing, only the test users you list can sign in.
 3. Under **APIs & Services → Credentials**, choose **Create credentials → OAuth client ID**, with the type **Web application**.
@@ -59,7 +59,7 @@ TARIRO_GITHUB_CLIENT_SECRET=…
 2. In the app's settings for Facebook Login, under **Valid OAuth Redirect URIs**, add:
    - `https://tariro.example.org/api/auth/facebook/callback`
 3. Make sure the app may ask for the `public_profile` and `email` permissions.
-4. Under **App settings → Basic**, fill in the app's domain, a privacy policy address and how people ask for their data to be deleted. Meta asks for these before the app can go live.
+4. Under **App settings → Basic**, fill in the app's domain, the privacy policy address (`https://tariro.example.org/privacy`), the terms (`/terms`) and how people ask for their data to be deleted (`/privacy#delete`). Meta asks for these before the app can go live.
 5. Copy the **App ID** and **App secret** into:
 
 ```
