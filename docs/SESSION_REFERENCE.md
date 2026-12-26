@@ -1,7 +1,8 @@
 # Session reference: where Tariro Studio stands
 
 A handover for the next working session: what was built, what was decided, how the project
-runs, and what is still open. It is a summary of the work up to 22 December 2026 (last: section 20). For the
+runs, and what is still open. **Live now:** https://studio.omorfotech.co.zw, from `eef3735`; the user confirmed on
+26 December that the new PCB Designer works there. It is a summary of the work up to 26 December 2026 (last: section 23). For the
 details, read the commits and the documents it points to.
 
 To pick up from here, start a new session with: "Read docs/SESSION_REFERENCE.md and carry on."
@@ -14,8 +15,10 @@ To pick up from here, start a new session with: "Read docs/SESSION_REFERENCE.md 
   Tech Labs. It has a 3D workbench simulator, a Part Creator, Stage mode, Drone Studio, AI
   vision and Teach AI, and Tariro Online (accounts, classes, live lessons and a forum). There
   is also a public website with a kit shop.
-- **Repository:** `~/Documents/Tariro-studio`, an npm workspaces monorepo. Branch
-  `m6-micropython`; the main branch is `master`. Every commit below is pushed to GitHub.
+- **Repository:** `~/Documents/Tariro-studio`, an npm workspaces monorepo. All
+  work is on `master` (since 25 December; `m6-micropython` is old). Every commit below is pushed to GitHub.
+- **Live site:** https://studio.omorfotech.co.zw, the website, the web app and Tariro Online. **Every push to `master`
+  publishes it** (`.github/workflows/deploy.yml`; the server is described in `deploy/README.md`).
 - **Packages:**
   - `core`: types, the circuit simulator, layout, kits, the IPC contract.
   - `extensions`: block packs and examples.
@@ -28,9 +31,10 @@ To pick up from here, start a new session with: "Read docs/SESSION_REFERENCE.md 
 
 ## 2. Working rules agreed with the user
 
-- **Commits:** commit or push only when the user asks. They usually say "commit and push".
+- **Commits:** commit or push only when the user asks. They usually say "commit and
+  publish": a push goes live, so run the checks and `git fetch` first. No branches.
   Commit as `git -c user.name="Omorfo Tech Labs" -c user.email=omorfotechlabs@gmail.com commit`,
-  ending the message with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+  ending the message with `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`.
 - **Never commit `.claude/`.** It holds `launch.json` and a test-accounts file with a
   password.
 - **Pushes can fail once** with a GitHub access error; run `git push` again.
@@ -39,6 +43,8 @@ To pick up from here, start a new session with: "Read docs/SESSION_REFERENCE.md 
 - **Website:** no colour gradients and no emoji. No claims that are not true. The site does
   not say the app is free, and it does not list Windows, because there is no Windows build
   yet.
+- **Names in the app:** never KiCad or EasyEDA; say "PCB engine". Tools work inside Tariro's own screens, in light, dark
+  and on phones.
 - **Children:** under-13s use a username and their teacher's class code only. No email, no
   Google or GitHub sign-in, and no writing in the forum.
 - **Downloads and installs** (npm packages, fonts, tools) need the user's yes first.
@@ -112,14 +118,20 @@ Every screen at nine device sizes (section 20). Add devices and screens to run p
   site at `http://localhost:8787/`, the app at `/app/` and installers at `/downloads/`.
   `tariro-signin-demo` (port 8790) has placeholder Google and GitHub keys, so the buttons
   show.
+- **The PCB Designer online** (needs the local server of section 21 and Chrome; `GL=1` uses the graphics chip):
+  `node scripts/online-pcb-flow.mjs <address> <token file> <pictures folder>` draws and makes a board;
+  `online-pcb-make.mjs` (same arguments, then `phone` if wanted) fills, opens the 3D window and makes the Gerbers;
+  `pcb-fab-compare.mjs` compares our Gerbers with the engine's.
+- **After a push:** `https://api.github.com/repos/simonmuzariri/Tariro-studio/actions/runs?head_sha=<full commit>` says
+  whether the deploy passed (`gh` is not installed).
 - **Lint:** `npx eslint packages scripts`.
 
 ### Test builds for Linux and Android
 
 Linux installers last built 21 December 2026, 19:21, from `368d1a8` (board editor, calculators, automatic engine
-setup), without section 20's responsive fixes: rebuild them before sharing. The `.deb` depends on Flatpak (checked),
+setup). They lack everything since, sections 20 to 23 included: rebuild them before sharing. The `.deb` depends on Flatpak (checked),
 and the packaged app was started and ran without app errors. The Android APK was last built 22 December 2026, from
-`d54659f`'s code.
+`d54659f`'s code, so it lacks sections 21 to 23.
 
 ```bash
 npm run package
@@ -139,7 +151,8 @@ Builds the Android test APK: `packages/app/android/app/build/outputs/apk/debug/a
 install it. The SDK (build-tools 35, android-36) and a JDK 21 are in `~/Android`. The system
 Java 25 is not used.
 
-- **Copies for testing:** `~/Downloads/Tariro-Studio-0.1.0-debug.apk` is current (22 December). The `.deb` and
+- **Copies for testing:** `~/Downloads/Tariro-Studio-0.1.0-debug.apk` is from 22 December, before the PCB Designer
+  worked online. The `.deb` and
   AppImage in `~/Downloads` are older (21 December, 00:30, before the board editor); the newer ones are in
   `packages/app/release/`, and that `.deb` is the one installed on this computer.
 - **Installing on a phone:** `~/Android/sdk/platform-tools/adb install -r <apk>`. The phone
@@ -148,7 +161,7 @@ Java 25 is not used.
   debugging (`adb pair`, then `adb connect`). The APK has not been installed on a phone yet.
 - **Installing on Linux:** `sudo apt install --reinstall <full path to the .deb>` (every build is still numbered
   0.1.0, so apt needs `--reinstall` to replace one with another), or make the AppImage executable and run it.
-- **Disk space is short** (about 4 GB free on 22 December 2026, after KiCad's ~6 GB Flatpak install). Delete the old
+- **Disk space is short** (about 4 GB free on 26 December 2026, after KiCad's ~6 GB Flatpak install). Delete the old
   `packages/app/release/` before running `npm run package`. The npm cache (`~/.npm/_cacache`,
   about 1 GB) can be cleared if more room is needed.
 
@@ -156,6 +169,16 @@ Java 25 is not used.
 
 | Commit | What |
 |---|---|
+| `eef3735` | **3D parts, a 3D window, Gerber and drill files online (25 December 2026):** zone filling, Gerbers, drills, the package and the 3D board are made in the page; a Gerber viewer. See section 23. |
+| `8330202` | **The PCB Designer fills the window (25 December 2026):** folding panels, one parts picker with search and dragging, parts that look real. See section 22. |
+| `604c293`, `b9b9b68` | The PCB part libraries are credited on the terms page; a GitHub action, "Install part libraries", puts them on the server (done). |
+| `4a29956` | **Circuit boards online (25 December 2026):** the PCB Designer in the web app, on projects in the person's account. See section 21. |
+| `de33e11` | **Sign up with Google, Facebook or GitHub** once the server has their keys; the deploy copies them from the repository's secrets. |
+| `988f935` | People can delete their own account; teachers can delete class seats. |
+| `636afde` | Privacy policy and terms (`/privacy`, `/terms`). |
+| `45bef35`, `8824d9f` | One new sign-in design for the website and the app. |
+| `5ec5801` | The web app needs a sign-in; Facebook added. |
+| `3b4417e` to `c394d45` | **Deploying (24 December 2026):** a push to `master` publishes studio.omorfotech.co.zw. |
 | `d54659f` | **Every screen fits every device (22 December 2026):** a sweep script that checks 25 screens at nine sizes, the PCB Designer on phones and tablets, the board and schematic editors at any width, Python, dock tabs, touch sizes; a new Android test APK. See section 20. |
 | `368d1a8` | **Board editor in the app, calculators, automatic engine setup (21 December 2026):** the PCB layout tab became a real editor with its own routing, autorouter and live checks; engineering calculators; on Linux the app installs KiCad by itself. See section 19 and `docs/EDA_FEATURE_STATUS.md`. |
 | `e09643b` (21 Dec, boards on the bench) | **3D boards in the parts skill's quality, and PCBs on the workbench (21 December 2026):** the 3D view paints each board from its own copper, mask and silkscreen; "Use on the workbench" makes the board a part whose resistors, LEDs, buttons and other simple parts work in the simulator. See section 18. |
@@ -284,23 +307,25 @@ whether to label or hide them.
 
 - **The server** serves `/api/...`. The desktop app talks to it through the main process
   (`online:request`); the phone talks to it directly. Live classes use WebSocket and WebRTC.
-- **Sign-in:** a username, an email (13 and over), Google or GitHub (13 and over). Accounts are
+- **Sign-in:** a username, an email (13 and over), Google, Facebook or GitHub (13 and over). Accounts are
   never joined by email alone.
-- **To switch on:** set `TARIRO_PUBLIC_URL`, `TARIRO_GOOGLE_CLIENT_ID/_SECRET`,
-  `TARIRO_GITHUB_CLIENT_ID/_SECRET`, `TARIRO_SMTP_URL` and `TARIRO_MAIL_FROM`. Until they are
-  set, those buttons and reset emails stay hidden. See `docs/SIGN_IN_SETUP.md`.
+- **The web app needs a sign-in** (since 25 December); the desktop and Android apps do not.
+- **On the live site today** (checked 26 December): username and email sign-in work. Google, Facebook, GitHub and reset
+  emails are off, because their keys are not set.
+- **To switch on:** add the Google, Facebook and GitHub keys to the repository's secrets on GitHub and run the deploy again;
+  put `TARIRO_SMTP_URL` and `TARIRO_MAIL_FROM` in the server's `/opt/tariro-data/env`. Until then those buttons and
+  emails stay hidden. The exact steps are in `docs/SIGN_IN_SETUP.md`.
 
 ## 9. Still open
 
 1. **Hardware tests (Phase 10 §5):** the Malkon SMRS, Malkon One and Malkon ESP32 have not
    been run on real hardware in this stretch. Plug them in and run their rows. See
    `docs/PHASE10_INTEGRATION.md`.
-2. **Real keys:** Google and GitHub OAuth apps and an SMTP account. Nothing has been tested
-   against the real Google, GitHub or a mail server yet.
+2. **Real keys:** Google, Facebook and GitHub sign-in and an SMTP account (section 8). None is set on the live
+   server, and nothing has been tested against the real services yet.
 3. **The Android sign-in hand-off** to the system browser has not been checked on a device.
 4. **The Windows installer** is not built. It needs a Windows PC or more disk space and Wine.
-5. **Code signing certificates;** hosting for the parts library and Tariro Online; the
-   website's public domain (shop links in the app use the Tariro server address for now).
+5. **Code signing certificates.** (Hosting and the domain are done: studio.omorfotech.co.zw.)
 6. **IoT examples** that need parts the IoT Kit lacks: label or hide them.
 7. **Desktop live classes from a new server** work from the next app start after the server
    first answers, because of the page's security policy.
@@ -312,11 +337,14 @@ whether to label or hide them.
 
 10. **PCB engine for everyone** (decided by the user, 21 December 2026: people only download Tariro Studio):
     - Linux: built; try it on a clean Ubuntu computer without KiCad (about 1.5 GB to download).
-    - Web and Android: KiCad on Omorfo's server. Not built; until then those have only the Assistant and calculators.
+    - Web: done without an engine; Tariro makes the files itself (section 23). Only STEP, ODB++, IPC-2581, ray-traced
+      pictures and the engine's full ERC and DRC would need KiCad on Omorfo's server, with more memory and disk there.
+    - Android: the same screens, signed in to Tariro Online, but no APK has been built or tried since.
     - Windows and macOS: not built; the start page links to kicad.org.
     - Freerouting and Java are not in the installers (the in-app autorouter needs neither).
 
-11. **PCB Designer:** the list at the end of section 19 (Gerber viewer first), the slow in-app DRC and its failing
+11. **PCB Designer:** **order one small real board** from the online files, the one proof still missing; then the list at
+    the end of section 19 (SPICE first), the slow in-app DRC and its failing
     "template project" test, the `test.fixme` from section 16, and orders and design services (G6 and G7 in
     `docs/PCB_STUDIO_GAP_ANALYSIS.md`).
 
@@ -840,7 +868,7 @@ what is built, partial and planned. The status of every item is in `docs/EDA_FEA
   editor" in `app/e2e/pcb.spec.ts` passes (about 1.5 minutes); the template test there now waits for the board
   editor instead of the old picture. Screenshots: `docs/evidence/pcb-designer/board-editor/`.
 - **The engine sets itself up on Linux** (asked for after the board editor: "people only download Tariro
-  Studio"; the web app is to use KiCad on Omorfo's server, not built). `main/services/engine-setup.ts`: the
+  Studio"; the web app was to use KiCad on Omorfo's server; section 23 made that unnecessary). `main/services/engine-setup.ts`: the
   `.deb` now depends on `flatpak`; the installed app installs KiCad and its libraries from Flathub for the
   user a few seconds after opening (about 1.5 GB), with progress, Stop and Try again on the PCB Designer's
   start page; 3D models (3.2 GB) on request; AppImage without Flatpak: "Install Flatpak and the engine"
@@ -852,7 +880,7 @@ what is built, partial and planned. The status of every item is in `docs/EDA_FEA
   the engine's DRC in the app (still running after 90 s), with or without visiting the new layout tab; the
   same DRC run by hand on the same generated board takes 9 s. Cause not found yet (something queued ahead
   of it in the app?). The other five PCB e2e tests pass.
-- **Still open** (in order): a Gerber/drill viewer; SPICE (ngspice as a separate program); differential pairs
+- **Still open** (in order; the Gerber viewer is done, section 23): SPICE (ngspice as a separate program); differential pairs
   and push-and-shove in the in-app router; in-app footprint and symbol editors; panelization, assembly
   drawings, supplier data; one Electron test running the whole acceptance sequence.
 
@@ -893,8 +921,7 @@ EasyEDA. Tariro's own code; nothing of EasyEDA's (code, icons, name, parts) is u
   test that already failed (section 19): the engine's DRC is slower than its 90 seconds. `npx eslint .` reports one older
   error, `module` in `deploy/ecosystem.config.cjs`.
 - **Credit for the libraries:** on the website's terms page, "Our work belongs to us". The app itself still names no KiCad.
-- **Next, stage 2:** the engine on the server (zone filling, Gerbers, 3D, full checks). It needs the server's
-  processors, memory and disk first.
+- **Stage 2** was to be the engine on the server. Zone filling, Gerbers and 3D no longer need it (section 23).
 
 ## 22. The PCB Designer fills the window, with parts that look real (25 December 2026)
 
@@ -932,7 +959,8 @@ Gerber and drill files online, so that the online version is "a full working PCB
 - **First opening of the 3D view:** the 4.9 second freeze on an old graphics chip is now under 1 second
   (`compileAsync`).
 - **Checked:** core, server, extensions and app unit suites, typecheck, lint, both browser walk-throughs, the new screens at
-  nine sizes, and three Electron PCB tests (schematic, board, 3D). **Not passed:** the engine test "a generated assistant
-  design…" hit the engine's own DRC time limit on a busy computer (it passed earlier the same day; that code did not
-  change). Not run: the Electron "template project…", "assistant designs…" and "library search…" tests. Not tried on a
-  real phone, and no board ordered from these files yet.
+  nine sizes, three Electron PCB tests (schematic, board, 3D), and the engine's own DRC on a board this code filled (no
+  copper errors). The engine test "a generated assistant design…" timed out while the computer was swapping, then passed
+  alone (260 s). Not run: the Electron "template project…", "assistant designs…" and "library search…" tests.
+- **Live** since 25 December; the user confirmed on 26 December that it works. Not tried on a real phone, and **no board
+  ordered from these files yet.**
