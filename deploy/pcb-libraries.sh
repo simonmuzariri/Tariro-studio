@@ -7,12 +7,12 @@
 # Two archives already on the computer can be given after the folder (symbols, then footprints).
 #
 # The libraries are KiCad's (CC-BY-SA 4.0, with an exception for designs made with them); their licence is
-# kept beside them. Version 9, not 10: from 10 on, their source keeps each symbol in a file of its own,
-# which the server does not read.
+# kept beside them. From version 10 their source keeps each symbol in a file of its own (Device.kicad_symdir/);
+# pack() joins them into one file for each library, which is what KiCad installs and the server reads.
 set -euo pipefail
-version='9.0.9.1'
-symbols_commit='ad36cd14bcd1b1cd0484f629ccdd3481366f74f3'
-footprints_commit='2b941bf1d97862be429793b46fd52a5add09a2fc'
+version='10.0.9'
+symbols_commit='63659d9742145fe38f5a04081971d3ca3944c313'
+footprints_commit='eccfd9e53926f0d28096f0b80a9e49ecb21f19f5'
 target="${1:?the folder for the libraries}"
 target="${target%/}"
 
@@ -31,7 +31,20 @@ fetch() { # kind, project, commit, an archive already here
   tar -xzf "$archive" -C "$new/$1" --strip-components=1 --no-same-owner --wildcards "*/$5" '*/LICENSE*'
   rm -f "$new/$1.tar.gz"
 }
-fetch symbols kicad-symbols "$symbols_commit" "${2:-}" '*.kicad_sym'
+# One library's symbols, in the order of their names, between the first file's opening lines and the last ")".
+pack() { # folder of symbols, library file
+  find "$1" -maxdepth 1 -name '*.kicad_sym' -print0 | LC_ALL=C sort -z | LC_ALL=C xargs -0 cat | LC_ALL=C awk '
+    /^\(kicad_symbol_lib/ { inside = 0; files++ }
+    /^\t\(symbol / { inside = 1 }
+    /^\)/ { next }
+    inside || files == 1
+    END { print ")" }' > "$2"
+}
+fetch symbols kicad-symbols "$symbols_commit" "${2:-}" '*.kicad_symdir/*.kicad_sym'
+for folder in "$new"/symbols/*.kicad_symdir; do
+  pack "$folder" "${folder%.kicad_symdir}.kicad_sym"
+  rm -rf "$folder"
+done
 fetch footprints kicad-footprints "$footprints_commit" "${3:-}" '*.pretty/*.kicad_mod'
 
 symbols="$(find "$new/symbols" -maxdepth 1 -name '*.kicad_sym' | wc -l)"

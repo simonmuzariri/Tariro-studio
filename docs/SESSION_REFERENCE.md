@@ -3,7 +3,7 @@
 A handover for the next working session: what was built, what was decided, how the project
 runs, and what is still open. **Live now:** https://studio.omorfotech.co.zw, from `d74b931` (examples, Build from code,
 lessons, dashboards; section 24), published on 26 December. The user confirmed the PCB Designer there that day, but has not
-yet said how the new work does. It is a summary of the work up to 26 December 2026 (last: section 24). For the
+yet said how the new work does. It is a summary of the work up to 26 December 2026 (last: section 25). For the
 details, read the commits and the documents it points to.
 
 To pick up from here, start a new session with: "Read docs/SESSION_REFERENCE.md and carry on."
@@ -42,8 +42,7 @@ To pick up from here, start a new session with: "Read docs/SESSION_REFERENCE.md 
 - **Design work:** for UI work the user asks for the **unslop** skill. Show the audit and a
   direction, wait for a yes, then build.
 - **Website:** no colour gradients and no emoji. No claims that are not true. The site does
-  not say the app is free, and it does not list Windows, because there is no Windows build
-  yet.
+  not say the app is free. A platform's download shows only when its package is on the server.
 - **Names in the app:** never KiCad or EasyEDA; say "PCB engine". Tools work inside Tariro's own screens, in light, dark
   and on phones.
 - **Children:** under-13s use a username and their teacher's class code only. No email, no
@@ -127,6 +126,11 @@ Every screen at nine device sizes (section 20). Add devices and screens to run p
   whether the deploy passed (`gh` is not installed).
 - **Lint:** `npx eslint packages scripts`.
 
+### Packages for Linux, Windows and Android
+
+**The real ones are made on GitHub:** Actions → Build packages → Run workflow (section 25, `deploy/README.md`). The rest of
+this part is about building on this computer.
+
 ### Test builds for Linux and Android
 
 Linux installers last built 21 December 2026, 19:21, from `368d1a8` (board editor, calculators, automatic engine
@@ -148,8 +152,8 @@ cd packages/app && export JAVA_HOME=$HOME/Android/jdk ANDROID_HOME=$HOME/Android
 ```
 Builds the Android test APK: `packages/app/android/app/build/outputs/apk/debug/app-debug.apk`
 (about 142 MB, package `com.omorfotechlabs.tariro.studio`). Use the debug build for testing.
-`npm run android:apk` makes a release APK, but it has no signing key yet, so phones will not
-install it. The SDK (build-tools 35, android-36) and a JDK 21 are in `~/Android`. The system
+`npm run android:apk` makes a release APK, signed when `TARIRO_ANDROID_KEYSTORE` (the key file) and
+`TARIRO_ANDROID_KEYSTORE_PASSWORD` are set (`scripts/android-key.sh` makes the key); unsigned, phones will not install it. The SDK (build-tools 35, android-36) and a JDK 21 are in `~/Android`. The system
 Java 25 is not used.
 
 - **Copies for testing:** `~/Downloads/Tariro-Studio-0.1.0-debug.apk` is from 22 December, before the PCB Designer
@@ -327,7 +331,7 @@ whether to label or hide them.
 2. **Real keys:** Google, Facebook and GitHub sign-in and an SMTP account (section 8). None is set on the live
    server, and nothing has been tested against the real services yet.
 3. **The Android sign-in hand-off** to the system browser has not been checked on a device.
-4. **The Windows installer** is not built. It needs a Windows PC or more disk space and Wine.
+4. **The Windows installer** is built by the "Build packages" workflow, which has not run yet (section 25).
 5. **Code signing certificates.** (Hosting and the domain are done: studio.omorfotech.co.zw.)
 6. **IoT examples** that need parts the IoT Kit lacks: label or hide them.
 7. **Desktop live classes from a new server** work from the next app start after the server
@@ -343,7 +347,7 @@ whether to label or hide them.
     - Web: done without an engine; Tariro makes the files itself (section 23). Only STEP, ODB++, IPC-2581, ray-traced
       pictures and the engine's full ERC and DRC would need KiCad on Omorfo's server, with more memory and disk there.
     - Android: the same screens, signed in to Tariro Online, but no APK has been built or tried since.
-    - Windows and macOS: not built; the start page links to kicad.org.
+    - Windows: built, not yet run on a Windows computer (section 25). macOS: not built; the start page links to kicad.org.
     - Freerouting and Java are not in the installers (the in-app autorouter needs neither).
 
 11. **PCB Designer:** **order one small real board** from the online files, the one proof still missing; then the list at
@@ -1010,3 +1014,24 @@ students, teachers and schools after they sign in.
   Designer's included, and the nine-size sweep.
 - **Live** since 26 December (`d74b931`): the deploy passed, `/api/home` answers and the website is the tested build. The app
   behind the sign-in was not opened there. The installers and the APK do not have this work.
+
+## 25. The latest PCB engine everywhere, and packages to download (26 December 2026)
+
+What the user asked for: the PCB engine on KiCad's latest version, and packages to download for Linux, Windows and Android.
+
+- **KiCad 10.0.9** is the latest stable release (11.0.0 is at its first release candidate, not for users). The app is tied to it by
+  `ENGINE_VERSION` in `main/services/engine-setup.ts`; an older engine is updated by itself, and the newest one on the
+  computer is used (before, the first of version 8 or later). How to move to a newer one: `docs/PCB_DESIGNER.md`.
+- **Windows sets the engine up by itself** too: KiCad's own installer, checked and run silently for the current user.
+- **Online part libraries: 10.0.9**, before 9.0.9.1 (`deploy/pcb-libraries.sh`). KiCad 10 keeps each symbol in its own file, so
+  the script joins them. All 22,937 symbols came out the same as in KiCad's own packed files. **The live server has them only
+  after "Install part libraries" is run again** on GitHub.
+- **`.github/workflows/packages.yml`** ("Build packages", by hand only) builds the four packages, tries the Linux and Windows ones
+  on clean computers until the engine is set up, and with "publish" ticked puts them on the Download page.
+- **Version 0.2.0**, from `packages/app/package.json` for every package (the APK's code is made from it).
+- **Android signing:** `scripts/android-key.sh` makes the key once, outside the repository (which is public).
+- **Open:** the workflow has not run; the Android key is made (`~/tariro-android-key`, on this computer), its two secrets have to be added on GitHub; the Windows installer is not
+  signed (Windows warns); nothing has been installed on a real phone or a real Windows computer.
+- **Checked:** 1475 unit tests (1 skipped); two timed out while the app was being packaged at the same time and passed alone (the
+  engine's own rules check took 3 minutes). Typecheck, lint, the 83 website checks, a signed release APK (with a throwaway key) and
+  the packaged Linux app starting. Not run: the Electron suite, the finished `.deb`, AppImage and Windows installer.

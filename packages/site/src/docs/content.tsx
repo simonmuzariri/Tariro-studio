@@ -23,7 +23,7 @@ export const DOCS: DocPage[] = [
     summary: 'Open Tariro Studio, pick what to make, and blink your first LED.',
     body: (
       <>
-        <p className="lead">Tariro Studio runs in the browser, as a desktop app for Linux (Windows soon) and as an Android app. The browser is enough to build, simulate and save. To put a program on a real board you need the desktop or Android app.</p>
+        <p className="lead">Tariro Studio runs in the browser, as a desktop app for Linux and Windows, and as an Android app. The browser is enough to build, simulate and save. To put a program on a real board you need the desktop or Android app.</p>
         <h2>1. Open it</h2>
         <p>
           Open <a href="/app/">Tariro Studio</a> in the browser and <Link to="/account">sign in</Link>, or <Link to="/download">install it</Link>. The browser version needs an account; the installed one does not. The first screen asks what you would like to make:

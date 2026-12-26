@@ -12,6 +12,7 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { LibraryIndex, type KicadStatus, type LibraryFolder, type PcbEditor } from '@tariro-studio/core';
+import { ENGINE_VERSION, olderVersion } from './engine-setup.js';
 
 const FLATPAK_ID = 'org.kicad.KiCad';
 const isWin = process.platform === 'win32';
@@ -130,9 +131,9 @@ function flatpakFilesystems(): string[] {
 
 /** Find KiCad. Slow (it runs kicad-cli once), so the result is cached by KicadService. */
 export function findKicad(): KicadInstall | undefined {
-  // The first engine new enough wins; an older one (a distribution's KiCad 7 on PATH) is kept only
-  // when nothing newer is here, such as the one Tariro Studio sets up by itself.
-  let tooOld: KicadInstall | undefined;
+  // The first engine as new as the one Tariro Studio sets up wins; an older one (a distribution's KiCad
+  // on PATH) is used only when nothing newer is here. TARIRO_KICAD_CLI is always used when it works.
+  let best: KicadInstall | undefined;
   for (const c of candidates()) {
     if (c.flatpak && !flatpakLocation()) continue;
     const version = probeVersion(c.cli);
@@ -196,10 +197,10 @@ export function findKicad(): KicadInstall | undefined {
       footprints: firstDir(envDir('FOOTPRINT'), ext.footprints, share && join(share, 'footprints'), share && join(share, 'modules')),
       models: firstDir(envDir('3DMODEL'), ext.models, share && join(share, '3dmodels')),
     };
-    if (major >= 8) return found;
-    tooOld ??= found;
+    if (!olderVersion(version, ENGINE_VERSION) || c.location === process.env['TARIRO_KICAD_CLI']) return found;
+    if (!best || olderVersion(best.version, version)) best = found;
   }
-  return tooOld;
+  return best;
 }
 
 /** Run a program with a time limit; on timeout it and its children are stopped. */

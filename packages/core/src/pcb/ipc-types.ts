@@ -21,8 +21,8 @@ export const KicadStatusSchema = z.object({
 export type KicadStatus = z.infer<typeof KicadStatusSchema>;
 
 /**
- * Setting up the PCB engine by itself (Linux: from a Flatpak repository). `manual`: this system
- * cannot do it yet (Windows, macOS); `needs-flatpak`: Linux without Flatpak.
+ * Setting up the PCB engine by itself (Linux: from a Flatpak repository; Windows: its own
+ * installer). `manual`: this system cannot do it yet (macOS); `needs-flatpak`: Linux without Flatpak.
  */
 export const EngineSetupStateSchema = z.object({
   phase: z.enum(['idle', 'installing', 'done', 'failed', 'cancelled', 'needs-flatpak', 'manual']),
@@ -36,6 +36,10 @@ export const EngineSetupStateSchema = z.object({
   /** The 3D part models are installed. */
   models: z.boolean(),
   installingModels: z.boolean().optional(),
+  /** The engine here works but is older than the version Tariro Studio is made for. */
+  outdated: z.boolean().optional(),
+  /** False while it cannot be stopped safely (Windows: once the installer runs). */
+  canStop: z.boolean().optional(),
   /** Flatpak can be installed from here (apt and a password prompt). */
   canInstallFlatpak: z.boolean().optional(),
 });

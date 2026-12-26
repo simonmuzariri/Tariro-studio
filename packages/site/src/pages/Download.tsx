@@ -93,7 +93,7 @@ export function Download() {
             steps={
               <ol style={{ margin: 0, paddingLeft: 20 }}>
                 <li>
-                  AppImage: make it runnable with <code className="kbd">chmod +x Tariro-Studio-*.AppImage</code>, then open it.
+                  AppImage: make it runnable with <code className="kbd">chmod +x Tariro-Studio-*.AppImage</code>, then open it. If nothing opens on Ubuntu, install what AppImages need once: <code className="kbd">sudo apt install libfuse2t64</code> (<code className="kbd">libfuse2</code> before Ubuntu 24.04).
                 </li>
                 <li>
                   .deb: <code className="kbd">sudo apt install ./tariro-studio_*_amd64.deb</code>, then find Tariro Studio among your apps.
@@ -112,7 +112,8 @@ export function Download() {
             missing="The Windows version is not ready to download yet. Until then, use Tariro Studio in the browser."
             steps={
               <ol style={{ margin: 0, paddingLeft: 20 }}>
-                <li>Unzip the download to a folder you keep, such as Documents, and open Tariro Studio from it.</li>
+                <li>Open the downloaded installer and follow its steps. It does not need an administrator password.</li>
+                <li>Windows may say it protected your PC, because the installer is not signed yet. Check that the SHA-256 above matches your file, then choose More info and Run anyway.</li>
                 <li>Boards with a CH340 USB chip (the Tariro board, Malkon One) need the CH340 driver on some versions of Windows. If the board does not appear under Connect, install it, then plug the board in again.</li>
               </ol>
             }
@@ -127,7 +128,8 @@ export function Download() {
               <ol style={{ margin: 0, paddingLeft: 20 }}>
                 <li>Download the APK on the phone and open it.</li>
                 <li>When Android asks, allow your browser to install apps, then install.</li>
-                <li>This is a test build, not from the Play Store. Android may warn about that before installing.</li>
+                <li>{of('android-apk').some((f) => /-test\.apk$/i.test(f.file)) ? 'This is a test build, not from the Play Store.' : 'It does not come from the Play Store.'} Android may warn about that before installing.</li>
+                <li>To update, download the new APK and open it. Your projects stay.</li>
               </ol>
             }
           />
@@ -173,6 +175,10 @@ export function Download() {
                 <tr>
                   <th scope="row">Internet</th>
                   <td>Not needed once installed. Signing in, projects online and live classes need it.</td>
+                </tr>
+                <tr>
+                  <th scope="row">PCB Designer</th>
+                  <td>On Linux and Windows, Tariro Studio downloads its PCB engine by itself the first time it opens: 1 to 1.5 GB to download, and up to 10 GB of free disk. On Android and in the browser it needs no download, only signing in.</td>
                 </tr>
               </tbody>
             </table>

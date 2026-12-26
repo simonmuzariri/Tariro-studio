@@ -44,8 +44,8 @@ requirements, marked as it stands in Tariro Studio's PCB Designer. Internal docu
 - On the demo boards the connectivity takes 3 to 250 ms and the whole check 3 to 200 ms, so it runs
   after every edit.
 
-**The engine itself:** on Linux Tariro Studio installs it by itself (Flatpak, from Flathub) the first
-time it opens, so nobody downloads KiCad separately. Windows and macOS: not yet.
+**The engine itself:** on Linux (Flatpak, from Flathub) and Windows (KiCad's installer) Tariro Studio installs it by
+itself the first time it opens, and updates an older one, so nobody downloads KiCad separately. macOS: not yet.
 
 **Online (25 December 2026):** everything marked **Built** also works in the web app, on projects kept in the
 person's account. Of what is **Built (engine)**, these are made in the page too: zone filling, Gerber and drill files,

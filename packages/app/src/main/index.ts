@@ -749,13 +749,13 @@ app.whenReady().then(() => {
     log: (line) => emit('pcb:log', { line: line.slice(0, 2000) }),
   });
   pcbStudio = new PcbStudio(pcb, kicad, { resources: resourcesDir, userData: app.getPath('userData') }, (line) => emit('pcb:log', { line: line.slice(0, 2000) }));
-  // The PCB engine sets itself up (Linux: from Flatpak) so nobody has to install it separately. It
+  // The PCB engine sets itself up (Linux: from Flatpak; Windows: its own installer) and keeps itself up to date, so nobody has to install it separately. It
   // starts by itself in the installed app, a few seconds after opening; in development and tests only
   // with TARIRO_ENGINE_AUTOSETUP=1.
   engineSetup = new EngineSetup(app.getPath('userData'), (s) => emit('pcb:engine-setup', s), (refresh) => {
     const st = kicad.status(pcb.root, refresh);
-    return { ready: st.found && !st.problem && !!st.libraries.symbols && !!st.libraries.footprints, models: !!st.libraries.models };
-  });
+    return { ready: st.found && !st.problem && !!st.libraries.symbols && !!st.libraries.footprints, models: !!st.libraries.models, version: st.version };
+  }, undefined, undefined, undefined, app.getPath('desktop'));
   if (app.isPackaged || process.env['TARIRO_ENGINE_AUTOSETUP'] === '1') setTimeout(() => engineSetup.autoStart(), 5000);
   // The app has its own menus and shortcuts; Electron's default menu would also bind Ctrl+R to
   // "reload", which is our Verify. macOS keeps the system menu for copy/paste and quit.

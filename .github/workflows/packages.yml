@@ -1,0 +1,217 @@
+# Actions → Build packages → Run workflow. Makes the Linux, Windows and Android packages, tries them on clean
+# computers, and (with "publish" ticked) puts them on the website's Download page. It never runs by itself.
+#
+# The version is the one in packages/app/package.json: raise it before publishing new packages.
+# The Android app needs the signing key's two secrets (scripts/android-key.sh); without them it is a test
+# build, kept with the run and never published. The Windows installer is not signed yet.
+name: Build packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Put them on the website's Download page
+        type: boolean
+        default: false
+
+concurrency:
+  group: packages
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  ENGINE_VERSION: '10.0.9'
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/bundle-toolchain.mjs
+      - run: npm run package -w @tariro-studio/app -- --publish never
+      - name: Install the .deb, open the app, and wait until it has set up the PCB engine by itself
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y xvfb dbus-x11 ./packages/app/release/tariro-studio_*_amd64.deb
+          dbus-run-session -- xvfb-run --auto-servernum tariro-studio > app.log 2>&1 &
+          app=$!
+          for i in $(seq 1 180); do
+            kill -0 "$app" || { cat app.log; echo 'The app closed.'; exit 1; }
+            if [ "$(flatpak list --user --columns=application | grep -cE '^org\.kicad\.KiCad(\.Library\.(Symbols|Footprints|Templates))?$' || true)" -ge 4 ] && ! pgrep -x flatpak > /dev/null; then break; fi
+            sleep 10
+          done
+          kill "$app"
+          version="$(flatpak run --user --command=kicad-cli org.kicad.KiCad version)"
+          echo "PCB engine: $version"
+          test "$version" = "$ENGINE_VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-linux
+          path: |
+            packages/app/release/*.deb
+            packages/app/release/*.AppImage
+          if-no-files-found: error
+          compression-level: 0
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Bundle the Arduino toolchain where electron-builder.yml looks for the Windows one
+        shell: pwsh
+        run: |
+          node scripts/bundle-toolchain.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Remove-Item resources/arduino-data/inventory.yaml -ErrorAction SilentlyContinue
+          Move-Item resources/arduino-data resources/arduino-data-win32-x64
+          Move-Item resources/toolchain.json resources/toolchain-win32-x64.json
+      # On Windows the .exe can be given its icon and version details.
+      - run: npm run package -w @tariro-studio/app -- --publish never --config.win.signAndEditExecutable=true
+      - name: Install it, open the app, and wait until it has set up the PCB engine by itself
+        shell: pwsh
+        run: |
+          $setup = Get-Item packages/app/release/Tariro-Studio-Setup-*.exe
+          Start-Process $setup.FullName -ArgumentList '/S', '/currentuser' -Wait
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter tariro-studio.exe | Select-Object -First 1
+          if (-not $exe) { throw 'The installer did not install the app.' }
+          $app = Start-Process $exe.FullName -PassThru
+          $cli = "$env:LOCALAPPDATA\Programs\KiCad\10.0\bin\kicad-cli.exe"
+          $end = (Get-Date).AddMinutes(40)
+          while (-not (Test-Path $cli) -or (Get-Process -Name 'engine-*' -ErrorAction SilentlyContinue)) {
+            if ($app.HasExited) { throw "The app closed (code $($app.ExitCode))." }
+            if ((Get-Date) -gt $end) { throw 'The PCB engine was not set up in 40 minutes.' }
+            Start-Sleep 10
+          }
+          $version = (& $cli version).Trim()
+          $share = "$env:LOCALAPPDATA\Programs\KiCad\10.0\share\kicad"
+          $symbols = @(Get-ChildItem "$share\symbols" -Filter *.kicad_sym).Count
+          $footprints = @(Get-ChildItem "$share\footprints" -Filter *.pretty).Count
+          $size = (Get-ChildItem "$env:LOCALAPPDATA\Programs\KiCad" -Recurse -File | Measure-Object Length -Sum).Sum / 1e9
+          Write-Output ("PCB engine: {0}, {1} symbol and {2} footprint libraries, {3:N1} GB on disk" -f $version, $symbols, $footprints, $size)
+          if ($version -ne $env:ENGINE_VERSION -or $symbols -lt 100 -or $footprints -lt 100) { throw 'The PCB engine is not complete.' }
+          Stop-Process -Name tariro-studio -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-windows
+          path: packages/app/release/Tariro-Studio-Setup-*.exe
+          if-no-files-found: error
+          compression-level: 0
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - run: npm run build -w @tariro-studio/core && npm run build -w @tariro-studio/extensions
+      - run: npm run android:sync -w @tariro-studio/app
+      - name: Build the APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          TARIRO_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./packages/app/package.json').version")"
+          outputs="$PWD/packages/app/android/app/build/outputs/apk"
+          mkdir -p packages-out
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$TARIRO_ANDROID_KEYSTORE_PASSWORD" ]; then
+            export TARIRO_ANDROID_KEYSTORE="$RUNNER_TEMP/tariro-studio.p12"
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$TARIRO_ANDROID_KEYSTORE"
+            (cd packages/app/android && ./gradlew --no-daemon assembleRelease)
+            rm -f "$TARIRO_ANDROID_KEYSTORE"
+            apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
+            "$apksigner" verify --print-certs "$outputs/release/app-release.apk"
+            cp "$outputs/release/app-release.apk" "packages-out/Tariro-Studio-$version-android.apk"
+          else
+            echo '::warning::The Android signing key is not in the secrets, so this is a test build and is not published. Run scripts/android-key.sh.'
+            (cd packages/app/android && ./gradlew --no-daemon assembleDebug)
+            cp "$outputs/debug/app-debug.apk" "packages-out/Tariro-Studio-$version-android-test.apk"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-android
+          path: packages-out/*.apk
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: [linux, windows, android]
+    if: inputs.publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          path: packages
+          merge-multiple: true
+      - name: Put them on the server
+        run: |
+          set -euo pipefail
+          rm -f packages/*-android-test.apk
+          ls -l packages
+          mkdir -p ~/.ssh
+          echo "${{ secrets.SERVER_SSH_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H ${{ secrets.SERVER_HOST }} >> ~/.ssh/known_hosts
+          server='${{ secrets.SERVER_USER }}@${{ secrets.SERVER_HOST }}'
+          ssh="ssh -i $HOME/.ssh/deploy_key -o ServerAliveInterval=30"
+          need="$(( $(du -sm packages | cut -f1) + 500 ))"
+          free="$($ssh "$server" "mkdir -p /opt/tariro-data/downloads/.new && df -Pm /opt/tariro-data/downloads | awk 'NR == 2 { print \$4 }'")"
+          echo "Needs $need MB; the server has $free MB free."
+          [ "$free" -ge "$need" ] || { echo 'There is not enough room on the server. Nothing was changed.'; exit 1; }
+          rsync -a --partial --delete --chmod=F644 -e "$ssh" packages/ "$server:/opt/tariro-data/downloads/.new/"
+          $ssh "$server" 'bash -s' << 'EOF'
+            set -euo pipefail
+            shopt -s nullglob
+            cd /opt/tariro-data/downloads
+            # Each new package takes the place of the older ones of its kind.
+            for kind in 'Tariro-Studio-*.AppImage' 'tariro-studio_*.deb' 'Tariro-Studio-Setup-*.exe' 'Tariro-Studio-*.apk'; do
+              new=(.new/$kind)
+              [ "${#new[@]}" -gt 0 ] || continue
+              for old in $kind; do
+                [ -e ".new/$old" ] || rm -f -- "$old"
+              done
+              mv -f -- "${new[@]}" .
+            done
+            rmdir .new
+            ls -l
+          EOF
+      - name: See that the Download page has them
+        run: |
+          set -euo pipefail
+          site=https://studio.omorfotech.co.zw
+          curl -fsS "$site/api/downloads" > listed.json
+          for f in packages/*; do
+            name="$(basename "$f")"
+            jq -e --arg f "$name" --argjson b "$(stat -c %s "$f")" 'any(.[]; .file == $f and .bytes == $b)' listed.json > /dev/null || { echo "$name is not listed."; exit 1; }
+            test "$(curl -fsSL -r 0-1048575 "$site/downloads/$name" | sha256sum)" = "$(head -c 1048576 "$f" | sha256sum)" || { echo "$name does not download."; exit 1; }
+            echo "$name is on $site/download"
+          done

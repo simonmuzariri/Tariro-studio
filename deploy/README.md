@@ -44,6 +44,19 @@ pm2 restart tariro-server
 
 PCB projects themselves are in the database: at most 150 MB for each account, history included, compressed.
 
+## The packages on the Download page
+
+**Actions → Build packages → Run workflow** (`.github/workflows/packages.yml`) makes the Linux `.deb` and AppImage, the
+Windows installer and the Android APK, installs the Linux and Windows ones on clean computers and waits until each has set
+up the PCB engine by itself. With **publish** ticked it then puts them in `/opt/tariro-data/downloads`, in place of the
+older ones. It needs about 1.5 GB free there.
+
+- **Version:** the one in `packages/app/package.json`, for every package. Raise it before publishing again (and run
+  `npm install --package-lock-only`), or computers and phones do not see an update.
+- **Android key:** run `bash scripts/android-key.sh` once and add the two secrets it names. Without them the APK is a test
+  build and is not published. Keep the key safe: every later version must be signed with it.
+- **Windows** installers are not signed yet, so Windows warns before running them.
+
 ## Optional settings
 
 The Google, Facebook and GitHub sign-in keys come from the repository's secrets: each deploy writes them into a marked

@@ -685,10 +685,10 @@ function Explorer(props: {
 // ───────────────────────── dashboard ─────────────────────────
 
 /**
- * The PCB engine, set up by Tariro Studio itself: on Linux it installs from Flatpak by itself after
- * the app opens (this shows how far it is, and lets it be stopped or tried again); with Flatpak
- * missing it can install Flatpak through the system's password prompt. Elsewhere, for now, the
- * engine is installed by hand.
+ * The PCB engine, set up and kept up to date by Tariro Studio itself: on Linux (from Flatpak) and
+ * Windows (its own installer) it installs by itself after the app opens (this shows how far it is, and
+ * lets it be stopped or tried again); with Flatpak missing it can install Flatpak through the system's
+ * password prompt. On macOS, for now, the engine is installed by hand.
  */
 function KicadMissing({ status, onRefresh }: { status: KicadStatus | null; onRefresh?: () => void }) {
   const [setup, setSetup] = useState<EngineSetupState | null>(null);
@@ -711,6 +711,16 @@ function KicadMissing({ status, onRefresh }: { status: KicadStatus | null; onRef
   const ready = !!status && status.found && !status.problem;
   if (!status || status.online) return null;
   if (ready) {
+    if (setup?.phase === 'installing' && !setup.installingModels) return <EngineProgress setup={setup} what="new version of the PCB engine" />;
+    if (setup?.outdated && setup.phase !== 'manual')
+      return (
+        <Note kind="info">
+          <span>{setup.phase === 'failed' ? `The PCB engine could not be updated. ${setup.error ?? ''}` : 'A newer version of the PCB engine is ready to download. This one still works.'}</span>{' '}
+          <button type="button" className="btn small" onClick={() => void window.studio.pcb.engineSetup({ models: false })} data-testid="pcb-engine-update">
+            {setup.phase === 'failed' ? 'Try again' : 'Update the PCB engine'}
+          </button>
+        </Note>
+      );
     // The engine is here; the 3D part models are a separate, large download.
     if (!setup || status.libraries.models || setup.phase === 'manual') return null;
     if (setup.phase === 'installing' && setup.installingModels) return <EngineProgress setup={setup} what="3D part models" />;
@@ -742,7 +752,7 @@ function KicadMissing({ status, onRefresh }: { status: KicadStatus | null; onRef
       <Note kind={setup.phase === 'failed' ? 'error' : 'warn'}>
         <strong>{setup.phase === 'needs-flatpak' ? 'The PCB engine needs Flatpak, which this computer does not have yet' : setup.phase === 'failed' ? 'The PCB engine could not be set up' : 'The PCB engine is not set up yet'}</strong>
         {setup.error && <p>{setup.error}</p>}
-        <p>{setup.phase === 'needs-flatpak' ? 'Tariro Studio sets the engine up by itself once Flatpak is installed (the Tariro Studio .deb package brings it along).' : 'Tariro Studio downloads and installs it by itself (about 1.5 GB, once). The Assistant can design circuits without it.'}</p>
+        <p>{setup.phase === 'needs-flatpak' ? 'Tariro Studio sets the engine up by itself once Flatpak is installed (the Tariro Studio .deb package brings it along).' : 'Tariro Studio downloads and installs it by itself (1 to 1.5 GB, once). The Assistant can design circuits without it.'}</p>
         <div className="pcb-row">
           {setup.phase === 'needs-flatpak' ? (
             setup.canInstallFlatpak && (
@@ -796,11 +806,13 @@ function EngineProgress({ setup, what }: { setup: EngineSetupState; what: string
         </strong>
         <progress max={100} value={pct ?? undefined} aria-label={`Setting up the ${what}`} />
         <small>{setup.detail ?? 'Starting…'} You can keep working; the PCB Designer is ready when this finishes.</small>
-        <div className="pcb-row">
-          <button type="button" className="btn small" onClick={() => void window.studio.pcb.engineSetupCancel()}>
-            Stop
-          </button>
-        </div>
+        {setup.canStop !== false && (
+          <div className="pcb-row">
+            <button type="button" className="btn small" onClick={() => void window.studio.pcb.engineSetupCancel()}>
+              Stop
+            </button>
+          </div>
+        )}
       </div>
     </Note>
   );

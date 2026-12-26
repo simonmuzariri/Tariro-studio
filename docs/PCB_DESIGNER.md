@@ -130,19 +130,32 @@ The layout opens on *Layers*, for routing; *Real* shows it as it will look.
 ## Finding KiCad
 
 `findKicad()` (in `kicad.ts`) tries, in order: `TARIRO_KICAD_CLI`; on Windows
-`%ProgramFiles%\KiCad\<version>\bin\kicad-cli.exe` (newest first); on macOS
+`%ProgramFiles%` and `%LOCALAPPDATA%\Programs`, `KiCad\<version>\bin\kicad-cli.exe` (newest first); on macOS
 `/Applications/KiCad/KiCad.app`; `kicad-cli` on `PATH`; on Linux the Flathub app
-`org.kicad.KiCad` (`flatpak run --command=kicad-cli`). The first one of version 8 or later wins; an
-older one is used only when nothing newer is there. Libraries come from `KICAD<n>_*_DIR`, the Flathub
+`org.kicad.KiCad` (`flatpak run --command=kicad-cli`). The first one at least as new
+as `ENGINE_VERSION` (`engine-setup.ts`) wins, otherwise the newest found. Libraries come from `KICAD<n>_*_DIR`, the Flathub
 library extensions (`org.kicad.KiCad.Library.Symbols/Footprints/Packages3D`) or the install's
 `share/kicad`. "Look again" on the dashboard repeats the search.
 
 **Requirement:** KiCad 8 or later (KiCad 9+ for ray-traced pictures and refilled pours in
 exports; with KiCad 8, press B in the PCB editor and save before exporting). Tested with KiCad 10.
 
-### The engine sets itself up (Linux)
+### The engine sets itself up, and stays up to date (Linux and Windows)
 
-Nobody installs KiCad by hand on Linux (`main/services/engine-setup.ts`):
+Nobody installs KiCad by hand (`main/services/engine-setup.ts`). `ENGINE_VERSION` is the version Tariro Studio is
+made for: **10.0.9**, KiCad's latest stable release on 26 December 2026 (11.0.0 was at its first release candidate).
+A computer with an older engine is brought up to it the same way, and works with the old one until then.
+
+To move to a newer KiCad: change `ENGINE_VERSION` and `WINDOWS_ENGINE` (size and SHA-256 from the release on
+github.com/KiCad/kicad-source-mirror) in `engine-setup.ts`, `ENGINE_VERSION` in `.github/workflows/packages.yml`, and the
+version and commits in `deploy/pcb-libraries.sh`; then run "Install part libraries" on GitHub.
+
+**Windows:** KiCad's own installer (974 MB, from KiCad's GitHub release) is downloaded, checked against its SHA-256 and run
+with `/S /currentuser`: no windows and no administrator password, into `%LOCALAPPDATA%\Programs\KiCad`. It brings the
+libraries and the 3D models. It asks for 10 GB free first. Its desktop shortcut is removed again. The download can be
+stopped; the installer itself is left to finish.
+
+**Linux:**
 
 * The `.deb` depends on `flatpak` (`electron-builder.yml`), so apt installs Flatpak with Tariro Studio.
 * A few seconds after the installed app opens, if no usable engine is found, it installs from Flathub
@@ -157,9 +170,9 @@ Nobody installs KiCad by hand on Linux (`main/services/engine-setup.ts`):
   install Flatpak from the software centre.
 * `TARIRO_ENGINE_FLATPAKREPO` points the setup at another `.flatpakrepo` (Omorfo's own mirror, when
   there is one). In development and tests nothing starts by itself unless `TARIRO_ENGINE_AUTOSETUP=1`.
-* Windows and macOS: not yet; the start page still links to kicad.org.
+* macOS: not yet; the start page still links to kicad.org.
 
-Install by hand (other systems): Windows/macOS from kicad.org; Ubuntu `sudo apt install kicad` (KiCad
+Install by hand (other systems): macOS from kicad.org; Ubuntu `sudo apt install kicad` (KiCad
 PPA) or `flatpak install flathub org.kicad.KiCad`.
 
 ## Security

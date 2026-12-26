@@ -1,5 +1,14 @@
 apply plugin: 'com.android.application'
 
+// The version of every Tariro Studio package is the one in packages/app/package.json. Android only
+// installs an update whose code is higher: 1.2.3 is 1002003.
+def appVersion = new groovy.json.JsonSlurper().parse(file('../../package.json')).version
+def (vMajor, vMinor, vPatch) = appVersion.tokenize('.')*.toInteger()
+
+// The release signing key, outside the repository (scripts/android-key.sh makes it, once). Without it the
+// release APK is unsigned and phones refuse it.
+def signingStore = System.getenv('TARIRO_ANDROID_KEYSTORE')
+
 android {
     namespace = "com.omorfotechlabs.tariro.studio"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -7,8 +16,8 @@ android {
         applicationId "com.omorfotechlabs.tariro.studio"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "0.1.0"
+        versionCode vMajor * 1000000 + vMinor * 1000 + vPatch
+        versionName appVersion
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,8 +25,19 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (signingStore) {
+            release {
+                storeFile file(signingStore)
+                storePassword System.getenv('TARIRO_ANDROID_KEYSTORE_PASSWORD')
+                keyAlias 'tariro-studio'
+                keyPassword System.getenv('TARIRO_ANDROID_KEYSTORE_PASSWORD')
+            }
+        }
+    }
     buildTypes {
         release {
+            if (signingStore) signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
