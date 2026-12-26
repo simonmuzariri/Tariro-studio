@@ -1,8 +1,9 @@
 # Session reference: where Tariro Studio stands
 
 A handover for the next working session: what was built, what was decided, how the project
-runs, and what is still open. **Live now:** https://studio.omorfotech.co.zw, from `eef3735`; the user confirmed on
-26 December that the new PCB Designer works there. It is a summary of the work up to 26 December 2026 (last: section 24). For the
+runs, and what is still open. **Live now:** https://studio.omorfotech.co.zw, from `d74b931` (examples, Build from code,
+lessons, dashboards; section 24), published on 26 December. The user confirmed the PCB Designer there that day, but has not
+yet said how the new work does. It is a summary of the work up to 26 December 2026 (last: section 24). For the
 details, read the commits and the documents it points to.
 
 To pick up from here, start a new session with: "Read docs/SESSION_REFERENCE.md and carry on."
@@ -88,19 +89,19 @@ Builds the website (`packages/site/dist`).
 ```bash
 npx vitest run
 ```
-Runs all unit tests: 1239 passed, 1 skipped at last count (22 December 2026), without
-`app/test/pcb-projects.test.ts` (11 tests with real KiCad, run on its own: its DRC is slow while KiCad's
-own editors are open).
+Runs all unit tests: 1469 passed, 1 skipped at last count (26 December 2026), about 10 minutes. That includes
+`app/test/pcb-projects.test.ts` (real KiCad), which is slow while KiCad's own editors are open.
 
 ```bash
 cd packages/app && ARDUINO_CLI=$PWD/../../resources/arduino-cli/linux-x64/arduino-cli npx playwright test
 ```
-The Electron e2e suite: about 106 tests. Use `-g "NAME"` to run some of them.
+The Electron e2e suite: 113 tests. Use `-g "NAME"` to run some of them. Do not run the unit tests at the same time:
+on this computer the app then starts too slowly and tests time out.
 
 ```bash
 node scripts/site-flow.mjs /tmp/site-shots
 ```
-The website flow: 68 checks.
+The website flow: 83 checks.
 
 ```bash
 node scripts/online-v1-flow.mjs /tmp/online-shots
@@ -129,9 +130,9 @@ Every screen at nine device sizes (section 20). Add devices and screens to run p
 ### Test builds for Linux and Android
 
 Linux installers last built 21 December 2026, 19:21, from `368d1a8` (board editor, calculators, automatic engine
-setup). They lack everything since, sections 20 to 23 included: rebuild them before sharing. The `.deb` depends on Flatpak (checked),
+setup). They lack everything since, sections 20 to 24 included: rebuild them before sharing. The `.deb` depends on Flatpak (checked),
 and the packaged app was started and ran without app errors. The Android APK was last built 22 December 2026, from
-`d54659f`'s code, so it lacks sections 21 to 23.
+`d54659f`'s code, so it lacks sections 21 to 24.
 
 ```bash
 npm run package
@@ -169,6 +170,8 @@ Java 25 is not used.
 
 | Commit | What |
 |---|---|
+| `d74b931` | **Examples with their real circuits, Build from code, more lessons, dashboards (26 December 2026):** one builder for every circuit, 18 new lessons, a home page for students, teachers and schools, and workbench fixes (stepper wiring, the hand-built car, small laptops). See section 24. |
+| `3bcf79c` | This file brought up to date. |
 | `eef3735` | **3D parts, a 3D window, Gerber and drill files online (25 December 2026):** zone filling, Gerbers, drills, the package and the 3D board are made in the page; a Gerber viewer. See section 23. |
 | `8330202` | **The PCB Designer fills the window (25 December 2026):** folding panels, one parts picker with search and dragging, parts that look real. See section 22. |
 | `604c293`, `b9b9b68` | The PCB part libraries are credited on the terms page; a GitHub action, "Install part libraries", puts them on the server (done). |
@@ -330,7 +333,7 @@ whether to label or hide them.
 7. **Desktop live classes from a new server** work from the next app start after the server
    first answers, because of the page's security policy.
 8. **School and Moderation pages** were restyled but not seen in a screenshot. They need a
-   school or admin account.
+   school or admin account. (The new school home page of section 24 was seen, in light, dark and on a phone size.)
 
 9. **Part catalogue:** possible next steps: behaviours for the boards, drivers, relays and OLED. (The parts are in
    the current Linux and Android builds.)
@@ -350,6 +353,9 @@ whether to label or hide them.
 
 12. **Devices:** install the APK on a real phone and tablet; a release APK needs a signing key; Safari on iPhone and
     iPad has not been tried; no pinch zoom in the board editor; rebuild the Linux installers.
+
+13. **After section 24:** see the new work on the live site signed in (nobody has checked it there yet: the dashboard opening
+    by itself, an example, Build from code); typed MicroPython builds a circuit but does not run on the bench.
 
 ## 10. Documents to read for more
 
@@ -997,3 +1003,10 @@ students, teachers and schools after they sign in.
   their driver. `"leads": true` in `workbench-parts/catalogue/catalogue.json` makes a model's `wire_*` anchors its pins
   (`CHROME=/usr/bin/google-chrome node scripts/workbench-catalogue.mjs`). A test checks no example leaves a part with pins unwired.
 - **Instruments drawn when their model loads:** the bench supply could show the model's own 30.00 V instead of what it is set to.
+- **Pressing a part picks up the part,** not a wire whose plug is within a few pixels (`onPart` in `scene.ts`).
+- **Checked:** 1469 unit tests (1 skipped), typecheck, lint, both browser walk-throughs, and the Electron tests for the workbench,
+  simulator, lessons, robot arm, live mode and Tariro Online, plus the typed C++, encoder and AI ones. "ML: a sensor model…" failed
+  once (its learning car reached 40 %, the test wants over 50 %), then passed. Not run: the rest of the Electron suite, the PCB
+  Designer's included, and the nine-size sweep.
+- **Live** since 26 December (`d74b931`): the deploy passed, `/api/home` answers and the website is the tested build. The app
+  behind the sign-in was not opened there. The installers and the APK do not have this work.
