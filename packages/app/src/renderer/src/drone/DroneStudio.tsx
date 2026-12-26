@@ -26,7 +26,7 @@ import { blocklyTheme } from '../blockly/theme';
 import { keepPaletteOpen } from '../blockly/palette';
 import { registry } from '../registry';
 import type { ThemeName } from '../ui/theme';
-import { Blocks as BlocksIcon, Drone as DroneIcon, Octagon, Play, RotateCcw, Square, TriangleAlert } from '../ui/icons';
+import { Blocks as BlocksIcon, DroneMode as DroneIcon, Octagon, Play, RotateCcw, Square, TriangleAlert } from '../ui/icons';
 import { DroneScene } from './droneScene';
 import { TelloLink } from './telloLink';
 import { DroneCamera } from './DroneCamera';

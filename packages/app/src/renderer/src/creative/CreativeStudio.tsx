@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as Blockly from 'blockly';
-import { Blocks as BlocksIcon, Bot, Brain, Flag, ImagePlus, Music, Octagon, Palette, Play, Plus, Trash2, X } from '../ui/icons';
+import { Blocks as BlocksIcon, Bot, Brain, Flag, ImagePlus, Music, Octagon, Palette, Play, Plus, Stage as StageIcon, Trash2, X } from '../ui/icons';
 import {
   BACKDROPS,
   CHARACTERS,
@@ -522,7 +522,7 @@ export default function CreativeStudio({ stage, onChange, theme, board, extensio
           Code
         </button>
         <button type="button" role="tab" aria-selected={phoneView === 'stage'} className={phoneView === 'stage' ? 'on' : ''} onClick={() => showPhoneView('stage')} data-testid="cs-show-stage">
-          <Play className="icon sm" aria-hidden="true" />
+          <StageIcon className="icon sm" aria-hidden="true" />
           Stage
         </button>
         <button type="button" className="cs-phone-go" onClick={go} aria-label="Start" data-testid="cs-phone-go">

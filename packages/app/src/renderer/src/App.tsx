@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { SendToBoard } from './hardware/SendToBoard';
-import { Blocks, Box, Brain, ScanEye, Camera, ChevronDown, Drone, Home, Menu, Mic, Play, CircleX, Code, Copy, FileCode2, GraduationCap, Languages, Minus, Moon, Octagon, Palette, Pencil, Square, Sun, Upload, TriangleAlert, Usb, X, Zap } from './ui/icons';
+import { Blocks, Box, Brain, ScanEye, Camera, ChevronDown, DroneMode, Home, Menu, Mic, Play, CircleX, Code, Copy, GraduationCap, Languages, Minus, Moon, Octagon, Pcb, Pencil, Python, Square, Stage, Sun, Upload, UploadMode, TriangleAlert, Usb, X, Zap } from './ui/icons';
 import {
   BOARDS,
   blockForLine,
@@ -32,7 +32,6 @@ import { useLive } from './hardware/useLive';
 import { registry } from './registry';
 import { buildFromProgram, mlContext, needsFromBlocks, pinNotes, type BenchSource } from '@tariro-studio/extensions';
 import logo from './assets/logo.png';
-import pcbIcon from './assets/pcb/pcb-designer.png';
 import { SimulatorPane } from './sim/SimulatorPane';
 import { useSimulation } from './sim/useSimulation';
 
@@ -683,7 +682,7 @@ export function App() {
           Vision
         </button>
         <button type="button" className={`btn plain bench-toggle${showPcb ? ' on' : ''}`} aria-pressed={showPcb} onClick={() => setShowPcb(true)} data-tip="PCB Designer: schematics, board layout, 3D and manufacturing files" data-testid="pcb-toggle">
-          <img className="icon app-icon" src={pcbIcon} alt="" aria-hidden="true" />
+          <Pcb className="icon" aria-hidden="true" />
           PCB
         </button>
         {mode === 'upload' && !codeMode && (
@@ -738,7 +737,7 @@ export function App() {
         <div className="segmented mode-switch" role="tablist" aria-label="Coding mode">
           <span className="mode-label">Mode</span>
           <button type="button" role="tab" aria-selected={mode === 'stage'} className={mode === 'stage' ? 'on stage' : ''} onClick={() => setMode('stage')} data-tip="Stage: sprites, sounds and the board together, run from this computer" data-testid="mode-stage">
-            <Palette className="icon" aria-hidden="true" />
+            <Stage className="icon" aria-hidden="true" />
             Stage
           </button>
           <button
@@ -753,13 +752,13 @@ export function App() {
             data-tip={codeMode ? 'Upload: edit the code for the board' : 'Upload: program the board with blocks and put the program on it'}
             data-testid="mode-upload"
           >
-            <Upload className="icon" aria-hidden="true" />
+            <UploadMode className="icon" aria-hidden="true" />
             Upload
           </button>
         </div>
         ) : (
           <span className="env-badge" data-testid="env-badge" data-env={env}>
-            {env === 'cpp' ? <Code className="icon" aria-hidden="true" /> : env === 'python' ? <FileCode2 className="icon" aria-hidden="true" /> : <Drone className="icon" aria-hidden="true" />}
+            {env === 'cpp' ? <Code className="icon" aria-hidden="true" /> : env === 'python' ? <Python className="icon" aria-hidden="true" /> : <DroneMode className="icon" aria-hidden="true" />}
             {env === 'cpp' ? 'C++' : env === 'python' ? 'Python' : 'Drones'}
           </span>
         )}
@@ -934,7 +933,7 @@ export function App() {
       {/* Phones only (hidden by CSS on wider screens): switch between the main view and the code. */}
       <nav className="phone-tabs" aria-label="Panels" hidden={!phoneTabs}>
         <button type="button" className={phonePane === 'main' ? 'on' : ''} aria-pressed={phonePane === 'main'} onClick={() => setPhonePane('main')} data-testid="phone-main">
-          {centre === 'bench' ? <Box className="icon" aria-hidden="true" /> : centre === 'creative' ? <Palette className="icon" aria-hidden="true" /> : centre === 'drone' ? <Drone className="icon" aria-hidden="true" /> : <Blocks className="icon" aria-hidden="true" />}
+          {centre === 'bench' ? <Box className="icon" aria-hidden="true" /> : centre === 'creative' ? <Stage className="icon" aria-hidden="true" /> : centre === 'drone' ? <DroneMode className="icon" aria-hidden="true" /> : <Blocks className="icon" aria-hidden="true" />}
           <span className="phone-tab-label">{centre === 'bench' ? 'Workbench' : centre === 'creative' ? 'Stage' : centre === 'drone' ? 'Drone' : codeMode ? 'Program' : 'Blocks'}</span>
         </button>
         <button type="button" className={phonePane === 'side' ? 'on' : ''} aria-pressed={phonePane === 'side'} onClick={() => setPhonePane('side')} data-testid="phone-side">

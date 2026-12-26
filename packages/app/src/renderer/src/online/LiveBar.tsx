@@ -48,7 +48,7 @@ function TeacherBar() {
       <div className="live-people" data-testid="live-watching" title={s.roster.map((r) => r.display).join(', ')}>
         <span className="live-faces" aria-hidden="true">
           {s.roster.slice(0, 4).map((r) => (
-            <Avatar key={r.name} name={r.name} display={r.display} size={24} />
+            <Avatar key={r.name} display={r.display} size={24} />
           ))}
         </span>
         <span>
@@ -60,7 +60,7 @@ function TeacherBar() {
           <Hand className="icon sm" aria-hidden="true" />
           {hands.map((h) => (
             <button key={h.name} type="button" className="live-hand-chip" onClick={() => lesson.lowerHand(h.name)} data-tip="Lower the hand">
-              <Avatar name={h.name} display={h.display} size={20} />
+              <Avatar display={h.display} size={20} />
               {h.display}
             </button>
           ))}

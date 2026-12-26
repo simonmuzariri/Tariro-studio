@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { decodeProject, encodeProject, type Project } from '@tariro-studio/core';
-import { ArrowLeft, Bot, CloudOff, CloudUser, Copy, FolderOpen, GraduationCap, Home, MessageCircle, Plus, RotateCw, Save, School as SchoolIcon, Shield, Trash2, X } from '../ui/icons';
+import { Agent, ArrowLeft, CloudOff, Copy, FolderOpen, GraduationCap, Home, MessageCircle, Online as OnlineIcon, Plus, RotateCw, Save, School as SchoolIcon, Shield, Trash2, X } from '../ui/icons';
 import { api, linkClassCode, online, onlineIds, useOnline, when, type ClassSummary, type Me, type ProjectSummary } from './api';
 import { lesson } from './lesson';
 import { BoardThumb } from './BoardThumb';
@@ -80,7 +80,7 @@ export function OnlinePanel({ project, onOpen, onClose, onLesson, onNew }: Props
       <section className="modal ol-panel" role="dialog" aria-label="Tariro Online" data-testid="online-panel">
         <header className="ol-head">
           <h2>
-            <CloudUser className="icon" aria-hidden="true" /> Tariro Online
+            <OnlineIcon className="icon" aria-hidden="true" /> Tariro Online
           </h2>
           <nav className="ol-tabs" aria-label="Tariro Online">
             {tabs.map(([t, label, Icon]) => (
@@ -91,7 +91,7 @@ export function OnlinePanel({ project, onOpen, onClose, onLesson, onNew }: Props
             ))}
           </nav>
           <span className="ol-me" data-testid="ol-me">
-            <Avatar name={me.name} display={me.display} size={32} />
+            <Avatar display={me.display} size={32} />
             <span className="ol-me-name">
               {me.display}
               <small>{me.seat ? 'Class seat' : me.kind[0]!.toUpperCase() + me.kind.slice(1)}</small>
@@ -585,7 +585,7 @@ function ClassPage({ me, id, onBack, onOpen, onClose }: { me: Me; id: number; on
               <span className="ol-board-teachers">
                 {c.teachers.map((t) => (
                   <span key={t.name} className="ol-board-teacher">
-                    <Avatar name={t.name} display={t.display} size={28} /> {t.display}
+                    <Avatar display={t.display} size={28} /> {t.display}
                   </span>
                 ))}
               </span>
@@ -707,7 +707,7 @@ function ClassPage({ me, id, onBack, onOpen, onClose }: { me: Me; id: number; on
           <ul className="ol-roster" data-testid="ol-roster">
             {c.students?.map((s) => (
               <li key={s.name} className={s.suspended ? 'suspended' : ''} data-testid="ol-student">
-                <Avatar name={s.name} display={s.display} />
+                <Avatar display={s.display} />
                 <span className="ol-person">
                   <b>{s.display}</b>
                   <code>{s.name}</code>
@@ -758,7 +758,7 @@ function ClassPage({ me, id, onBack, onOpen, onClose }: { me: Me; id: number; on
             <div className="ol-teacher-row">
               {c.teachers.map((t) => (
                 <span key={t.name} className="ol-chip">
-                  <Avatar name={t.name} display={t.display} size={24} /> {t.display}
+                  <Avatar display={t.display} size={24} /> {t.display}
                 </span>
               ))}
               <form
@@ -792,7 +792,7 @@ function ClassPage({ me, id, onBack, onOpen, onClose }: { me: Me; id: number; on
                 <div className="ol-gallery-body">
                   <b className="ol-gallery-name">{g.name}</b>
                   <span className="ol-gallery-by">
-                    <Avatar name={g.owner} display={g.display ?? g.owner} size={20} />
+                    <Avatar display={g.display ?? g.owner} size={20} />
                     {g.display ?? g.owner} · {when(g.shared)}
                   </span>
                   {g.hidden ? <span className="ol-tag wait">Hidden from students</span> : null}
@@ -834,7 +834,7 @@ function ClassPage({ me, id, onBack, onOpen, onClose }: { me: Me; id: number; on
           <ul className="ol-log-list" data-testid="ol-agent-log">
             {((extra as Array<{ at: string; student: string; display: string | null; question: string; answer: string }> | null) ?? []).map((l, i) => (
               <li key={i} className="ol-log">
-                <Avatar name={l.student} display={l.display ?? l.student} size={28} />
+                <Avatar display={l.display ?? l.student} size={28} />
                 <span>
                   <b>{l.display ?? l.student}</b> <small>{when(l.at)}</small>
                   <span className="ol-q">{l.question}</span>
@@ -953,7 +953,7 @@ function Category({ me, id, onBack, onTopic }: { me: Me; id: string; onBack: () 
       <ul className="history-list ol-list">
         {topics.map((t) => (
           <li key={t.id} data-testid="ol-topic">
-            <Avatar name={t.author} display={t.display ?? t.author} />
+            <Avatar display={t.display ?? t.author} />
             <span className="ol-list-main">
               <b>{t.title}</b>
               <small>
@@ -1053,7 +1053,7 @@ function Topic({ me, id, onBack, onOpen }: { me: Me; id: number; onBack: () => v
         {t.posts.map((p) => (
           <li key={p.id} data-testid="ol-post">
             <header>
-              <Avatar name={p.author} display={p.display ?? p.author} size={28} />
+              <Avatar display={p.display ?? p.author} size={28} />
               <b>{p.display ?? p.author}</b> <small>{when(p.created)}{p.edited ? ' · edited' : ''}</small>
               {p.author !== me.name && (
                 <button type="button" className="btn small ghost" onClick={() => report('post', p.id)}>
@@ -1111,7 +1111,7 @@ function School() {
           <ul className="history-list ol-list">
             {s.members.map((m) => (
               <li key={m.name}>
-                <Avatar name={m.name} display={m.display} />
+                <Avatar display={m.display} />
                 <span className="ol-list-main">
                   <b>{m.display}</b>
                   <small>{m.name}</small>
@@ -1260,11 +1260,11 @@ export function OnlineButton({ onOpen, onAgent, agentOpen }: { onOpen: () => voi
     <>
       {me && (
         <button type="button" className={`title-btn ol-title-btn${agentOpen ? ' on' : ''}`} onClick={onAgent} aria-label="Code agent" data-tip="Code agent: help with this project" data-testid="ol-agent-toggle">
-          <Bot className="icon" />
+          <Agent className="icon" />
         </button>
       )}
       <button type="button" className="title-btn ol-title-btn wide" onClick={onOpen} aria-label={me ? `Tariro Online: ${me.display}` : 'Sign in to Tariro Online'} data-tip={me ? 'Tariro Online: your projects, classes and forum' : 'Sign in to Tariro Online'} data-testid="ol-open">
-        <CloudUser className="icon" />
+        <OnlineIcon className="icon" />
         <span className="ol-title-label">{me ? me.display : 'Sign in'}</span>
       </button>
     </>

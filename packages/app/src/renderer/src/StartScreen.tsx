@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'react';
-import pcbIcon from './assets/pcb/pcb-designer.png';
-import { Blocks, CircuitBoard, Code, Drone, FileCode2, FolderOpen, History, Palette, X, type IconType } from './ui/icons';
+import { Blocks, Code, DroneMode, FolderOpen, History, Pcb, Python, Stage, X, type IconType } from './ui/icons';
 
 /** The environment to work in: each shows only its own modes. */
 export type StartChoice = 'blocks' | 'cpp' | 'python' | 'drone';
@@ -14,8 +13,6 @@ interface Card {
   text: string;
   /** The card's tile colour (a hue of Tariro's palette). */
   tone: string;
-  /** A picture used as the whole tile, in place of the icon. */
-  image?: string;
 }
 
 const GROUPS: Array<{ title: string; cards: Card[] }> = [
@@ -23,21 +20,21 @@ const GROUPS: Array<{ title: string; cards: Card[] }> = [
     title: 'Block coding',
     cards: [
       { id: 'blocks', Icon: Blocks, title: 'Blocks', text: 'Program the board, the robot and circuits on the workbench, then upload it.', tone: 'red' },
-      { id: 'stage', Icon: Palette, title: 'Stage', text: 'Make games and stories with sprites, sounds, AI vision and the board.', tone: 'violet' },
+      { id: 'stage', Icon: Stage, title: 'Stage', text: 'Make games and stories with sprites, sounds, AI vision and the board.', tone: 'red' },
     ],
   },
   {
     title: 'Text coding',
     cards: [
       { id: 'cpp', Icon: Code, title: 'C++', text: 'Write Arduino C++ for the board, and try it in the simulator.', tone: 'blue' },
-      { id: 'python', Icon: FileCode2, title: 'Python', text: 'Write Python on this computer, with the board through the tariro module.', tone: 'green' },
+      { id: 'python', Icon: Python, title: 'Python', text: 'Write Python on this computer, with the board through the tariro module.', tone: 'red' },
     ],
   },
   {
     title: 'More',
     cards: [
-      { id: 'drone', Icon: Drone, title: 'Drones', text: 'Program a drone with blocks; fly it in the simulator or a real Tello.', tone: 'amber' },
-      { id: 'pcb', Icon: CircuitBoard, image: pcbIcon, title: 'PCB Designer', text: 'Draw a schematic, lay out and route its circuit board, and make its files.', tone: 'green' },
+      { id: 'drone', Icon: DroneMode, title: 'Drones', text: 'Program a drone with blocks; fly it in the simulator or a real Tello.', tone: 'red' },
+      { id: 'pcb', Icon: Pcb, title: 'PCB Designer', text: 'Draw a schematic, lay out and route its circuit board, and make its files.', tone: 'red' },
     ],
   },
 ];
@@ -84,10 +81,10 @@ export function StartScreen({ onChoose, onContinue, onOpen, fromHome = false }: 
             <section key={g.title} className="start-group" aria-label={g.title}>
               <h3>{g.title}</h3>
               <div className="start-cards">
-                {g.cards.map(({ id, Icon, image, title, text, tone }, i) => (
+                {g.cards.map(({ id, Icon, title, text, tone }, i) => (
                   <button key={id} ref={gi === 0 && i === 0 ? first : undefined} type="button" className={`start-card tone-${tone}`} onClick={() => onChoose(id)} data-testid={`start-${id}`}>
-                    <span className={`start-tile${image ? ' image' : ''}`} aria-hidden="true">
-                      {image ? <img src={image} alt="" /> : <Icon className="icon" />}
+                    <span className="start-tile" aria-hidden="true">
+                      <Icon className="icon" />
                     </span>
                     <span className="start-words">
                       <b>{title}</b>

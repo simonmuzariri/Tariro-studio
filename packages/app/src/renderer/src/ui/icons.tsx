@@ -2,7 +2,7 @@
  * Tariro Studio's own icon set: filled, two-tone, rounded shapes on a 24-unit grid. The main
  * shape uses the text colour; the second tone is the same colour at 35 % (class "d2"), so every
  * icon works on light, dark and coloured grounds. Small interface glyphs (close, chevrons, check)
- * are bold rounded strokes. Drawn for Tariro Studio; no third-party icon artwork.
+ * are bold rounded strokes. Drawn for Tariro Studio, except Python, Agent, Stage, UploadMode, Online, Profile, Assistant and Drone (Tabler Icons, MIT) and Pcb (SVG Repo).
  */
 import type { ComponentType, ReactNode, SVGProps } from 'react';
 
@@ -87,6 +87,8 @@ export const Pause = icon('pause', <><rect x="5.5" y="4" width="4.5" height="16"
 export const Flag = icon('flag', <><path className={D2} d="M6 4h11.5a1 1 0 01.8 1.6L16 9l2.3 3.4a1 1 0 01-.8 1.6H6z" /><rect x="4" y="2.5" width="2.6" height="19" rx="1.3" /></>);
 export const Zap = icon('zap', <path d="M13.5 2L4.5 13.5h6.5L9.5 22l10-12.5H13z" />);
 export const Upload = icon('upload', <><rect className={D2} x="3" y="14" width="18" height="7" rx="2" /><path d="M12 2.5l5.5 5.5h-3.6v7.5h-3.8V8H6.5z" /></>);
+/** Upload mode: always its own red (outline artwork from Tabler Icons, MIT). Not for red buttons: those use Upload. */
+export const UploadMode = icon('upload-mode', <g fill="none" stroke="#d13b2e" strokeWidth="2"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2" /><path d="M7 9l5 -5l5 5" /><path d="M12 4l0 12" /></g>);
 export const Download = icon('download', <><rect className={D2} x="3" y="14" width="18" height="7" rx="2" /><path d="M12 17.5L6.5 12h3.6V3.5h3.8V12h3.6z" /></>);
 export const Gauge = icon('gauge', <><path className={D2} d="M12 3a10 10 0 00-8.7 15h17.4A10 10 0 0012 3z" /><path d="M11 13.5l5.5-6 .8.7-4.6 6.6a1.6 1.6 0 11-1.7-1.3z" /></>);
 
@@ -98,6 +100,8 @@ export const Save = icon('save', <><path className={D2} d="M5 3h11l5 5v11a2 2 0 
 export const SaveAll = icon('save-all', <><path className={D2} d="M3 7a2 2 0 012-2v14h12a2 2 0 01-2 2H5a2 2 0 01-2-2z" /><path d="M8 2h9l4 4v9a2 2 0 01-2 2H8a2 2 0 01-2-2V4a2 2 0 012-2z" /></>);
 export const FileOutput = icon('file-output', <><path className={D2} d="M6 2h8l6 6v12a2 2 0 01-2 2H6a2 2 0 01-2-2V4a2 2 0 012-2z" /><path d="M8 13h6.5l-2-2 1.4-1.4 4.4 4.4-4.4 4.4-1.4-1.4 2-2H8z" /></>);
 export const FileCode2 = icon('file-code', <><path className={D2} d="M6 2h8l6 6v12a2 2 0 01-2 2H6a2 2 0 01-2-2V4a2 2 0 012-2z" /><path d="M10 11.5L7.5 14l2.5 2.5M14 11.5l2.5 2.5-2.5 2.5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></>);
+/** Python: always its own red, on every ground (outline artwork from Tabler Icons, MIT). */
+export const Python = icon('python', <g fill="none" stroke="#d13b2e" strokeWidth="2"><path d="M12 9h-7a2 2 0 0 0 -2 2v4a2 2 0 0 0 2 2h3" /><path d="M12 15h7a2 2 0 0 0 2 -2v-4a2 2 0 0 0 -2 -2h-3" /><path d="M8 9v-4a2 2 0 0 1 2 -2h4a2 2 0 0 1 2 2v5a2 2 0 0 1 -2 2h-4a2 2 0 0 0 -2 2v5a2 2 0 0 0 2 2h4a2 2 0 0 0 2 -2v-4" /><path d="M11 6l0 .01" /><path d="M13 18l0 .01" /></g>);
 export const ScrollText = icon('scroll', <><rect className={D2} x="4" y="3" width="16" height="18" rx="2.5" /><rect x="7.5" y="7" width="9" height="2.2" rx="1.1" /><rect x="7.5" y="11" width="9" height="2.2" rx="1.1" /><rect x="7.5" y="15" width="6" height="2.2" rx="1.1" /></>);
 export const History = icon('history', <><circle className={D2} cx="12" cy="12" r="10" /><path d="M12 6.5V12l3.8 2.3" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" /></>);
 export const BookOpen = icon('book', <><path className={D2} d="M12 6.5C10 4.8 7 4 3 4v15c4 0 7 .8 9 2.5z" /><path d="M12 6.5C14 4.8 17 4 21 4v15c-4 0-7 .8-9 2.5z" /></>);
@@ -113,6 +117,8 @@ export const Puzzle = icon('puzzle', <><path className={D2} d="M4 8a2 2 0 012-2h
 export const Blocks = icon('blocks', <><path className={D2} d="M3 13h7a1 1 0 011 1v6a1 1 0 01-1 1H4a1 1 0 01-1-1z" /><path d="M3 4a1 1 0 011-1h5l1 1.5h3L14 3h6a1 1 0 011 1v5a1 1 0 01-1 1h-6l-1 1.5h-3L9 10H4a1 1 0 01-1-1z" /><rect x="13" y="13" width="8" height="8" rx="1.5" /></>);
 export const Box = icon('box', <><path className={D2} d="M12 2.5l9 4.5v10l-9 4.5-9-4.5V7z" /><path d="M12 12l9-5v10l-9 4.5zM3 7l9 5v9.5L3 17z" opacity={0.55} /><path d="M12 12v9.5" stroke="currentColor" strokeWidth="1.2" /></>);
 export const Palette = icon('palette', <><path className={D2} d="M12 2.5a9.5 9.5 0 000 19c1.6 0 2.4-1 2.4-2.2 0-1.6-1.4-2-1.4-3.3 0-1 .8-1.9 2.1-1.9h2.4a4 4 0 004-4.2C21.5 5.9 17.3 2.5 12 2.5z" /><circle cx="7.5" cy="11" r="1.8" /><circle cx="10" cy="6.8" r="1.8" /><circle cx="15" cy="6.8" r="1.8" /></>);
+/** The Stage: always its own red, on every ground (outline artwork from Tabler Icons, MIT). */
+export const Stage = icon('stage', <g fill="none" stroke="#d13b2e" strokeWidth="2"><path d="M4 20h16" /><path d="M20 16v-10a2 2 0 0 0 -2 -2h-12a2 2 0 0 0 -2 2v10l4 -6c2.667 1.333 5.333 1.333 8 0l4 6" /></g>);
 export const Code = icon('code', <path d="M8 6l-6 6 6 6M16 6l6 6-6 6M14 4l-4 16" />, true);
 export const Terminal = icon('terminal', <><rect className={D2} x="2" y="3.5" width="20" height="17" rx="3" /><path d="M6.5 9l3.5 3-3.5 3" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" /><rect x="12" y="14" width="6" height="2.4" rx="1.2" /></>);
 /**
@@ -140,6 +146,8 @@ export const DevBoard = icon(
 export const Home = icon('home', <><path className={D2} d="M4 10.5L12 4l8 6.5V20a1 1 0 01-1 1h-4.5v-6h-5v6H5a1 1 0 01-1-1z" /><path d="M2 11.2L12 3l10 8.2-1.4 1.6L12 5.6l-8.6 7.2z" /><rect x="9.6" y="15" width="4.8" height="6" rx="0.8" /></>);
 export const Cpu = icon('cpu', <><rect className={D2} x="4" y="4" width="16" height="16" rx="3" /><rect x="8" y="8" width="8" height="8" rx="1.5" /><path d="M9 1.5v3M15 1.5v3M9 19.5v3M15 19.5v3M1.5 9h3M1.5 15h3M19.5 9h3M19.5 15h3" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></>);
 export const CircuitBoard = icon('circuit', <><rect className={D2} x="2.5" y="2.5" width="19" height="19" rx="3" /><path d="M7 7h4v4h6M7 17h3l3-3" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /><circle cx="7" cy="7" r="2" /><circle cx="17" cy="11" r="2" /><circle cx="7" cy="17" r="2" /></>);
+/** The PCB Designer: always its own red, on every ground (artwork "Printed circuit" from SVG Repo, svgrepo.com/svg/102026). Drawn on a 31.841 grid, scaled to 24 with a small margin. */
+export const Pcb = icon('pcb', <path fill="#d13b2e" transform="translate(1.5 1.5) scale(0.6595)" d="M25.039,7.684c1.04,0,1.905,0.705,2.168,1.664h4.632V6.417L23.733,0H0.001v5.624h12.247V9.38 c0.84,0.309,1.443,1.109,1.443,2.056c0,1.214-0.984,2.199-2.199,2.199c-1.214,0-2.198-0.985-2.198-2.199 c0-1.007,0.683-1.847,1.607-2.107V6.892h-10.9v2.444h5.697l0.007,1.802c0.945,0.221,1.651,1.065,1.651,2.077 c0,1.182-0.958,2.141-2.14,2.141s-2.141-0.958-2.141-2.141c0-0.923,0.59-1.705,1.412-2.002v-0.795H0.001v10.374h14.441l1.787-2.105 c-0.191-0.325-0.308-0.698-0.308-1.104c0-1.214,0.983-2.198,2.198-2.198c1.214,0,2.198,0.983,2.198,2.198s-0.984,2.198-2.198,2.198 c-0.332,0-0.644-0.079-0.924-0.209l-2.204,2.595l-0.079-0.069H0.001v9.743H31.84v-5.644h-4.437c-0.26,0.923-1.1,1.605-2.106,1.605 c-1.214,0-2.197-0.985-2.197-2.198c0-1.215,0.983-2.2,2.197-2.2c1.051,0,1.926,0.738,2.143,1.724h4.4V10.614h-4.658 c-0.288,0.916-1.132,1.584-2.143,1.584c-1.246,0-2.257-1.011-2.257-2.258S23.793,7.684,25.039,7.684z" />);
 export const Usb = icon('usb', <><rect className={D2} x="7" y="2" width="10" height="9" rx="1.5" /><rect x="9.2" y="4.5" width="1.8" height="2" rx=".5" /><rect x="13" y="4.5" width="1.8" height="2" rx=".5" /><path d="M5.5 11h13v4.5a6.5 6.5 0 01-13 0z" /><rect x="10.7" y="18" width="2.6" height="4.5" rx="1.3" /></>);
 export const Plug = icon('plug', <><rect x="7.5" y="2" width="2.6" height="6" rx="1.3" /><rect x="13.9" y="2" width="2.6" height="6" rx="1.3" /><path d="M5 8h14v3a7 7 0 01-14 0z" /><rect className={D2} x="10.7" y="16" width="2.6" height="6" rx="1.3" /></>);
 export const PlugZap = icon('plug-zap', <><path d="M5 8h14v3a7 7 0 01-14 0z" /><rect x="7.5" y="2" width="2.6" height="6" rx="1.3" /><rect x="13.9" y="2" width="2.6" height="6" rx="1.3" /><path className={D2} d="M13 13l-3 4h2.5l-1 4 3.5-5h-2.5z" /></>);
@@ -159,8 +167,10 @@ export const Repeat = icon('repeat', <><path d="M4 11V9a4 4 0 014-4h9V2l4.5 4.5L
 export const Calculator = icon('calculator', <><rect className={D2} x="4" y="2" width="16" height="20" rx="3" /><rect x="7" y="5" width="10" height="4" rx="1" /><circle cx="8.5" cy="13" r="1.4" /><circle cx="12" cy="13" r="1.4" /><circle cx="15.5" cy="13" r="1.4" /><circle cx="8.5" cy="17.2" r="1.4" /><circle cx="12" cy="17.2" r="1.4" /><circle cx="15.5" cy="17.2" r="1.4" /></>);
 export const Variable = icon('variable', <><rect className={D2} x="2" y="5" width="20" height="14" rx="7" /><path d="M7.5 9l4 6M11.5 9l-4 6M14.5 9l2 3 2-3M16.5 12v3" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></>);
 export const Type = icon('type', <><rect className={D2} x="2.5" y="2.5" width="19" height="19" rx="4" /><path d="M7 6.5h10v3h-2.2V8.7h-1.5v8.1h1.6V19H9.1v-2.2h1.6V8.7H9.2v.8H7z" /></>);
-/** Tariro Online: a cloud with an arrow up (signed out: the cloud alone, with a slash when offline). */
-export const CloudUser = icon('cloud', <><path className={D2} d="M7 19a5 5 0 01-.6-9.96A6.5 6.5 0 0118.8 8.1 4.5 4.5 0 0118 19z" /><circle cx="12" cy="11.6" r="2.4" /><path d="M7.8 18.6a4.3 4.3 0 018.4 0z" /></>);
+/** A person without a profile picture: always its own red (outline artwork from Tabler Icons, MIT). */
+export const Profile = icon('profile', <g fill="none" stroke="#d13b2e" strokeWidth="2"><path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0" /><path d="M9 10a3 3 0 1 0 6 0a3 3 0 1 0 -6 0" /><path d="M6.168 18.849a4 4 0 0 1 3.832 -2.849h4a4 4 0 0 1 3.834 2.855" /></g>);
+/** Tariro Online: a cloud with an arrow up, always its own red (outline artwork from Tabler Icons, MIT); CloudOff when there is no network. */
+export const Online = icon('online', <g fill="none" stroke="#d13b2e" strokeWidth="2"><path d="M7 18a4.6 4.4 0 0 1 0 -9a5 4.5 0 0 1 11 2h1a3.5 3.5 0 0 1 0 7h-1" /><path d="M9 15l3 -3l3 3" /><path d="M12 12l0 9" /></g>);
 export const CloudOff = icon('cloud-off', <><path className={D2} d="M7 19a5 5 0 01-.6-9.96A6.5 6.5 0 0118.8 8.1 4.5 4.5 0 0118 19z" /><path d="M3.3 4.7l1.4-1.4 16 16-1.4 1.4z" /></>);
 /** Workbench tools: measure, notes, Safety mode, parts to buy. */
 export const Ruler = icon('ruler', <><rect className={D2} x="2" y="7" width="20" height="10" rx="2" /><path d="M6 7v4M10 7v6M14 7v4M18 7v6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></>);
@@ -174,12 +184,19 @@ export const ShoppingCart = icon('cart', <><path className={D2} d="M5 6h16l-2 8H
 /** A raised hand (live classes). */
 export const Hand = icon('hand', <><path className={D2} d="M7 11V5.5a1.5 1.5 0 013 0V10h.5V3.5a1.5 1.5 0 013 0V10h.5V4.5a1.5 1.5 0 013 0V11h.5V7.5a1.5 1.5 0 013 0V14a8 8 0 01-8 8h-.6a7 7 0 01-5.6-2.8L3.4 15a1.6 1.6 0 012.5-2z" /><path d="M10 10V5.5M13.5 10V3.5M17 11V4.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></>);
 export const Bot = icon('bot', <><rect x="10.8" y="1.5" width="2.4" height="4" rx="1.2" /><circle cx="12" cy="2.5" r="1.8" /><rect className={D2} x="3" y="6" width="18" height="14" rx="5" /><rect x="6" y="9" width="12" height="7" rx="3.5" /><circle cx="9.5" cy="12.5" r="1.4" fill="#fff" /><circle cx="14.5" cy="12.5" r="1.4" fill="#fff" /></>);
+/** The code agent: always its own red, on every ground (outline artwork from Tabler Icons, MIT). */
+export const Agent = icon('agent', <g fill="none" stroke="#d13b2e" strokeWidth="2"><path d="M11 14a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" /><path d="M6 14a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" /><path d="M16 14a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" /><path d="M11 5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" /><path d="M13.5 9.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" /><path d="M8.5 9.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" /><path d="M13.5 18.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" /><path d="M8.5 18.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" /><path d="M3.5 18.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" /><path d="M18.5 18.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" /></g>);
+/** The PCB Designer's Electronics Assistant: always its own red (filled artwork from Tabler Icons, MIT). */
+export const Assistant = icon('assistant', <path fill="#d13b2e" d="M18 3a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-4.724l-4.762 2.857a1 1 0 0 1 -1.508 -.743l-.006 -.114v-2h-1a4 4 0 0 1 -3.995 -3.8l-.005 -.2v-8a4 4 0 0 1 4 -4zm-2.8 9.286a1 1 0 0 0 -1.414 .014a2.5 2.5 0 0 1 -3.572 0a1 1 0 0 0 -1.428 1.4a4.5 4.5 0 0 0 6.428 0a1 1 0 0 0 -.014 -1.414m-5.69 -4.286h-.01a1 1 0 1 0 0 2h.01a1 1 0 0 0 0 -2m5 0h-.01a1 1 0 0 0 0 2h.01a1 1 0 0 0 0 -2" />);
 export const Component = icon('component', <><circle className={D2} cx="12" cy="12" r="10" /><rect x="8" y="5" width="8" height="11" rx="4" /><rect x="9" y="15.5" width="2" height="5" rx="1" /><rect x="13" y="15.5" width="2" height="6" rx="1" /></>);
 export const Radar = icon('radar', <><circle className={D2} cx="12" cy="12" r="10" /><path d="M12 12L19 5.5A9.5 9.5 0 0121.5 12z" /><circle cx="12" cy="12" r="2.2" /><circle cx="8" cy="9" r="1.2" /></>);
 /** A microphone. */
 export const Mic = icon('mic', <><rect x="8.5" y="2" width="7" height="12" rx="3.5" /><path className={D2} d="M5 10.5a7 7 0 0014 0h-2.4a4.6 4.6 0 01-9.2 0z" /><rect x="10.8" y="17" width="2.4" height="4.5" rx="1.2" /><rect x="7.5" y="20" width="9" height="2.2" rx="1.1" /></>);
 /** A small quadcopter seen from above: four propellers on crossed arms. */
-export const Drone = icon('drone', <><path className={D2} d="M7 7l10 10M17 7L7 17" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" /><circle className={D2} cx="5.5" cy="5.5" r="3.5" /><circle className={D2} cx="18.5" cy="5.5" r="3.5" /><circle className={D2} cx="5.5" cy="18.5" r="3.5" /><circle className={D2} cx="18.5" cy="18.5" r="3.5" /><rect x="8.5" y="9" width="7" height="6" rx="2" /></>);
+/** A drone (outline artwork from Tabler Icons, MIT): in the text colour for the block categories' discs, and in its own red for drone programming. */
+const DRONE = <><path d="M10 10h4v4h-4l0 -4" /><path d="M10 10l-3.5 -3.5" /><path d="M9.96 6a3.5 3.5 0 1 0 -3.96 3.96" /><path d="M14 10l3.5 -3.5" /><path d="M18 9.96a3.5 3.5 0 1 0 -3.96 -3.96" /><path d="M14 14l3.5 3.5" /><path d="M14.04 18a3.5 3.5 0 1 0 3.96 -3.96" /><path d="M10 14l-3.5 3.5" /><path d="M6 14.04a3.5 3.5 0 1 0 3.96 3.96" /></>;
+export const Drone = icon('drone', <g fill="none" stroke="currentColor" strokeWidth="2">{DRONE}</g>);
+export const DroneMode = icon('drone-mode', <g fill="none" stroke="#d13b2e" strokeWidth="2">{DRONE}</g>);
 export const Cog = icon('cog', <><path className={D2} d="M10.2 2h3.6l.6 2.8 2 .9 2.4-1.6 2.5 2.5-1.6 2.4.9 2 2.8.6v3.6l-2.8.6-.9 2 1.6 2.4-2.5 2.5-2.4-1.6-2 .9-.6 2.8h-3.6l-.6-2.8-2-.9-2.4 1.6-2.5-2.5 1.6-2.4-.9-2L2 13.8v-3.6l2.8-.6.9-2-1.6-2.4 2.5-2.5 2.4 1.6 2-.9z" /><circle cx="12" cy="12" r="4" /></>);
 export const Bluetooth = icon('bluetooth', <><rect className={D2} x="4" y="1.5" width="16" height="21" rx="8" /><path d="M8 8l8 8-4 3.5v-15l4 3.5-8 8" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></>);
 export const Wifi = icon('wifi', <><path className={D2} d="M2 9.5a14.5 14.5 0 0120 0l-2.2 2.3a11.4 11.4 0 00-15.6 0z" /><path d="M5.6 13.2a9.3 9.3 0 0112.8 0l-2.2 2.3a6.2 6.2 0 00-8.4 0z" /><circle cx="12" cy="19" r="2.3" /></>);

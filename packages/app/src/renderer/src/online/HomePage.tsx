@@ -360,7 +360,7 @@ function TeacherHome({ me, data, run, openProject, onClass, onLive, onTab }: Par
                 {t.notStarted.slice(0, 12).map((s) => (
                   <li key={s.name}>
                     <button type="button" onClick={() => onClass(s.classId)} aria-label={`${s.display}, ${s.className}: open the class`}>
-                      <Avatar name={s.name} display={s.display} size={24} />
+                      <Avatar display={s.display} size={24} />
                       {s.display}
                       <small>{s.className}</small>
                     </button>
@@ -414,7 +414,7 @@ function SchoolHome({ me, data, run, load, onTab }: Part) {
           <ul className="oh-list">
             {s.pending.map((p) => (
               <li key={p.name}>
-                <Avatar name={p.name} display={p.display} />
+                <Avatar display={p.display} />
                 <span className="oh-main">
                   <b>{p.display}</b>
                   <small>{p.name}</small>
@@ -572,7 +572,7 @@ function WorkList({ list, onOpen, people }: { list: HomeProject[]; onOpen: (id: 
       {list.map((p) => (
         <li key={p.id}>
           <button type="button" className="oh-row" onClick={() => onOpen(p.id)} aria-label={`Open ${p.name}${people ? ` by ${p.display}` : ''}`}>
-            {people ? <Avatar name={p.owner!} display={p.display!} /> : <BoardThumb board={p.board} small />}
+            {people ? <Avatar display={p.display!} /> : <BoardThumb board={p.board} small />}
             <span className="oh-main">
               <b>{p.name}</b>
               <small>{people ? `${p.display}, ${p.className}` : `Saved ${when(p.at)}`}</small>

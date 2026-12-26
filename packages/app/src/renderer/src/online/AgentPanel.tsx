@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import * as Blockly from 'blockly';
 import type { BoardDefinition, Project } from '@tariro-studio/core';
 import { registry } from '../registry';
-import { Bot, Check, SendHorizontal, X } from '../ui/icons';
+import { Agent, Check, SendHorizontal, X } from '../ui/icons';
 import { api, OnlineError } from './api';
 
 interface Proposal {
@@ -113,7 +113,7 @@ export function AgentPanel({ project, board, code, problems, onApply, onClose }:
   return (
     <aside className="agent-panel" aria-label="Code agent" data-testid="agent-panel">
       <header>
-        <Bot className="icon" aria-hidden="true" />
+        <Agent className="icon" aria-hidden="true" />
         <b>Code agent</b>
         {status?.setUp && status.allowed && <small data-testid="agent-left">{status.left} questions left today</small>}
         <span className="ol-spacer" />

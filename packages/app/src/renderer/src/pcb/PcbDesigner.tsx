@@ -32,12 +32,14 @@ import {
   type SExpr,
 } from '@tariro-studio/core';
 import {
+  Assistant,
   AppWindow,
   CircuitBoard,
   Download,
   FilePlus,
   FolderOpen,
   History,
+  Pcb,
   Plus,
   RotateCcw,
   Search,
@@ -52,7 +54,6 @@ import type { BoardData } from './boardModel';
 import BoardThumb from './BoardThumb';
 import pcbIcon from '../assets/pcb/pcb-designer.png';
 import schematicIcon from '../assets/pcb/schematic.png';
-import assistantIcon from '../assets/pcb/assistant.png';
 import { useOnline } from '../online/api';
 import { Busy, isError, Note, PcbHost, usePcbHost } from './ui';
 import { AutoroutePanel, ManufacturingWizard, RulesTab } from './StudioTools';
@@ -84,8 +85,8 @@ function keptDetails(): boolean {
   }
 }
 
-/** The tabs that have a picture of their own. */
-const TAB_ICON: Partial<Record<Tab, string>> = { schematic: schematicIcon, board: pcbIcon, assistant: assistantIcon };
+/** The tabs that have a picture of their own (the Assistant has an icon). */
+const TAB_ICON: Partial<Record<Tab, string>> = { schematic: schematicIcon, board: pcbIcon };
 
 /** The views of a project, in the order the work goes: design, check and make, then help. */
 const TABS: Array<[Tab, string]> = [
@@ -361,7 +362,7 @@ export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose:
       <section className={`modal ai-panel pcb-panel${only ? ' only' : ''}`} role="dialog" aria-label="PCB Designer" data-testid="pcb-panel">
         <header className="pcb-head">
           <h2 title={current ? `${current.name}, in the PCB Designer` : undefined}>
-            <img className="pcb-app-icon lg" src={pcbIcon} alt="" aria-hidden="true" />
+            <Pcb className="pcb-app-icon lg" aria-hidden="true" />
             <span>{current ? current.name : 'PCB Designer'}</span>
           </h2>
           <div className="pcb-tabs" role="tablist" aria-label="Views">
@@ -384,6 +385,7 @@ export default function PcbDesigner({ onClose, theme, onUseOnBench }: { onClose:
                   data-testid={`pcb-tab-${id}`}
                 >
                   {TAB_ICON[id] && <img className="pcb-app-icon" src={TAB_ICON[id]} alt="" aria-hidden="true" />}
+                  {id === 'assistant' && <Assistant className="pcb-app-icon" aria-hidden="true" />}
                   {id === 'overview' && !current ? 'Start' : label}
                 </button>
               );
@@ -834,7 +836,7 @@ function Dashboard(props: {
       <KicadMissing status={props.status} onRefresh={props.onRefreshStatus} />
       <section className="pcb-quick" aria-label="Quick start">
         <button type="button" className="pcb-quick-item" onClick={props.onAssistant} data-testid="pcb-quick-assistant">
-          <img className="pcb-app-icon xl" src={assistantIcon} alt="" aria-hidden="true" />
+          <Assistant className="pcb-app-icon xl" aria-hidden="true" />
           <span>
             <strong>Design with the Assistant</strong>
             <span>Describe a board in plain words and get a first schematic and layout</span>
@@ -1279,7 +1281,7 @@ function ChecksTab({ project, kicadReady }: { project: PcbProjectInfo; kicadRead
           Run DRC (board)
         </button>
         <button type="button" className="btn small" disabled={!ready || !project.hasSchematic || review === 'busy'} onClick={() => void runReview()} data-testid="pcb-run-review">
-          <img className="pcb-app-icon" src={assistantIcon} alt="" aria-hidden="true" />
+          <Assistant className="pcb-app-icon" aria-hidden="true" />
           Assistant design review
         </button>
       </div>
@@ -1469,7 +1471,7 @@ function AssistantTab({ project, kicadReady, desktop, folders, onCreated, onMess
   return (
     <div className="pcb-assistant" data-testid="pcb-assistant">
       <header className="pcb-assistant-head">
-        <img className="pcb-app-icon xl" src={assistantIcon} alt="" aria-hidden="true" />
+        <Assistant className="pcb-app-icon xl" aria-hidden="true" />
         <div>
           <h3>Electronics Assistant</h3>
           <p>Designs from proven reference circuits and answers from your project's netlist and design checks. Treat every design as a first draft: check it with ERC, DRC and the datasheets</p>
@@ -1487,7 +1489,7 @@ function AssistantTab({ project, kicadReady, desktop, folders, onCreated, onMess
         )}
         {turns.map((t, i) => (
           <div key={i} className={`pcb-turn ${t.role}`}>
-            {t.role === 'assistant' && <img className="pcb-turn-avatar" src={assistantIcon} alt="Assistant" />}
+            {t.role === 'assistant' && <Assistant className="pcb-turn-avatar" role="img" aria-label="Assistant" aria-hidden={false} />}
             {t.text.split('\n').map((line, j) => (
               <p key={j}>{line}</p>
             ))}
