@@ -146,7 +146,7 @@ export const AUTONOMY_EXAMPLES: ExampleProject[] = [
     description: 'Two line sensors either side of a dark line: the robot steers back onto it, and searches the way it last saw it.',
     kit: 'Robotics',
     boards: ['tariro'],
-    workspace: workspace([program(forever(block('auto_follow_line', { fields: { LEFT: '8', RIGHT: '9' }, inputs: { SPEED: n(40) } })))]),
+    workspace: workspace([program(forever(block('auto_follow_line', { fields: { LEFT: '10', RIGHT: '11' }, inputs: { SPEED: n(40) } })))]),
   },
 ];
 

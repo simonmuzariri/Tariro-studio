@@ -599,6 +599,11 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 .bench-view-tools { position: absolute; top: 52px; right: 8px; display: flex; flex-direction: column; align-items: stretch; gap: 2px; padding: 4px; border-radius: var(--r-lg); }
 .bench-view-tools.props-open { top: 8px; right: 264px; }
 .bench-view-tools .btn.icon-only { align-self: center; }
+/* A laptop's bench with both panels open: the view buttons go under the toolbar, not over its last buttons. */
+@container (max-width: 1100px) {
+  .bench-view-tools.props-open { top: 56px; }
+  .bench-top .tb-sep { display: none; }
+}
 .bench-view-btn { justify-content: center; min-width: 40px; padding: 0 6px; }
 .bench-view-sep { height: 1px; margin: 4px 2px; background: var(--border-strong); }
 /* The one button a narrow bench shows in place of the view tools (see the container query below). */
@@ -1144,7 +1149,17 @@ button.pane-tab:focus-visible { outline: 2px solid var(--focus); outline-offset:
 .learn-head > b { flex: 1; font-size: var(--fs-md); }
 .learn-head > .icon { color: var(--brand); }
 .learn-summary { margin: 8px 12px 0; color: var(--text-2); font-size: var(--fs-sm); }
-.learn-list { list-style: none; margin: 0; padding: 6px; overflow-y: auto; }
+.learn-overall { display: grid; gap: 6px; padding: 10px 14px; font-size: var(--fs-sm); color: var(--text-2); }
+.learn-overall progress { appearance: none; width: 100%; height: 6px; border: 0; border-radius: 3px; background: var(--surface-3); overflow: hidden; }
+.learn-overall progress::-webkit-progress-bar { background: var(--surface-3); }
+.learn-overall progress::-webkit-progress-value { background: var(--brand); border-radius: 3px; }
+.learn-overall progress::-moz-progress-bar { background: var(--brand); border-radius: 3px; }
+.learn-list { padding: 0 6px 6px; overflow-y: auto; }
+.learn-list ul { list-style: none; margin: 0; padding: 0; }
+.learn-list h3 { position: sticky; top: 0; display: flex; justify-content: space-between; align-items: baseline; margin: 0; padding: 10px 8px 4px; background: var(--surface-0); font-size: var(--fs-sm); color: var(--text); }
+.learn-list h3 small { font-weight: 400; font-size: var(--fs-xs); }
+.learn-go { transform: rotate(-90deg); }
+.learn-state .learn-go { color: var(--muted); }
 .learn-list button { all: unset; box-sizing: border-box; display: flex; gap: 10px; align-items: center; width: 100%; padding: 8px; border-radius: var(--r-md); cursor: pointer; }
 .learn-list button:hover { background: var(--surface-3); }
 .learn-list b { display: block; font-size: var(--fs-sm); }

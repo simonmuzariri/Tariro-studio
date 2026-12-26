@@ -206,6 +206,10 @@ export function checkWiring(pins: PinUse[], layout: CircuitLayout, board: BoardD
       });
     }
   }
+  const joined = (node: string, to: string[]) => to.some((t) => t === node || sim.measureResistance(node, t) !== Infinity);
+  /** On nothing but wires and resistors that end in the air (through another part it may well be meant). */
+  const loose = (node: string, led: string) =>
+    on(node).every((p) => p.id === led || p.kind === 'resistor') && !joined(node, [GROUND, SUPPLY, SUPPLY_3V3, ...outputs.map((u) => u.node)]);
   for (const led of leds) {
     const s = seen.get(led.id);
     if (!s) continue;
@@ -213,6 +217,12 @@ export function checkWiring(pins: PinUse[], layout: CircuitLayout, board: BoardD
     else if (s.reversed && !s.lit)
       problems.push({
         message: `${led.label} never lights: it is in backwards. Turn it round so its long leg (+) points towards the pin and its short leg (−) towards GND.`,
+        severity: 'warning',
+        partId: led.id,
+      });
+    else if (!s.lit && joined(led.anode, outputs.map((u) => u.node)) && loose(led.cathode, led.id))
+      problems.push({
+        message: `${led.label} cannot light: its short leg (−) is not joined to GND, so the current has no way back. Add a wire from it to GND.`,
         severity: 'warning',
         partId: led.id,
       });

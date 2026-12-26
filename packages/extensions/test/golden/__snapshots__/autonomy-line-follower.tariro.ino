@@ -28,13 +28,13 @@ void setup() {
   pinMode(TARIRO_ENA, OUTPUT);
   pinMode(TARIRO_INB, OUTPUT);
   pinMode(TARIRO_ENB, OUTPUT);
-  pinMode(8, INPUT);
-  pinMode(9, INPUT);
+  pinMode(10, INPUT);
+  pinMode(11, INPUT);
 }
 
 void loop() {
-  bool onLeft = digitalRead(8) == HIGH;
-  bool onRight = digitalRead(9) == HIGH;
+  bool onLeft = digitalRead(10) == HIGH;
+  bool onRight = digitalRead(11) == HIGH;
   if (onLeft && onRight) {
     tariroMotor('A', true, 40);
     tariroMotor('B', true, 40);

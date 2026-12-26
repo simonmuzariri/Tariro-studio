@@ -121,16 +121,14 @@ double tariroEncoderCircumference(uint8_t i) { return tariroEncoders[i].wheelDia
 void setup() {
   Serial.begin(9600);
   pinMode(2, INPUT_PULLUP);
-  pinMode(8, INPUT_PULLUP);
   pinMode(3, INPUT_PULLUP);
-  pinMode(9, INPUT_PULLUP);
   pinMode(TARIRO_INA, OUTPUT);
   pinMode(TARIRO_ENA, OUTPUT);
   pinMode(TARIRO_INB, OUTPUT);
   pinMode(TARIRO_ENB, OUTPUT);
 
-  tariroEncoderBegin(0, 2, 8, true);
-  tariroEncoderBegin(1, 3, 9, true);
+  tariroEncoderBegin(0, 2, 2, false);
+  tariroEncoderBegin(1, 3, 3, false);
   tariroEncoderResolution(0, 20, 1, 65);
   tariroEncoderResolution(1, 20, 1, 65);
   tariroMotor('A', true, 60);

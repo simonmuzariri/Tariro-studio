@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from 'react';
-import { ACHIEVEMENTS, LESSONS, lessonById, lessonProgress, type LessonState } from '@tariro-studio/core';
+import { ACHIEVEMENTS, LESSON_TOPICS, LESSONS, lessonById, lessonProgress, type LessonState } from '@tariro-studio/core';
 import { Check, ChevronDown, CircleCheck, FileOutput, GraduationCap, RotateCcw, X } from '../ui/icons';
 import { learning, useLearning } from './learning';
 
@@ -33,6 +33,7 @@ export function LearnPanel({ state, onReport }: Props) {
   }, [lesson, status]);
 
   if (!shown) return null;
+  const finished = LESSONS.filter((l) => progress.lessons[l.id]?.completedAt).length;
   const achievement = fresh ? ACHIEVEMENTS.find((a) => a.id === fresh) : undefined;
   return (
     <aside className="learn-panel" aria-label="Lessons" data-testid="learn-panel">
@@ -64,24 +65,46 @@ export function LearnPanel({ state, onReport }: Props) {
 
       {!lesson ? (
         <>
-          <ul className="learn-list" data-testid="learn-list">
-            {LESSONS.map((l) => {
-              const r = progress.lessons[l.id];
+          <div className="learn-overall" data-testid="learn-overall">
+            <span>
+              <b>{finished}</b> of {LESSONS.length} lessons done
+            </span>
+            <progress value={finished} max={LESSONS.length} aria-label="Lessons done" />
+          </div>
+          <div className="learn-list" data-testid="learn-list">
+            {LESSON_TOPICS.map((topic) => {
+              const list = LESSONS.filter((l) => l.topic === topic);
+              const done = list.filter((l) => progress.lessons[l.id]?.completedAt).length;
               return (
-                <li key={l.id}>
-                  <button type="button" onClick={() => learning.open(l.id)} data-testid={`learn-open-${l.id}`}>
-                    <span className="learn-state">{r?.completedAt ? <CircleCheck className="icon sm" aria-label="Done" /> : r ? `${r.done.length}/${l.steps.length}` : ''}</span>
-                    <span>
-                      <b>{l.title}</b>
-                      <small>
-                        {l.level === 'starter' ? 'Starter' : 'Next steps'} · about {l.minutes} min{l.boards.length ? ` · ${l.boards.includes('tariro') ? 'Tariro robot' : l.boards.join(', ')}` : ''}
-                      </small>
-                    </span>
-                  </button>
-                </li>
+                <section key={topic} aria-label={topic}>
+                  <h3>
+                    {topic}
+                    <small>
+                      {done} of {list.length}
+                    </small>
+                  </h3>
+                  <ul>
+                    {list.map((l) => {
+                      const r = progress.lessons[l.id];
+                      return (
+                        <li key={l.id}>
+                          <button type="button" onClick={() => learning.open(l.id)} data-testid={`learn-open-${l.id}`}>
+                            <span className="learn-state">{r?.completedAt ? <CircleCheck className="icon sm" aria-label="Done" /> : r ? `${r.done.length}/${l.steps.length}` : <ChevronDown className="icon sm learn-go" aria-hidden="true" />}</span>
+                            <span>
+                              <b>{l.title}</b>
+                              <small>
+                                {l.level === 'starter' ? 'Starter' : 'Next steps'} · about {l.minutes} min{l.boards.length ? ` · ${l.boards.includes('tariro') ? 'Tariro robot' : l.boards.join(', ')}` : ''}
+                              </small>
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
               );
             })}
-          </ul>
+          </div>
           <div className="learn-foot">
             <span>
               {Object.keys(progress.achievements).length} of {ACHIEVEMENTS.length} achievements · saved on this computer

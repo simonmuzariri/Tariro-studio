@@ -36,7 +36,7 @@ const scene = new THREE.Scene();
 scene.environment = new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment(), 0.04).texture;
 const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(0.5, 1, 0.7); scene.add(sun);
 const cam = new THREE.PerspectiveCamera(26, 1, 0.0005, 20);
-window.shoot = async (file) => {
+window.shoot = async (file, leads) => {
   const g = await new GLTFLoader().loadAsync('/parts/' + file);
   scene.add(g.scene);
   g.scene.updateMatrixWorld(true);
@@ -51,9 +51,11 @@ window.shoot = async (file) => {
   const png = r.domElement.toDataURL('image/png');
   const pins = [];
   g.scene.traverse((o) => {
-    if (!o.name.startsWith('pin_')) return;
+    // A part with "leads": true in catalogue.json is wired by its own coloured leads: their ends are its pins.
+    const name = o.name.startsWith('pin_') ? o.name.slice(4) : leads && /^wire_[A-Z]+$/.test(o.name) ? o.name.slice(5) : undefined;
+    if (!name) return;
     const p = o.getWorldPosition(new THREE.Vector3());
-    pins.push({ name: o.name.slice(4), at: [p.x, p.y, p.z], extras: o.userData });
+    pins.push({ name, at: [p.x, p.y, p.z], extras: o.userData });
   });
   const extras = g.scene.userData ?? {};
   scene.remove(g.scene);
@@ -93,7 +95,7 @@ const r1 = (n) => Math.round(n * 10) / 10;
 const entries = [];
 for (const file of files) {
   const m = meta[file];
-  const shot = await page.evaluate((f) => globalThis.shoot(f), file);
+  const shot = await page.evaluate(([f, leads]) => globalThis.shoot(f, leads), [file, !!m.leads]);
   writeFileSync(join(THUMBS, file.replace(/\.glb$/, '.png')), Buffer.from(shot.png.split(',')[1], 'base64'));
   // The part's frame: millimetres, Y up, the origin in the middle of its footprint on the table.
   const mm = shot.size.map((v) => r1(v * 1000));

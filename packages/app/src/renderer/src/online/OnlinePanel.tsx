@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { decodeProject, encodeProject, type Project } from '@tariro-studio/core';
-import { ArrowLeft, Bot, CloudOff, CloudUser, Copy, FolderOpen, GraduationCap, Plus, RotateCw, Save, Trash2, X } from '../ui/icons';
+import { ArrowLeft, Bot, CloudOff, CloudUser, Copy, FolderOpen, GraduationCap, Home, MessageCircle, Plus, RotateCw, Save, School as SchoolIcon, Shield, Trash2, X } from '../ui/icons';
 import { api, linkClassCode, online, onlineIds, useOnline, when, type ClassSummary, type Me, type ProjectSummary } from './api';
 import { lesson } from './lesson';
+import { BoardThumb } from './BoardThumb';
+import { HomePage } from './HomePage';
 import { Avatar, Keycaps } from './people';
 import { Note, ServerStep, SignInCard, useNote } from './SignIn';
 import './online.css';
@@ -12,14 +14,19 @@ interface Props {
   /** Open a project in the app (asks first if there is unsaved work). */
   onOpen: (project: Project) => void;
   onClose: () => void;
+  /** Start a lesson in the editor. */
+  onLesson: (id: string) => void;
+  /** Begin a new project. */
+  onNew: () => void;
 }
-type View = { tab: 'projects' | 'classes' | 'forum' | 'school' | 'moderation' | 'delete' } | { tab: 'class'; id: number } | { tab: 'topic'; id: number } | { tab: 'category'; id: string };
+type View = { tab: 'home' | 'projects' | 'classes' | 'forum' | 'school' | 'moderation' | 'delete' } | { tab: 'class'; id: number } | { tab: 'topic'; id: number } | { tab: 'category'; id: string };
 
-export function OnlinePanel({ project, onOpen, onClose }: Props) {
+export function OnlinePanel({ project, onOpen, onClose, onLesson, onNew }: Props) {
   const { me, mode, server, reachable } = useOnline();
   const [changing, setChanging] = useState(false);
+  const { note, run } = useNote();
   const needServer = mode === 'app' && (changing || !server || reachable === false);
-  const [view, setView] = useState<View>({ tab: linkClassCode ? 'classes' : 'projects' });
+  const [view, setView] = useState<View>({ tab: linkClassCode ? 'classes' : 'home' });
   useEffect(() => {
     const esc = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', esc);
@@ -52,13 +59,21 @@ export function OnlinePanel({ project, onOpen, onClose }: Props) {
         </SignInCard>
       </div>
     );
-  const tabs: Array<[View['tab'], string]> = [
-    ['projects', 'My projects'],
-    ['classes', 'Classes'],
-    ['forum', 'Forum'],
-    ...(me.school?.status === 'owner' ? [['school', 'School'] as [View['tab'], string]] : []),
-    ...(me.role !== 'member' ? [['moderation', 'Moderation'] as [View['tab'], string]] : []),
+  const tabs: Array<[View['tab'], string, typeof Home]> = [
+    ['home', 'Home', Home],
+    ['projects', 'My projects', FolderOpen],
+    ['classes', 'Classes', GraduationCap],
+    ['forum', 'Forum', MessageCircle],
+    ...(me.school?.status === 'owner' ? [['school', 'School', SchoolIcon] as [View['tab'], string, typeof Home]] : []),
+    ...(me.role !== 'member' ? [['moderation', 'Moderation', Shield] as [View['tab'], string, typeof Home]] : []),
   ];
+  const openOnline = (id: number) =>
+    void run(async () => {
+      const { project: opened } = decodeProject(await api<Uint8Array>('GET', `/api/projects/${id}`, undefined, { bytes: true }));
+      // One's own: saving again adds a version to it. Someone else's opens as a copy of theirs to look at.
+      if ((await api<ProjectSummary[]>('GET', '/api/projects')).some((p) => p.id === id)) onlineIds.set(opened.id, id);
+      onOpen(opened);
+    });
   const top = view.tab === 'class' ? 'classes' : view.tab === 'topic' || view.tab === 'category' ? 'forum' : view.tab === 'delete' ? 'projects' : view.tab;
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -68,14 +83,15 @@ export function OnlinePanel({ project, onOpen, onClose }: Props) {
             <CloudUser className="icon" aria-hidden="true" /> Tariro Online
           </h2>
           <nav className="ol-tabs" aria-label="Tariro Online">
-            {tabs.map(([t, label]) => (
-              <button key={t} type="button" className={`ol-tab${top === t ? ' on' : ''}`} onClick={() => setView({ tab: t } as View)} data-testid={`ol-tab-${t}`}>
+            {tabs.map(([t, label, Icon]) => (
+              <button key={t} type="button" className={`ol-tab${top === t ? ' on' : ''}`} aria-current={top === t ? 'page' : undefined} onClick={() => setView({ tab: t } as View)} data-testid={`ol-tab-${t}`}>
+                <Icon className="icon" aria-hidden="true" />
                 {label}
               </button>
             ))}
           </nav>
           <span className="ol-me" data-testid="ol-me">
-            <Avatar name={me.name} display={me.display} size={28} />
+            <Avatar name={me.name} display={me.display} size={32} />
             <span className="ol-me-name">
               {me.display}
               <small>{me.seat ? 'Class seat' : me.kind[0]!.toUpperCase() + me.kind.slice(1)}</small>
@@ -84,10 +100,10 @@ export function OnlinePanel({ project, onOpen, onClose }: Props) {
               Sign out
             </button>
           </span>
-          <button type="button" className="btn ghost icon-only" onClick={onClose} aria-label="Close" data-testid="ol-close">
-            <X className="icon" />
-          </button>
         </header>
+        <button type="button" className="btn ghost icon-only ol-close" onClick={onClose} aria-label="Close" data-testid="ol-close">
+          <X className="icon" />
+        </button>
         <div className="ol-body">
           {needServer ? (
             <ServerStep onStart={() => setChanging(true)} onDone={() => setChanging(false)} />
@@ -95,6 +111,23 @@ export function OnlinePanel({ project, onOpen, onClose }: Props) {
             <p className="ol-empty" data-testid="ol-connecting">
               Connecting to {server}…
             </p>
+          ) : view.tab === 'home' ? (
+            <>
+              <Note note={note} />
+              <HomePage
+                me={me}
+                openProject={openOnline}
+                onClass={(id) => setView({ tab: 'class', id })}
+                onTab={(tab) => setView({ tab })}
+                onLive={(id, name, role) => {
+                  if (role === 'teacher') lesson.teach(id, name);
+                  else lesson.watch(id, name);
+                  onClose();
+                }}
+                onLesson={onLesson}
+                onNew={onNew}
+              />
+            </>
           ) : view.tab === 'projects' ? (
             <Projects me={me} project={project} onOpen={onOpen} onDelete={() => setView({ tab: 'delete' })} />
           ) : view.tab === 'delete' ? (
@@ -291,50 +324,6 @@ function DeleteAccount({ onBack }: { onBack: () => void }) {
 function joinLink(code: string): string {
   const { mode, server } = online.get();
   return mode === 'app' ? `${server}/app/?class=${code}` : `${location.origin}${location.pathname}?class=${code}`;
-}
-
-/** A small drawing of the board a project is for, in the board's own colours. */
-const BOARD_LOOK: Record<string, { label: string; pcb: string; header: string }> = {
-  tariro: { label: 'MALKON SMRS', pcb: '#1b4f86', header: '#2b6cb0' },
-  'malkon-one': { label: 'MALKON 1', pcb: '#1f2226', header: '#d6342c' },
-  'malkon-esp32s3': { label: 'MALKON ESP32', pcb: '#1f2226', header: '#2b6cb0' },
-  'arduino-uno': { label: 'UNO', pcb: '#00777c', header: '#16181b' },
-  'arduino-nano': { label: 'NANO', pcb: '#00777c', header: '#16181b' },
-  'arduino-mega': { label: 'MEGA 2560', pcb: '#00777c', header: '#16181b' },
-  'esp32-s3-devkitc-1': { label: 'ESP32-S3', pcb: '#1f2226', header: '#16181b' },
-  pico: { label: 'PICO', pcb: '#1d6b3a', header: '#16181b' },
-};
-function BoardThumb({ board, small }: { board: string | null; small?: boolean }) {
-  const look = (board && (BOARD_LOOK[board] ?? Object.entries(BOARD_LOOK).find(([k]) => board.startsWith(k))?.[1])) || null;
-  if (!look)
-    return (
-      <div className={`ol-thumb none${small ? ' small' : ''}`} aria-hidden="true">
-        <FolderOpen className="icon" />
-      </div>
-    );
-  return (
-    <div className={`ol-thumb${small ? ' small' : ''}`} aria-hidden="true">
-      <svg viewBox="0 0 160 100" preserveAspectRatio="xMidYMid meet">
-        <rect x="14" y="12" width="132" height="76" rx="6" fill={look.pcb} />
-        <rect x="14" y="12" width="132" height="76" rx="6" fill="none" stroke="rgb(255 255 255 / 0.18)" />
-        <rect x="34" y="16" width="96" height="7" rx="1.5" fill={look.header} />
-        <rect x="46" y="77" width="84" height="7" rx="1.5" fill={look.header} />
-        {Array.from({ length: 12 }, (_, i) => (
-          <circle key={`t${i}`} cx={38 + i * 8} cy="19.5" r="1.3" fill="#d6b25e" />
-        ))}
-        {Array.from({ length: 10 }, (_, i) => (
-          <circle key={`b${i}`} cx={50 + i * 8.2} cy="80.5" r="1.3" fill="#d6b25e" />
-        ))}
-        <rect x="68" y="36" width="44" height="24" rx="2" fill="#16181b" />
-        <rect x="22" y="34" width="18" height="14" rx="2" fill="#c9cdd3" />
-        <circle cx="24" cy="80" r="4" fill="rgb(0 0 0 / 0.35)" stroke="#d6b25e" strokeWidth="1.2" />
-        <circle cx="136" cy="22" r="4" fill="rgb(0 0 0 / 0.35)" stroke="#d6b25e" strokeWidth="1.2" />
-        <text x="90" y="70" textAnchor="middle" fill="rgb(255 255 255 / 0.85)" fontFamily="JetBrains Mono, ui-monospace, monospace" fontSize="7" letterSpacing="0.5">
-          {look.label}
-        </text>
-      </svg>
-    </div>
-  );
 }
 
 function Classes({ me, onClass }: { me: Me; onClass: (id: number) => void }) {

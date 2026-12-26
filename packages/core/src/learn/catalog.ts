@@ -2,7 +2,8 @@
  * The lessons that ship with Tariro Studio (Phase 9a). Original text, written for learners new to
  * electronics and block programming. Each step is checked from the open project, offline.
  */
-import type { Lesson, LessonCheck } from './lessons.js';
+import { MORE_LESSONS } from './catalog-more.js';
+import { LESSON_TOPICS, type Lesson, type LessonCheck } from './lessons.js';
 
 const forever = (text = 'A “forever” block') => ({ kind: 'block', type: 'tariro_forever', text }) as const;
 /** "set pin N to HIGH/LOW" or the LED block, inside forever. */
@@ -31,9 +32,10 @@ const waits = (n: number): LessonCheck => ({
   ],
 });
 
-export const LESSONS: Lesson[] = [
+const FIRST_LESSONS: Lesson[] = [
   {
     id: 'blink',
+    topic: 'First steps',
     title: 'Make an LED blink',
     summary: 'Your first program: turn the LED on pin 13 on and off, and watch it blink in the simulator.',
     level: 'starter',
@@ -65,6 +67,7 @@ export const LESSONS: Lesson[] = [
   },
   {
     id: 'led-circuit',
+    topic: 'First steps',
     title: 'Build the LED circuit on the workbench',
     summary: 'Build a real LED circuit on the 3D breadboard: pin 13, a resistor, an LED and GND.',
     level: 'starter',
@@ -104,6 +107,7 @@ export const LESSONS: Lesson[] = [
   },
   {
     id: 'button',
+    topic: 'First steps',
     title: 'A button that switches the LED',
     summary: 'Read a push button and light the LED only while it is pressed.',
     level: 'starter',
@@ -142,6 +146,7 @@ export const LESSONS: Lesson[] = [
   },
   {
     id: 'traffic-lights',
+    topic: 'Light and sound',
     title: 'Traffic lights',
     summary: 'Three LEDs on three pins, switched in turn: green, yellow, red.',
     level: 'intermediate',
@@ -167,6 +172,7 @@ export const LESSONS: Lesson[] = [
   },
   {
     id: 'drive-tariro',
+    topic: 'Robots',
     title: 'Drive the Tariro robot',
     summary: 'Make the robot drive forward for two seconds and stop.',
     level: 'starter',
@@ -200,5 +206,8 @@ export const LESSONS: Lesson[] = [
     ],
   },
 ];
+
+/** Every lesson, by topic and from easy to harder within each. */
+export const LESSONS: Lesson[] = LESSON_TOPICS.flatMap((topic) => [...FIRST_LESSONS, ...MORE_LESSONS].filter((l) => l.topic === topic));
 
 export const lessonById = (id: string): Lesson | undefined => LESSONS.find((l) => l.id === id);

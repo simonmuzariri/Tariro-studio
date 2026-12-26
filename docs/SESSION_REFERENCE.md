@@ -2,7 +2,7 @@
 
 A handover for the next working session: what was built, what was decided, how the project
 runs, and what is still open. **Live now:** https://studio.omorfotech.co.zw, from `eef3735`; the user confirmed on
-26 December that the new PCB Designer works there. It is a summary of the work up to 26 December 2026 (last: section 23). For the
+26 December that the new PCB Designer works there. It is a summary of the work up to 26 December 2026 (last: section 24). For the
 details, read the commits and the documents it points to.
 
 To pick up from here, start a new session with: "Read docs/SESSION_REFERENCE.md and carry on."
@@ -964,3 +964,36 @@ Gerber and drill files online, so that the online version is "a full working PCB
   alone (260 s). Not run: the Electron "template project…", "assistant designs…" and "library search…" tests.
 - **Live** since 25 December; the user confirmed on 26 December that it works. Not tried on a real phone, and **no board
   ordered from these files yet.**
+
+## 24. Examples with their real circuits, Build from code, more lessons, dashboards (26 December 2026)
+
+What the user asked for: every project example to be what its title says, with the right circuit on the workbench;
+"Build from blocks" to work, and to work from written code too; more lessons; and sleek, modern dashboards for
+students, teachers and schools after they sign in.
+
+- **One builder for every circuit:** `buildFromProgram` (`packages/extensions/src/bench/`) reads the blocks
+  (`needs.ts`) or the typed code (`code.ts`), and lays the parts out (`build.ts`). Most examples are built
+  by it. Those with a circuit drawn by hand (the parts examples, the IR alarm, the wall car, the two that are wrong on purpose)
+  are held to the same test: their parts must be on the pins their blocks use.
+- **Examples open on the workbench,** framed close up. Opening another project clears the last one's message and view.
+- **Build from code:** in C++ and MicroPython projects the workbench stands beside the code and the button reads it. A
+  comment such as `// pin 7: Motion sensor (PIR)` names what the code cannot say; "Edit as code" writes those comments.
+  Parts it cannot place are listed with the reason. Typed MicroPython, and C++ for boards that are not Uno-type, build
+  but do not run on the bench; the browser version still needs the desktop app to compile C++.
+- **Lessons:** 23 in six topics (18 new, `core/src/learn/catalog-more.ts`), with checks that look at the circuit too.
+- **Dashboards:** `GET /api/home` (`packages/server/src/home.ts`) and `HomePage.tsx`. The Tariro Online panel opens on it
+  after signing in or up, and from the website's account page (`/app/?dashboard=1`). A school sees counts by class only,
+  never a student's name or work.
+- **Tests:** `extensions/test/bench.test.ts` (every example: circuit, pins, no overlaps, no circuit errors),
+  `lessons.test.ts`, the "home" part of `server/test/online.test.ts`, the Electron test "BENCH: every kind of example…".
+- **Fixed on the way:** in code projects the workbench had no height (it opened behind the code); on a 1366 px screen the
+  view buttons covered "Clear the bench"; custom parts had blank names under "On the bench".
+- **Robot car built by hand:** a board put on it last added a second pair of motors beside the car, so its wheels turned and it
+  never moved. `carMotorsFor` in `core/src/sim/layout.ts` wires the car's own motors instead.
+- **Blink's ground wire** goes behind the LED, not in front of it (`back` in `extensions/src/bench/build.ts`).
+- **Electron tests:** the workbench ones had not been run since mid-December. Those that failed on the older commit too were
+  updated (the parts list folds when the bench is tapped: `openParts()`, `viewStill()`); one of them had found the robot car bug.
+- **Stepper motors have pins now.** The NEMA 17 and 28BYJ-48 models had no connection points, so no example could join them to
+  their driver. `"leads": true` in `workbench-parts/catalogue/catalogue.json` makes a model's `wire_*` anchors its pins
+  (`CHROME=/usr/bin/google-chrome node scripts/workbench-catalogue.mjs`). A test checks no example leaves a part with pins unwired.
+- **Instruments drawn when their model loads:** the bench supply could show the model's own 30.00 V instead of what it is set to.

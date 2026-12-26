@@ -18,7 +18,7 @@ double tariroMpuRaw(uint8_t reg) {
 
 void setup() {
   Wire.begin();
-  pinMode(9, OUTPUT);
+  pinMode(3, OUTPUT);
   pinMode(10, OUTPUT);
   pinMode(11, OUTPUT);
   Wire.beginTransmission(0x68);
@@ -29,12 +29,12 @@ void setup() {
 
 void loop() {
   if (fabs(tariroMpuRaw(0x3B) / 16384.0) > 0.5) {
-    analogWrite(9, constrain((int)(255), 0, 255));
+    analogWrite(3, constrain((int)(255), 0, 255));
     analogWrite(10, constrain((int)(0), 0, 255));
     analogWrite(11, constrain((int)(0), 0, 255));
     tone(A0, 1500, 200);
   } else {
-    analogWrite(9, constrain((int)(0), 0, 255));
+    analogWrite(3, constrain((int)(0), 0, 255));
     analogWrite(10, constrain((int)(255), 0, 255));
     analogWrite(11, constrain((int)(0), 0, 255));
   }

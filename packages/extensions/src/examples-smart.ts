@@ -311,10 +311,10 @@ const findStage = stageProgram(
 );
 
 /**
- * Pick and place: drive to the red block, close the gripper (a servo on pin 9), turn round, drive
+ * Pick and place: drive to the red block, close the gripper (a servo on pin 10), turn round, drive
  * to the green zone and let go. A typical robotics-competition task.
  */
-const servo = (angle: number) => blk('act_servo', { fields: { PIN: '9' }, inputs: { ANGLE: num(angle) } });
+const servo = (angle: number) => blk('act_servo', { fields: { PIN: '10' }, inputs: { ANGLE: num(angle) } });
 const steerUntilClose = (what: string, width: number) =>
   blk('cs_repeat_until', {
     inputs: {
@@ -448,39 +448,10 @@ const plantWatering: ExampleProject = {
   ),
 };
 
-/**
- * Automatic irrigation, laid out on a full-size breadboard so every part can be seen: from the left,
- * a 9 V battery in the board's battery terminal (it powers the motor driver that runs the pump),
- * the 16×2 I²C LCD (SDA on A4, SCL on A5), the soil moisture sensor in its plant pot (AO on A0)
- * and the tank of water with the mini pump, on the board's Motor B terminal (a pin alone cannot
- * power a pump). Its hose waters the pot.
- */
-const irrigationLayout: CircuitLayout = {
-  version: 1,
-  board: true,
-  breadboard: true,
-  breadboardSize: 'full',
-  parts: [
-    { id: 'battery', kind: 'battery', row: 0, col: 1, rotation: 0, inTerminal: true },
-    { id: 'lcd', kind: 'lcd', row: 0, col: 5, rotation: 0 },
-    { id: 'soil', kind: 'soil-moisture', row: 0, col: 46, rotation: 0 },
-    { id: 'pump', kind: 'water-pump', row: 0, col: 62, rotation: 0 },
-  ],
-  wires: [
-    { id: 'w-dg', from: 'bb:b5', to: 'pin:GND', colour: '#212121' },
-    { id: 'w-dv', from: 'bb:b6', to: 'pin:5V', colour: '#e53935' },
-    { id: 'w-dd', from: 'bb:b7', to: 'pin:A4', colour: '#1e88e5' },
-    { id: 'w-dc', from: 'bb:b8', to: 'pin:A5', colour: '#fdd835' },
-    { id: 'w-sv', from: 'bb:b46', to: 'pin:5V', colour: '#e53935' },
-    { id: 'w-sg', from: 'bb:b47', to: 'pin:GND', colour: '#212121' },
-    { id: 'w-sa', from: 'bb:b49', to: 'pin:A0', colour: '#1e88e5' },
-    { id: 'w-p1', from: 'bb:b62', to: 'pin:MB1', colour: '#e53935' },
-    { id: 'w-p2', from: 'bb:b63', to: 'pin:MB2', colour: '#212121' },
-  ],
-};
 /** The pump at a gentler speed: 50 % of the 9 V battery is about 4.5 V, inside a 3–5 V pump's rating. */
 const pumpAt = (speed: number) => block('tariro_motor_run', { fields: { MOTOR: 'B', DIRECTION: 'FORWARD' }, inputs: { SPEED: n(speed) } });
 const lcdRow = (text: BJ, row: '0' | '1') => block('lcd_print', { fields: { ROW: row }, inputs: { TEXT: text, COL: n(1) } });
+/** Automatic irrigation: the LCD, the soil sensor in its pot, and the pump on Motor B (a pin alone cannot power one) fed by a 9 V battery. */
 const autoIrrigation: ExampleProject = {
   name: 'auto-irrigation',
   title: 'Automatic irrigation',
@@ -489,7 +460,6 @@ const autoIrrigation: ExampleProject = {
   kit: 'IoT',
   boards: ['tariro'],
   extensions: ['sensors', 'displays'],
-  layout: irrigationLayout,
   workspace: workspace(
     [
       program(
@@ -580,7 +550,7 @@ export const SMART_EXAMPLES: ExampleProject[] = [
   {
     name: 'ai-pick-and-place',
     title: 'Competition car: pick and place',
-    description: `Finds the red block, drives to it and closes its gripper (a servo on pin 9), then carries it to the green zone and lets go. Colours are found by OpenCV; no training needed.${PHONE_HOW}`,
+    description: `Finds the red block, drives to it and closes its gripper (a servo on pin 10), then carries it to the green zone and lets go. Colours are found by OpenCV; no training needed.${PHONE_HOW}`,
     kit: 'Robotics',
     boards: ['tariro'],
     workspace: workspace([program()]),
@@ -629,6 +599,6 @@ export const AI_CAR_TASKS: AiCarTask[] = [
     classes: ['Straight', 'Left', 'Right'],
   },
   { id: 'find', title: 'Find an object (YOLO)', summary: 'The car turns until it sees a bottle, then drives up to it and stops.', needs: 'yolo', workspace: scriptOf(findStage) },
-  { id: 'pick', title: 'Pick and place', summary: 'Drives to the red block, grips it (servo on pin 9) and carries it to the green zone.', needs: 'nothing', workspace: scriptOf(pickStage) },
+  { id: 'pick', title: 'Pick and place', summary: 'Drives to the red block, grips it (servo on pin 10) and carries it to the green zone.', needs: 'nothing', workspace: scriptOf(pickStage) },
   { id: 'markers', title: 'Marker race', summary: 'Drives through gates marked with ArUco markers 1, 2 and 3, in order.', needs: 'nothing', workspace: scriptOf(markerStage) },
 ];

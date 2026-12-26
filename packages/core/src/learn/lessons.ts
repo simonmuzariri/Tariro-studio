@@ -22,10 +22,14 @@ export type LessonCheck =
   | { kind: 'board'; ids: string[]; text: string }
   /** At least this many of each part on the workbench. */
   | { kind: 'bench'; parts: Partial<Record<PlaceableKind, number>>; text: string }
+  /** Any one of these on the workbench: a part, a kit, or a catalogue part by its id. */
+  | { kind: 'onBench'; any: string[]; text: string }
   /** A wire from the board's pin (or 5V / GND) to the breadboard. */
   | { kind: 'wire'; pin: string; text: string }
   /** The circuit check and the workbench find nothing wrong. */
   | { kind: 'clean'; text: string }
+  /** The other way round: it has found a fault (a lesson in finding them). */
+  | { kind: 'broken'; text: string }
   /** Something happened. */
   | { kind: 'event'; event: LessonEvent; text: string }
   /** Blocks use these pins as outputs (at least `count` different ones). */
@@ -41,8 +45,13 @@ export interface LessonStep {
   optional?: boolean;
 }
 
+/** What a lesson is about: the headings of the list, in this order. */
+export const LESSON_TOPICS = ['First steps', 'Light and sound', 'Sensors', 'Moving things', 'Thinking in code', 'Robots'] as const;
+export type LessonTopic = (typeof LESSON_TOPICS)[number];
+
 export interface Lesson {
   id: string;
+  topic: LessonTopic;
   title: string;
   summary: string;
   level: 'starter' | 'intermediate';
@@ -95,6 +104,10 @@ export function checkPasses(c: LessonCheck, s: LessonState): boolean {
       return c.ids.includes(s.board.id);
     case 'bench':
       return Object.entries(c.parts).every(([kind, n]) => (s.layout?.parts.filter((p) => p.kind === kind).length ?? 0) >= (n ?? 1));
+    case 'onBench': {
+      const there = [...(s.layout?.parts ?? []).flatMap((p) => [p.kind as string, ...(p.sonar ? ['sonar'] : [])]), ...(s.layout?.fixtures ?? []).map((f) => (f.kind === 'custom' ? (f.part ?? '') : f.kind))];
+      return c.any.some((k) => there.includes(k));
+    }
     case 'wire': {
       const want = c.pin === '5V' || c.pin === 'GND' ? c.pin : nodeOfPinField(s.board, c.pin);
       return (s.layout?.wires ?? []).some((w) =>
@@ -106,9 +119,11 @@ export function checkPasses(c: LessonCheck, s: LessonState): boolean {
       );
     }
     case 'clean': {
-      if (!s.layout?.parts.length) return false;
+      if (!s.layout?.parts.length && !s.layout?.fixtures?.length) return false;
       return s.wiring.length === 0 && !analyseLayout(s.layout, s.board).problems.some((p) => p.severity === 'error');
     }
+    case 'broken':
+      return !!s.layout?.parts.length && (s.wiring.length > 0 || analyseLayout(s.layout, s.board).problems.length > 0);
     case 'event':
       return s.events.has(c.event);
     case 'outputs':

@@ -101,6 +101,18 @@ export function carSideOf(layout: Pick<CircuitLayout, 'parts'>, p: PlacedPart): 
   const car = layout.parts.find((q) => q.kind === 'chassis');
   return car && !car.fitted && p.terminal && carMotorOn(layout, p.terminal)?.id === p.id ? p.terminal : undefined;
 }
+/**
+ * The motors a robot car still needs in the motor terminals of a board put on it. A car built by hand gets
+ * them for the sides whose motor is fitted, as its own motors; one put down built has both.
+ */
+export function carMotorsFor(layout: Pick<CircuitLayout, 'parts'>, terminals: ReadonlyArray<'A' | 'B'>): Array<Omit<PlacedPart, 'id'>> {
+  const car = layout.parts.find((p) => p.kind === 'chassis');
+  if (!car) return [];
+  const fits = (side: 'A' | 'B') => !car.fitted || carMotorSlots(car.fourWheel).some((m) => m.side === side && car.fitted!.includes(m.part));
+  return terminals
+    .filter((side) => fits(side) && !carMotorOn(layout, side) && !layout.parts.some((p) => p.terminal === side))
+    .map((side) => ({ kind: 'dc-motor', row: 0, col: 1, rotation: 0, terminal: side, ...(car.fitted ? { onCar: side } : {}) }));
+}
 export const CAR_PART_NAMES: Record<CarPart, string> = {
   chassis: 'Chassis',
   'motor-left': 'Left motor',
@@ -1697,6 +1709,44 @@ export function breadboardFootprint(bb: BreadboardPlacement): Rect {
 }
 
 const overlaps = (a: Rect, b: Rect, gap = 0) => Math.abs(a.x - b.x) < (a.w + b.w) / 2 + gap && Math.abs(a.z - b.z) < (a.d + b.d) / 2 + gap;
+
+/** Where the things on the table stand in front of (or beside) the breadboard: a part's own table piece, and the kits. */
+export interface TableThing extends Rect {
+  id: string;
+}
+/** What each breadboard part puts on the table, from the middle of its legs and the breadboard's front edge (mm). */
+const TABLE_PIECE: Partial<Record<PlaceableKind, Rect>> = {
+  lcd: { x: 44, z: 28, w: 82, d: 38 },
+  'water-pump': { x: 40, z: 44, w: 66, d: 66 },
+  'colour-sensor': { x: 0, z: 30, w: 40, d: 40 },
+  'soil-moisture': { x: 0, z: 30, w: 52, d: 52 },
+  battery: { x: -23, z: 40, w: 52, d: 28 },
+  servo: { x: 0, z: 13, w: 33, d: 14 },
+  'dc-motor': { x: 0, z: 32, w: 70, d: 40 },
+};
+export function tableThings(layout: CircuitLayout): TableThing[] {
+  const bb = breadboardPlacement(layout);
+  const front = 27.5;
+  const out: TableThing[] = [];
+  for (const p of layout.parts) {
+    const piece = TABLE_PIECE[p.kind];
+    if (!piece || p.terminal || p.inTerminal) continue;
+    const legs = PART_KINDS[p.kind].legs;
+    const mid = (p.col - (COLUMNS + 1) / 2 + legs[legs.length - 1]!.offset / 2) * PITCH;
+    // The pot of soil stands 72 mm in front of the sensor's own legs, whatever row they are in.
+    const z = p.kind === 'soil-moisture' ? (holePosition(`bb:${ROWS[p.row]}1`)?.z ?? 0) + 72 : front + piece.z;
+    const at = placeOnBreadboard(bb, mid + piece.x, z);
+    const turned = bb.turn % 2 === 1;
+    out.push({ id: p.id, ...at, w: turned ? piece.d : piece.w, d: turned ? piece.w : piece.d });
+  }
+  for (const f of layout.fixtures ?? []) {
+    if (f.holes?.length || f.attachedTo) continue;
+    const size = fixtureFootprint(layout, f);
+    const t = (f.turn * Math.PI) / 180;
+    out.push({ id: f.id, x: f.x, z: f.z, w: Math.abs(size.w * Math.cos(t)) + Math.abs(size.d * Math.sin(t)), d: Math.abs(size.w * Math.sin(t)) + Math.abs(size.d * Math.cos(t)) });
+  }
+  return out;
+}
 
 /** Do the board and the breadboard, both on the bench, overlap? (On the robot car the board is lifted above it.) */
 export function benchOverlap(layout: CircuitLayout, board: BoardDefinition): boolean {

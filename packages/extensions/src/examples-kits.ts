@@ -225,14 +225,14 @@ const obstacleAvoider: ExampleProject = {
   extensions: ['sensors', 'actuators'],
   workspace: workspace([
     program(
-      servo('9', 90),
+      servo('10', 90),
       forever(
         ifThen(
           and(
             cmp('LT', block('sensor_ultrasonic_cm', { fields: { TRIG: '12', ECHO: '13' } }), n(20)),
             cmp('GT', block('sensor_ultrasonic_cm', { fields: { TRIG: '12', ECHO: '13' } }), n(0)),
           ),
-          [stopMotors(), servo('9', 20), ms(400), servo('9', 160), ms(400), servo('9', 90), motor('A', 'BACKWARD', 50), motor('B', 'BACKWARD', 50), ms(500), motor('A', 'FORWARD', 50), motor('B', 'BACKWARD', 50), ms(400)],
+          [stopMotors(), servo('10', 20), ms(400), servo('10', 160), ms(400), servo('10', 90), motor('A', 'BACKWARD', 50), motor('B', 'BACKWARD', 50), ms(500), motor('A', 'FORWARD', 50), motor('B', 'BACKWARD', 50), ms(400)],
           [motor('A', 'FORWARD', 60), motor('B', 'FORWARD', 60)],
         ),
         ms(60),
@@ -252,7 +252,7 @@ const colourSorter: ExampleProject = {
   workspace: workspace(
     [
       program(
-        block('sensor_colour_setup', { fields: { S0: '8', S1: '9', S2: '10', S3: '11', OUT: '12' } }),
+        block('sensor_colour_setup', { fields: { S0: '13', S1: '2', S2: '10', S3: '11', OUT: '12' } }),
         forever(
           set('red', block('sensor_colour_read', { fields: { COLOUR: 'RED' } })),
           set('green', block('sensor_colour_read', { fields: { COLOUR: 'GREEN' } })),
@@ -284,8 +284,8 @@ const tiltAlarm: ExampleProject = {
       forever(
         ifThen(
           cmp('GT', block('math_single', { fields: { OP: 'ABS' }, inputs: { NUM: block('sensor_mpu6050', { fields: { READING: 'AX' } }) } }), n(0.5)),
-          [block('act_rgb_led', { fields: { R: '9', G: '10', B: '11' }, inputs: { RV: n(255), GV: n(0), BV: n(0) } }), tone('A0', 1500, 200)],
-          [block('act_rgb_led', { fields: { R: '9', G: '10', B: '11' }, inputs: { RV: n(0), GV: n(255), BV: n(0) } })],
+          [block('act_rgb_led', { fields: { R: '3', G: '10', B: '11' }, inputs: { RV: n(255), GV: n(0), BV: n(0) } }), tone('A0', 1500, 200)],
+          [block('act_rgb_led', { fields: { R: '3', G: '10', B: '11' }, inputs: { RV: n(0), GV: n(255), BV: n(0) } })],
         ),
         ms(100),
       ),
@@ -322,37 +322,11 @@ const bluetoothCar: ExampleProject = {
   ),
 };
 
-/**
- * Starter kit: the soil moisture sensor, the 16×2 I²C LCD and the traffic light module, already
- * wired on the workbench: the sensor's AO to A0, the LCD to SDA (A4) and SCL (A5), the light's R, Y
- * and G to pins 10, 11 and 12. The sensor reads higher when the soil is drier, so moisture is
- * 100 minus its level.
- */
-const wire = (id: string, from: string, to: string, colour: string) => ({ id, from, to, colour });
-const soilLayout: CircuitLayout = {
-  version: 1,
-  board: true,
-  breadboard: true,
-  parts: [
-    { id: 'light', kind: 'traffic-light', row: 0, col: 3, rotation: 0 },
-    { id: 'soil', kind: 'soil-moisture', row: 0, col: 12, rotation: 0 },
-    { id: 'lcd', kind: 'lcd', row: 0, col: 20, rotation: 0 },
-  ],
-  wires: [
-    wire('w-g', 'bb:b3', 'pin:12', '#43a047'),
-    wire('w-y', 'bb:b4', 'pin:11', '#fdd835'),
-    wire('w-r', 'bb:b5', 'pin:10', '#e53935'),
-    wire('w-lg', 'bb:b6', 'pin:GND', '#212121'),
-    wire('w-sv', 'bb:b12', 'pin:5V', '#e53935'),
-    wire('w-sg', 'bb:b13', 'pin:GND', '#212121'),
-    wire('w-sa', 'bb:b15', 'pin:A0', '#1e88e5'),
-    wire('w-dg', 'bb:b20', 'pin:GND', '#212121'),
-    wire('w-dv', 'bb:b21', 'pin:5V', '#e53935'),
-    wire('w-dd', 'bb:b22', 'pin:A4', '#1e88e5'),
-    wire('w-dc', 'bb:b23', 'pin:A5', '#fdd835'),
-  ],
-};
 const lcdLine = (text: ReturnType<typeof block>, row: '0' | '1') => block('lcd_print', { fields: { ROW: row }, inputs: { TEXT: text, COL: n(1) } });
+/**
+ * Starter kit: the soil moisture sensor, the 16×2 I²C LCD and the traffic light module. The sensor reads
+ * higher when the soil is drier, so moisture is 100 minus its level.
+ */
 const soilMoisture: ExampleProject = {
   name: 'soil-moisture',
   title: 'Soil moisture monitor',
@@ -360,7 +334,6 @@ const soilMoisture: ExampleProject = {
   kit: 'Starter',
   boards: ['malkon-one', 'arduino-uno'],
   extensions: ['sensors', 'actuators', 'displays'],
-  layout: soilLayout,
   workspace: workspace(
     [
       program(
@@ -388,7 +361,7 @@ const smartGarden: ExampleProject = {
   title: 'Smart garden',
   description: 'Waters the plant when the soil is dry, beeps when someone walks past, and shows the soil level on the OLED.',
   kit: 'IoT',
-  boards: ['malkon-esp32s3', 'malkon-one'],
+  boards: ['malkon-one', 'malkon-esp32s3'],
   extensions: ['sensors', 'actuators', 'displays'],
   workspace: workspace(
     [

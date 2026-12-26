@@ -70,6 +70,39 @@ test.afterEach(async () => {
 });
 
 const code = () => page.getByTestId('code-view').locator('.view-lines');
+/** An example opens on the workbench, with its circuit; these go there, or back to the blocks. */
+async function onBench() {
+  if ((await page.getByTestId('bench-toggle').getAttribute('aria-pressed')) !== 'true') await page.getByTestId('bench-toggle').click();
+  await expect(page.getByTestId('bench-canvas')).toBeVisible();
+}
+/** The parts list folds away when the bench is tapped: open it again to reach its tools. */
+async function openParts() {
+  const open = page.getByTestId('bench-parts-open');
+  if (await open.isVisible()) await open.click();
+  await expect(page.getByTestId('bench-tool-select')).toBeVisible();
+}
+/** The bench slides across when a panel opens or folds: wait until it stands still, so a place on screen stays true. */
+async function viewStill() {
+  let last = '';
+  await expect
+    .poll(async () => {
+      const now = JSON.stringify(await page.evaluate(`window.__tariroBench.screenOf('pin:13')`));
+      const still = now === last;
+      last = now;
+      return still;
+    }, { intervals: [200] })
+    .toBe(true);
+}
+async function onBlocks() {
+  await expect(page.getByTestId('bench-toggle')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('bench-toggle').click();
+}
+/** Back to the blocks with nothing on the bench: the simulator then works the circuit out from the blocks. */
+async function clearBench() {
+  await onBench();
+  await page.getByTestId('bench-clear').click();
+  await expect(page.getByTestId('bench-empty')).toBeVisible();
+}
 /** Switch environment the way a learner does: Home, then the card. */
 async function goTo(env: 'blocks' | 'stage' | 'cpp' | 'python' | 'drone') {
   await page.getByTestId('home-button').click();
@@ -188,6 +221,7 @@ test('TYPED: typed C++ runs in the simulator on an emulated ATmega328P (real ard
   await launch({ TARIRO_ARDUINO_CLI: real! });
   await page.getByTestId('file-menu').click();
   await page.getByTestId('example-blink').click();
+  await clearBench(); // the board's own LED, with nothing on the bench
   await page.getByTestId('edit-as-code').click();
   await page.getByTestId('choice-confirm').click();
   // In code mode the Simulator tab is there for this board, with the board's own LED.
@@ -211,19 +245,18 @@ test('ENCODER: the robot car’s wheel encoders feed the speed-holding program o
   await launch({ TARIRO_ARDUINO_CLI: real! });
   await page.getByTestId('file-menu').click();
   await page.getByTestId('example-autonomy-hold-speed').click();
-  await page.getByTestId('bench-toggle').click();
+  await onBench();
   await expect(page.getByTestId('bench-canvas')).toBeVisible({ timeout: 20_000 });
-  await toggleBenchBoard();
-  await page.getByTestId('bench-add-chassis').click();
-  await buildCar();
-  // Encoders on the pins the program uses (left 2, right 3).
-  await page.getByTestId('bench-enc-left').selectOption('2');
-  await page.getByTestId('bench-enc-right').selectOption('3');
+  // The example brings its car, with encoders on the pins the program uses (left 2, right 3).
+  await page.getByTestId('bench-item-chassis').getByRole('button').click();
+  await expect(page.getByTestId('bench-enc-left')).toHaveValue('2');
+  await expect(page.getByTestId('bench-enc-right')).toHaveValue('3');
+  await page.locator('body').press('Escape');
   // Encoder blocks need the compiled program: Run compiles and runs it on the emulated chip.
   await page.getByTestId('tab-simulator').click();
   await expect(page.getByTestId('sim-problem').first()).toContainText('simulated ATmega328P');
   await page.getByTestId('sim-run').click();
-  const motors = page.locator('[data-testid^="sim-part-dc-motor"]');
+  const motors = page.getByTestId('bench-item-dc-motor');
   await expect(motors).toHaveCount(2);
   // Held at 60 RPM of a 150 RPM wheel: the motors settle near 40 %, well below the 80 % power limit.
   // The compiled program starts after the build, which is slower on a busy computer, so wait for it to settle.
@@ -265,7 +298,7 @@ test('SENSOR CAR: the robot car with sensors comes with wheel encoders, an ultra
 test('PCA9685: the arm on channels 0–3 moves only with the battery pack wired to V+', async () => {
   await page.getByTestId('file-menu').click();
   await page.getByTestId('example-arm-pca9685').click();
-  await page.getByTestId('bench-toggle').click();
+  await onBench();
   await expect(page.getByTestId('bench-canvas')).toBeVisible({ timeout: 20_000 });
   const pose = () => page.evaluate<Record<string, number>>(`window.__tariroBench.armPose('arm-1')`);
   await page.getByTestId('bench-run').click();
@@ -309,22 +342,22 @@ test('PLUG: a child drags each servo onto the PCA9685 and it plugs into the next
 test('KITS: the Servo Mini Arm follows the arm blocks, drags across the bench, and the view buttons zoom and turn the view', async () => {
   await page.getByTestId('file-menu').click();
   await page.getByTestId('example-arm-pick-and-place').click();
-  await page.getByTestId('bench-toggle').click();
+  await onBench();
   await expect(page.getByTestId('bench-canvas')).toBeVisible({ timeout: 20_000 });
   const bench = <T>(expr: string) => page.evaluate<T>(`window.__tariroBench.${expr}`);
-  // Build from blocks: the arm, its servo plugs jumpered to the pins the blocks use (3, 5, 6 and 10; it has no wrist).
+  // Build from blocks: the arm, its servo plugs jumpered to the pins the blocks use (3, 5, 6 and 10), and a servo of its own for the wrist, which this arm does not have.
   await page.getByTestId('bench-build').click();
-  await expect.poll(() => bench<Array<{ kind: string }>>('fixtures()').then((f) => f.map((x) => x.kind))).toEqual(['servo-arm']);
+  await expect.poll(() => bench<Array<{ kind: string }>>('fixtures()').then((f) => f.map((x) => x.kind))).toEqual(['servo-arm', 'servo']);
   const wires = await bench<Array<{ from: string; to: string }>>('layout().wires');
-  expect(wires.map((w) => `${w.from}>${w.to}`)).toContain('fx:arm-1:BS>pin:3');
-  await expect(page.getByTestId('bench-hint')).toContainText('no wrist');
-  await expect.poll(() => bench<Record<string, number> | undefined>(`armPose('arm-1')`)).toEqual({ base: 90, shoulder: 90, elbow: 90, gripper: 90 });
+  expect(wires.map((w) => `${w.from}>${w.to}`)).toContain('pin:3>fx:arm:BS');
+  await expect(page.getByTestId('bench-hint')).toContainText('Built from your blocks: 2 parts');
+  await expect.poll(() => bench<Record<string, number> | undefined>(`armPose('arm')`)).toEqual({ base: 90, shoulder: 90, elbow: 90, gripper: 90 });
   // Running the example swings the base to 40° to pick up on the left.
   await page.getByTestId('bench-run').click();
-  await expect.poll(async () => (await bench<Record<string, number>>(`armPose('arm-1')`)).base, { timeout: 15_000 }).toBeLessThan(45);
+  await expect.poll(async () => (await bench<Record<string, number>>(`armPose('arm')`)).base, { timeout: 15_000 }).toBeLessThan(45);
   await page.getByTestId('bench-stop').click();
   // Dragged, it moves and stays where it is put.
-  const at = (await bench<{ x: number; y: number }>(`screenOfFixture('arm-1')`))!;
+  const at = (await bench<{ x: number; y: number }>(`screenOfFixture('arm')`))!;
   await page.mouse.move(at.x, at.y);
   await page.mouse.down();
   for (let i = 1; i <= 8; i++) await page.mouse.move(at.x - 8 * i, at.y + 5 * i);
@@ -395,7 +428,7 @@ test('SMART CAR: "park 10 cm from the wall" measures with the ultrasonic sensor 
   await launch({ TARIRO_ARDUINO_CLI: real! });
   await page.getByTestId('file-menu').click();
   await page.getByTestId('example-smart-park').click();
-  await page.getByTestId('bench-toggle').click();
+  await onBench();
   await expect(page.getByTestId('bench-canvas')).toBeVisible({
     timeout: 20_000,
   });
@@ -580,11 +613,13 @@ test('M4: Wi-Fi is only offered for the ESP32 board', async () => {
 test('M4: kit examples bring their extensions with them', async () => {
   await page.getByTestId('file-menu').click();
   await page.getByTestId('example-obstacle-avoider').click();
+  await onBlocks();
   await expect(category('Basic Components')).toBeVisible();
   await expect(category('Actuators')).toBeVisible();
   await expect(code()).toContainText('#include <Servo.h>');
   await page.getByTestId('file-menu').click();
   await page.getByTestId('example-weather-station').click();
+  await onBlocks();
   await expect(category('Displays')).toBeVisible();
 });
 
@@ -660,6 +695,7 @@ test('M6b: live mode runs the blocks from the PC and drives the board over Firma
   // The Blink example switches pin 13 on and off forever.
   await page.getByTestId('file-menu').click();
   await page.getByTestId('example-blink').click();
+  await onBlocks();
   await page.getByTestId('live-start').click();
   await expect(page.getByTestId('build-status')).toContainText('Live: running on /dev/ttyMOCK0');
   const log = page.getByTestId('output-log');
@@ -831,6 +867,7 @@ test('P2: Sensors holds the encoder blocks, and a bad encoder pin is explained',
 
   await page.getByTestId('file-menu').click();
   await page.getByTestId('example-encoder-straight-line').click();
+  await onBlocks();
   // The editor only renders the lines in view, so check one near the top of the sketch.
   await expect(code()).toContainText('Rotary encoders. Counts change inside interrupts');
   await expect(page.getByTestId('warnings')).toContainText('No problems found.');
@@ -853,6 +890,8 @@ test('P2: the robotic arm example generates a sketch that Verify accepts', async
 test('SIM: Blink runs on the virtual circuit and the LED follows the program', async () => {
   await page.getByTestId('file-menu').click();
   await page.getByTestId('example-blink').click();
+  await clearBench();
+  await onBlocks();
   await page.getByTestId('tab-simulator').click();
   await expect(page.getByTestId('simulator')).toBeVisible();
   await expect(page.getByTestId('code-view')).toBeHidden();
@@ -894,6 +933,7 @@ test('SIM: the circuit diagram shows the circuit from the blocks, and its LED li
 test('SIM: a button pressed in the simulator is read by the program', async () => {
   await page.getByTestId('file-menu').click();
   await page.getByTestId('example-pedestrian-crossing').click();
+  await clearBench();
   await page.getByTestId('tab-simulator').click();
   const green = page.getByTestId('sim-part-led:D12');
   const red = page.getByTestId('sim-part-led:D10');
@@ -919,17 +959,19 @@ const benchItem = (kind: string) => page.getByTestId(`bench-item-${kind}`);
 test('BENCH: the 3D view draws, builds Blink from the blocks and lights the LED when run', async () => {
   await page.getByTestId('file-menu').click();
   await page.getByTestId('example-blink').click();
-  await page.getByTestId('bench-toggle').click();
+  await onBench();
   const canvas = page.getByTestId('bench-canvas');
   await expect(canvas).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('block-workspace')).toBeHidden();
-  // The bench starts empty: the learner chooses what goes on it.
+  // The example brings its circuit. Cleared, the bench is the learner's to fill.
+  await expect(benchItem('led')).toContainText('Red LED');
+  await clearBench();
   await expect(page.getByTestId('bench-empty')).toContainText('The bench is empty');
   await expect(boardsOn()).toHaveCount(0);
   await expect(breadboardsOn()).toHaveCount(0);
 
   await page.getByTestId('bench-build').click();
-  await expect(page.getByTestId('bench-hint')).toContainText('Built 2 parts and 3 wires');
+  await expect(page.getByTestId('bench-hint')).toContainText('Built from your blocks: 2 parts and 3 wires');
   // Building puts the board and the breadboard on the bench.
   await expect(boardsOn()).toHaveCount(1);
   await expect(breadboardsOn()).toHaveCount(1);
@@ -938,7 +980,8 @@ test('BENCH: the 3D view draws, builds Blink from the blocks and lights the LED 
   expect(shot.length).toBeGreaterThan(30_000);
   await expect(benchItem('led')).toContainText('Red LED 1');
   await expect(benchItem('resistor')).toContainText('220 Ω resistor 1');
-  await expect(page.getByTestId('dirty')).toBeVisible(); // the bench is part of the project
+  // Built again, it is the very circuit the example came with: nothing to save.
+  await expect(page.getByTestId('dirty')).toHaveCount(0);
   await page.getByTestId('tab-simulator').click();
   await expect(page.getByTestId('sim-source')).toContainText('built on the workbench');
 
@@ -961,10 +1004,10 @@ test('BENCH: the Malkon ESP32 shows as its own 3D model, with its pins named as 
   await page.getByTestId('example-blink').click();
   await page.getByTestId('board-button').click();
   await page.getByTestId('board-malkon-esp32s3').click();
-  await page.getByTestId('bench-toggle').click();
+  await onBench();
   await expect(page.getByTestId('bench-canvas')).toBeVisible({ timeout: 20_000 });
   await page.getByTestId('bench-build').click();
-  await expect(page.getByTestId('bench-hint')).toContainText('Built 2 parts and 3 wires');
+  await expect(page.getByTestId('bench-hint')).toContainText('Built from your blocks: 2 parts and 3 wires');
   // D13 is GPIO13 and D3 is GPIO21, each in its socket on the model; A4 is on the digital header too; D0 has no GPIO on the pinout.
   for (const pin of ['13', '21', 'A0', 'A4x2', '5V', 'GND'])
     expect(await page.evaluate(`window.__tariroBench.screenOf('pin:${pin}')`), pin).toBeTruthy();
@@ -984,10 +1027,10 @@ test('BENCH: the Malkon One shows as its own 3D model, and Blink is wired to its
   await page.getByTestId('example-blink').click();
   await page.getByTestId('board-button').click();
   await page.getByTestId('board-malkon-one').click();
-  await page.getByTestId('bench-toggle').click();
+  await onBench();
   await expect(page.getByTestId('bench-canvas')).toBeVisible({ timeout: 20_000 });
   await page.getByTestId('bench-build').click();
-  await expect(page.getByTestId('bench-hint')).toContainText('Built 2 parts and 3 wires');
+  await expect(page.getByTestId('bench-hint')).toContainText('Built from your blocks: 2 parts and 3 wires');
   // SDA on the digital header is A4: it has a place on the board.
   expect(await page.evaluate(`window.__tariroBench.screenOf('pin:A4x2')`)).toBeTruthy();
   await page.waitForTimeout(1500); // the model loads from its file
@@ -1048,9 +1091,10 @@ test('BENCH: on the Tariro board, motors go on the Motor A and B terminals and t
   await page.getByTestId('bench-toggle').click();
   await expect(page.getByTestId('bench-canvas')).toBeVisible({ timeout: 20_000 });
   await page.getByTestId('bench-build').click();
-  await expect(page.getByTestId('bench-hint')).toContainText('Built 2 parts and 0 wires');
+  await expect(page.getByTestId('bench-hint')).toContainText('Built from your blocks: 1 part and 0 wires');
   const motors = page.getByTestId('bench-item-dc-motor');
-  await expect(motors).toHaveCount(2);
+  // The program uses Motor A only, so one motor.
+  await expect(motors).toHaveCount(1);
   // The terminals are on screen.
   const ma1 = await page.evaluate<{ x: number; y: number }>(`window.__tariroBench.screenOf('pin:MA1')`);
   const box = (await page.getByTestId('bench-canvas').boundingBox())!;
@@ -1058,17 +1102,15 @@ test('BENCH: on the Tariro board, motors go on the Motor A and B terminals and t
   expect(ma1.x).toBeLessThan(box.width);
 
   await page.getByTestId('bench-run').click();
-  // Motor A turns forward at 60 % duty (about half speed for this motor); Motor B stays still.
+  // Motor A turns forward at 60 % duty (about half speed for this motor).
   await expect.poll(async () => Number(await motors.nth(0).getAttribute('data-level')), { timeout: 8000 }).toBeGreaterThan(0.4);
-  expect(Number(await motors.nth(1).getAttribute('data-level'))).toBe(0);
-  // On the bench, Motor A's wheel really turns (forward = positive turns); Motor B's does not.
+  // On the bench, Motor A's wheel really turns (forward = positive turns).
   const ids = await motors.evaluateAll((els) => els.map((e) => e.getAttribute('data-id')));
   const turns = (id: string | null) => page.evaluate<number>(`window.__tariroBench.wheelTurns(${JSON.stringify(id)})`);
   const before = await turns(ids[0]!);
   await page.waitForTimeout(1000);
   const after = await turns(ids[0]!);
   expect(after - before).toBeGreaterThan(0.5); // about 1.2 turns a second at this speed
-  expect(await turns(ids[1]!)).toBe(0);
   await expect(page.getByTestId('bench-problem')).toHaveCount(0);
   // The program has no loop: it ends, and the driver keeps the motor turning as a real board would.
 });
@@ -1194,6 +1236,7 @@ test('BENCH: the side panels close to show the whole bench, and open again', asy
 test('DEBUG: a breakpoint stops Blink on the simulator; step, watch the pin, continue', async () => {
   await page.getByTestId('file-menu').click();
   await page.getByTestId('example-blink').click();
+  await onBlocks();
   // Right-click the first "set pin 13 to HIGH" block → Add breakpoint.
   // (A block's group holds the blocks after it too, so aim at the HIGH field only this block has.)
   await page.locator('[data-testid=block-workspace] .blocklyBlockCanvas .blocklyText', { hasText: /HIGH/ }).first().click({ button: 'right' });
@@ -1350,7 +1393,7 @@ test('CHECK: the wrongly wired example is flagged before it runs, in the Simulat
   await expect(page.getByTestId('sim-schematic')).toBeVisible();
   await expect(page.getByTestId('schematic-led-led')).toHaveAttribute('data-reversed', 'yes');
   await expect(page.getByTestId('sim-schematic')).toContainText('pin 13');
-  await page.getByTestId('bench-toggle').click();
+  await onBench();
   await expect(page.getByTestId('bench-canvas')).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('bench-problem').filter({ hasText: 'in backwards' })).toHaveCount(1);
   await expect(page.getByTestId('bench-problem').filter({ hasText: 'floats' })).toHaveCount(1);
@@ -1405,6 +1448,7 @@ test('BENCH: any board on the bench; wires bend and re-plug, and the board and b
     const p = await screen(`screenOf(${JSON.stringify(id)})`);
     await page.mouse.click(p.x, p.y);
   }
+  await openParts();
   await page.getByTestId('bench-tool-select').click();
   await expect.poll(async () => (await layout()).wires.length).toBe(1);
   const wireId = (await layout()).wires[0]!.id;
@@ -1421,12 +1465,15 @@ test('BENCH: any board on the bench; wires bend and re-plug, and the board and b
   await expect.poll(async () => (await layout()).wires[0]!.via).toBeUndefined();
 
   // The board: click it to select it, then drag it to another place. The wire stays on pin 13.
+  await viewStill();
   const pin13Before = await screen(`screenOf('pin:13')`);
   // (Grabbed by its A0 header: the wire from pin 13 runs over the middle of the board.)
   const b = await screen(`screenOf('pin:A0')`);
   await page.mouse.click(b.x, b.y);
   await expect(page.getByTestId('bench-board-help')).toBeVisible();
-  await drag(b, { x: b.x - 180, y: b.y - 20 });
+  await viewStill();
+  const a0 = await screen(`screenOf('pin:A0')`);
+  await drag(a0, { x: a0.x - 180, y: a0.y - 20 });
   await expect.poll(async () => (await layout()).boardAt).toBeTruthy();
   expect((await layout()).wires[0]!.from).toBe('pin:13');
   expect((await screen(`screenOf('pin:13')`)).x).toBeLessThan(pin13Before.x - 60);
@@ -1471,14 +1518,17 @@ test('BENCH: a full-size breadboard that turns, and undo and redo on the workben
   await page.getByTestId('bench-breadboard-turn').click();
   await expect.poll(async () => (await layout()).breadboardAt?.turn).toBe(1);
   // A wire from pin 13 to hole a50, which only the full size has, clicked on the turned board.
+  await openParts();
   await page.getByTestId('bench-tool-wire').click();
   for (const id of ['pin:13', 'bb:a50']) {
     const p = await screen(`screenOf(${JSON.stringify(id)})`);
     await page.mouse.click(p.x, p.y);
   }
+  await openParts();
   await page.getByTestId('bench-tool-select').click();
   await expect.poll(async () => (await layout()).wires).toEqual([expect.objectContaining({ from: 'pin:13', to: 'bb:a50' })]);
   // It cannot shrink back while something is past column 30.
+  await openParts();
   await page.getByTestId('bench-breadboard-half').click();
   await expect(page.getByTestId('bench-hint')).toContainText('past column 30');
   expect((await layout()).breadboardSize).toBe('full');
@@ -1496,6 +1546,7 @@ test('BENCH: a full-size breadboard that turns, and undo and redo on the workben
   await page.keyboard.press('Control+z');
   await expect.poll(async () => (await layout()).wires.length).toBe(0);
   // Something new after an undo clears what could be redone.
+  await openParts();
   await page.getByTestId('bench-add-led').click();
   await expect(page.getByTestId('bench-redo')).toBeDisabled();
 });
@@ -1538,6 +1589,7 @@ test('BENCH: every component lies horizontal or vertical and turns all the way r
   await expect.poll(async () => (await layout()).boardAt?.turn).toBe(1);
 
   // The robot car faces the way it is turned (and drives that way).
+  await openParts();
   await page.getByTestId('bench-add-chassis').click();
   await page.getByTestId('bench-car-vertical').click();
   await expect.poll(async () => (await layout()).parts.find((p) => p.kind === 'chassis')!.rotation).toBe(90);
@@ -1740,13 +1792,13 @@ test('BENCH: a Nano, a Pico and an ESP32 DevKitC plug into the breadboard across
   await page.getByTestId('board-arduino-nano').click();
   // The workbench reloads for the new board: build once it has.
   await expect(page.getByTestId('board-button')).toHaveAttribute('data-board', 'arduino-nano');
-  if (!(await page.getByTestId('bench-canvas').isVisible())) await page.getByTestId('bench-toggle').click();
+  await onBench();
   await expect(page.getByTestId('bench-canvas')).toBeVisible({ timeout: 20_000 });
   await page.waitForFunction(() => !!(globalThis as unknown as { __tariroBench?: unknown }).__tariroBench);
   // The bench may still be reloading for the Nano: a build on the old one is lost, so build until it shows.
   await expect(async () => {
     await page.getByTestId('bench-build').click();
-    await expect(page.getByTestId('bench-hint')).toContainText('Built 2 parts', { timeout: 3000 });
+    await expect(page.getByTestId('bench-hint')).toContainText('Built from your blocks: 2 parts', { timeout: 3000 });
   }).toPass({ timeout: 30_000 });
   await expect(page.getByTestId('bench-breadboard-full')).toHaveAttribute('aria-pressed', 'true');
   await page.getByTestId('bench-run').click();
@@ -1754,10 +1806,38 @@ test('BENCH: a Nano, a Pico and an ESP32 DevKitC plug into the breadboard across
   await page.getByTestId('bench-stop').click();
 });
 
+test('BENCH: every kind of example opens with its own circuit; Build from code builds what typed C++ uses, beside the code', async () => {
+  await page.getByTestId('file-menu').click();
+  await page.getByTestId('example-plant-watering').click();
+  // The soil sensor, the pump and its battery; no motors.
+  const list = page.getByTestId('bench-list');
+  await expect(list).toContainText('Soil moisture sensor');
+  await expect(list).toContainText('water pump');
+  await expect(list).not.toContainText('DC motor');
+  // Another example in its place: nothing of the first is left.
+  await page.getByTestId('file-menu').click();
+  await page.getByTestId('example-traffic-light').click();
+  await expect(list).toContainText('Traffic light module');
+  await expect(list).not.toContainText('pump');
+  // Typed C++: the workbench stands beside the code, and its button reads the code.
+  await goTo('cpp');
+  await page.getByTestId('code-view').locator('.view-lines').click();
+  await page.keyboard.press('Control+A');
+  await page.keyboard.insertText('int led = 13;\nconst int pot = A0;\nvoid setup() { pinMode(led, OUTPUT); }\nvoid loop() { digitalWrite(led, analogRead(pot) > 500); }\n');
+  await onBench();
+  await expect(page.getByTestId('bench-build')).toHaveText('Build from code');
+  await page.getByTestId('bench-build').click();
+  await expect(list).toContainText('Red LED');
+  await expect(list).toContainText('Potentiometer');
+  const [bench, editor] = [await page.getByTestId('bench-canvas').boundingBox(), await page.getByTestId('code-view').boundingBox()];
+  expect(bench!.height).toBeGreaterThan(300);
+  expect(editor!.x).toBeGreaterThanOrEqual(bench!.x + bench!.width - 1);
+});
+
 test('FAULT: a practice fault keeps the LED dark until it is found and fixed', async () => {
   await page.getByTestId('file-menu').click();
   await page.getByTestId('example-find-the-fault').click();
-  await page.getByTestId('bench-toggle').click();
+  await onBench();
   const canvas = page.getByTestId('bench-canvas');
   await expect(canvas).toBeVisible({ timeout: 20_000 });
   // The circuit check finds nothing: as built, it is right.
@@ -1785,6 +1865,7 @@ test('FAULT: a practice fault keeps the LED dark until it is found and fixed', a
 test('ARM: the pick-and-place arm moves in the simulator, drawn from its five servos', async () => {
   await page.getByTestId('file-menu').click();
   await page.getByTestId('example-arm-pick-and-place').click();
+  await clearBench();
   await page.getByTestId('tab-simulator').click();
   const arm = page.getByTestId('sim-arm');
   await expect(arm).toBeVisible();
@@ -1847,7 +1928,7 @@ test('BENCH: add parts, wire them to pins, turn and remove them', async () => {
 test('BENCH: draw a wire and drag a part with the mouse in 3D', async () => {
   await page.getByTestId('file-menu').click();
   await page.getByTestId('example-blink').click();
-  await page.getByTestId('bench-toggle').click();
+  await onBench();
   const canvas = page.getByTestId('bench-canvas');
   await expect(canvas).toBeVisible({ timeout: 20_000 });
   await page.getByTestId('bench-build').click();
@@ -1863,11 +1944,16 @@ test('BENCH: draw a wire and drag a part with the mouse in 3D', async () => {
     const p = await at(id);
     await page.mouse.click(p.x, p.y);
   }
+  await openParts();
   await page.getByTestId('bench-tool-select').click();
   await expect(page.getByTestId('bench-props')).toContainText('4 wires');
 
   // The built LED sits in c5 (its resistor ends in that strip). Drag it to c9.
-  const from = await at('bb:c5');
+  await viewStill();
+  // By its dome, above its leg.
+  const leg = await at('bb:c5');
+  const next = await at('bb:c6');
+  const from = { x: (leg.x + next.x) / 2, y: leg.y - 1.5 * (next.x - leg.x) };
   const to = await at('bb:c9');
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
@@ -1884,7 +1970,7 @@ test('BENCH: draw a wire and drag a part with the mouse in 3D', async () => {
 test('INST: multimeter reads volts, ohms and amps on the bench', async () => {
   await page.getByTestId('file-menu').click();
   await page.getByTestId('example-blink').click();
-  await page.getByTestId('bench-toggle').click();
+  await onBench();
   await expect(page.getByTestId('bench-canvas')).toBeVisible({ timeout: 20_000 });
   await page.getByTestId('bench-build').click();
   await page.getByTestId('bench-tool-instruments').click();
@@ -1916,7 +2002,7 @@ test('INST: multimeter reads volts, ohms and amps on the bench', async () => {
 test('INST: the oscilloscope measures Blink at 0.5 Hz and 50 % duty; the logic view follows pin 13', async () => {
   await page.getByTestId('file-menu').click();
   await page.getByTestId('example-blink').click();
-  await page.getByTestId('bench-toggle').click();
+  await onBench();
   await expect(page.getByTestId('bench-canvas')).toBeVisible({ timeout: 20_000 });
   await page.getByTestId('bench-build').click();
   await page.getByTestId('bench-tool-instruments').click();
@@ -1939,7 +2025,7 @@ test('INST: the oscilloscope measures Blink at 0.5 Hz and 50 % duty; the logic v
 test('INST: probes are placed by clicking the bench', async () => {
   await page.getByTestId('file-menu').click();
   await page.getByTestId('example-blink').click();
-  await page.getByTestId('bench-toggle').click();
+  await onBench();
   const canvas = page.getByTestId('bench-canvas');
   await expect(canvas).toBeVisible({ timeout: 20_000 });
   await page.getByTestId('bench-build').click();
@@ -1988,6 +2074,7 @@ test('P3: experience levels filter the toolbox, keep programs whole and are reme
   // A program with advanced blocks still opens whole and generates all of its code.
   await page.getByTestId('file-menu').click();
   await page.getByTestId('example-encoder-pid-speed').click();
+  await onBlocks();
   await expect(page.getByTestId('warnings')).toContainText('No problems found.');
   await expect(page.locator('.blocklyDraggable', { hasText: 'PID' }).first()).toBeVisible();
 
@@ -3314,7 +3401,9 @@ test('ONLINE APP: the desktop app connects to a Tariro server by its address, si
     await page.getByTestId('ol-dob').fill('2000-02-03');
     await page.getByTestId('ol-submit').click();
     await expect(page.getByTestId('ol-me')).toContainText('desk_learner');
-    // A project goes up as bytes through the main process, and is listed.
+    // Their own first page, then a project goes up as bytes through the main process, and is listed.
+    await expect(page.getByTestId('ol-home')).toHaveAttribute('data-kind', 'student');
+    await page.getByTestId('ol-tab-projects').click();
     await page.getByTestId('ol-save-online').click();
     await expect(page.getByTestId('ol-project')).toHaveCount(1);
     await page.getByTestId('ol-close').click();

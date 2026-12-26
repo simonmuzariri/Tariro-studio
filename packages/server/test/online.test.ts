@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { decodeProject, encodeProject, newProject } from '@tariro-studio/core';
+import type { HomeView } from '../src/home.js';
 import { ageOn, createTariroServer, Store, type ClaudeClient } from '../src/index.js';
 
 /** Claude, stood in for: it answers and proposes a change, and records what it was sent. */
@@ -209,6 +210,53 @@ describe('projects online', () => {
     expect((await call('GET', `/api/classes/${classId}/gallery`, undefined, t['child'])).data).toEqual([]);
     expect((await call('GET', `/api/projects/${pid}`, undefined, t['child'])).status).toBe(404);
     expect((await call('GET', `/api/classes/${classId}/gallery`, undefined, t['ed'])).data[0]).toMatchObject({ hidden: 1 });
+  });
+});
+
+describe('home: what each kind of account sees first', () => {
+  const home = async (token: string) => (await call('GET', '/api/home?tz=120', undefined, token)).data as unknown as HomeView;
+
+  it('a teacher: their classes with who has been working, the latest work, and who has not started', async () => {
+    const h = await home(t['ed']!);
+    const c = h.classes.find((x) => x.id === classId)!;
+    expect(c).toMatchObject({ role: 'teacher', live: false, code: expect.stringMatching(/^[A-Z0-9]{9}$/) });
+    expect(h.days).toHaveLength(14);
+    expect(h.days.at(-1)!.projects).toBeGreaterThan(0);
+    expect(h.teaching!.students).toBe(c.students);
+    expect(h.teaching!.work.length).toBeGreaterThan(0);
+    expect(h.teaching!.savedThisWeek).toBeGreaterThanOrEqual(h.teaching!.work.length);
+    expect(h.teaching!.notStarted.length + h.teaching!.active).toBeLessThanOrEqual(h.teaching!.students);
+    expect(h.school).toBeUndefined();
+  });
+
+  it('a school: counts by class, and the educators who asked to join; no student’s name or project', async () => {
+    const h = await home(t['school']!);
+    expect(h.school).toMatchObject({ educators: 1, pending: [], students: expect.any(Number) });
+    expect(h.classes.map((c) => c.id)).toContain(classId);
+    const teacher = await home(t['ed']!);
+    const said = JSON.stringify(h);
+    for (const w of teacher.teaching!.work) {
+      expect(said).not.toContain(`"${w.owner}"`);
+      expect(said).not.toContain(`"${w.name}"`);
+    }
+  });
+
+  it('a learner: their own projects and what classmates shared; never another student’s unshared work', async () => {
+    const h = await home(t['teen']!);
+    expect(h.teaching).toBeUndefined();
+    expect(h.school).toBeUndefined();
+    expect(h.projects).toBe(h.recent.length);
+    for (const c of h.classes) expect(c).not.toHaveProperty('code');
+    const gallery = (await call('GET', `/api/classes/${classId}/gallery`, undefined, t['teen'])).data as unknown as Array<{ id: number }>;
+    for (const s of h.shared!) expect(gallery.map((g) => g.id)).toContain(s.id);
+  });
+
+  it('needs a sign-in, and a school waiting for approval sees no classes', async () => {
+    expect((await call('GET', '/api/home')).status).toBe(401);
+    await signUp({ name: 'waiting-school', kind: 'school', schoolName: 'Waiting High' });
+    const h = await home(await signIn('waiting-school'));
+    expect(h.school).toBeUndefined();
+    expect(h.classes).toEqual([]);
   });
 });
 

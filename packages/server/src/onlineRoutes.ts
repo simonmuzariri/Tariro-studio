@@ -5,6 +5,7 @@
 import type { Server } from 'node:http';
 import { askAgent, checkRequest, claudeFromEnv, type ClaudeClient } from './agent.js';
 import { deleteAccount, previewDeletion } from './deletion.js';
+import { homeView } from './home.js';
 import { Live } from './live.js';
 import { ageOn, Online, PROJECT_MAX_BYTES, type Kind } from './online.js';
 import { authFromEnv, authRoutes, passwordSignup, type AuthOptions } from './auth.js';
@@ -96,6 +97,15 @@ export function onlineRoutes(online: Online, live: Live, opts: OnlineOptions = {
     ],
 
     // ── schools
+    // ── what they see first
+    [
+      'GET',
+      /^\/api\/home$/,
+      ({ me, query }) => {
+        const v = homeView(online, need(me), Number(query.get('tz') ?? 0));
+        return [200, { ...v, classes: v.classes.map((c) => ({ ...c, live: live.status(c.id).live })) }];
+      },
+    ],
     ['GET', /^\/api\/school$/, ({ me }) => [200, online.schoolView(need(me))]],
     [
       'POST',

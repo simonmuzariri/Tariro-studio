@@ -44,6 +44,16 @@
     ]
   },
   {
+    "name": "ir-obstacle-alarm",
+    "title": "IR obstacle alarm",
+    "description": "The IR sensor shines invisible light and watches for it bouncing back. When something comes close, the LED lights, the buzzer beeps and the Serial Monitor says so.",
+    "kit": "Starter",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
     "name": "pedestrian-crossing",
     "title": "Pedestrian crossing",
     "description": "Press the button: the light turns red and the 7-segment display counts down with beeps.",
@@ -127,8 +137,8 @@
     "description": "Waters the plant when the soil is dry, beeps when someone walks past, and shows the soil level on the OLED.",
     "kit": "IoT",
     "boards": [
-      "malkon-esp32s3",
-      "malkon-one"
+      "malkon-one",
+      "malkon-esp32s3"
     ]
   },
   {
@@ -255,7 +265,7 @@
   {
     "name": "ml-wall-car",
     "title": "Machine learning car: avoid walls",
-    "description": "Two sensors at the front (A0, A1). In Machine learning (the ML button), record what \"clear\", \"wall left\" and \"wall right\" read like and train; the Tariro robot then steers away from walls on its own.",
+    "description": "Two sensors at the front (A0, A1). In Machine learning (the ML button), record what \"clear\", \"wall left\" and \"wall right\" read like (hold the box up to the car’s IR sensors on the workbench) and train; the Tariro robot then steers away from walls on its own.",
     "kit": "Robotics",
     "boards": [
       "tariro"
@@ -363,7 +373,7 @@
   {
     "name": "ai-pick-and-place",
     "title": "Competition car: pick and place",
-    "description": "Finds the red block, drives to it and closes its gripper (a servo on pin 9), then carries it to the green zone and lets go. Colours are found by OpenCV; no training needed. How it works: put a phone on the car as its camera (Camera settings → Phone camera, the phone and the computer on the same Wi-Fi or hotspot). The computer looks at each picture and sends the robot its moves over the USB cable or Bluetooth link (Connect).",
+    "description": "Finds the red block, drives to it and closes its gripper (a servo on pin 10), then carries it to the green zone and lets go. Colours are found by OpenCV; no training needed. How it works: put a phone on the car as its camera (Camera settings → Phone camera, the phone and the computer on the same Wi-Fi or hotspot). The computer looks at each picture and sends the robot its moves over the USB cable or Bluetooth link (Connect).",
     "kit": "Robotics",
     "boards": [
       "tariro"
@@ -408,7 +418,7 @@
   {
     "name": "cv-colour-sorter",
     "title": "OpenCV colour sorter",
-    "description": "OpenCV finds red, green or blue things in the camera picture. A servo on pin 9 points a chute at the bin for that colour and an RGB LED (pins 3, 10, 11) shows it. No training needed. The computer does the seeing and sends each move to the board over USB (or Bluetooth): choose its port with Connect and click the green flag; the first time, the Stage offers to install the live firmware.",
+    "description": "OpenCV finds red, green or blue things in the camera picture. A servo on pin 2 points a chute at the bin for that colour and an RGB LED (pins 3, 10, 11) shows it. No training needed. The computer does the seeing and sends each move to the board over USB (or Bluetooth): choose its port with Connect and click the green flag; the first time, the Stage offers to install the live firmware.",
     "kit": "Robotics",
     "boards": [
       "tariro",
@@ -418,7 +428,7 @@
   {
     "name": "cv-ball-tracker",
     "title": "OpenCV tracker: a servo follows the ball",
-    "description": "OpenCV finds a red ball and the servo on pin 9 turns to keep it in the middle of the picture, like a camera that follows a player or a turret. The LED on pin 13 lights while the ball is locked on. The computer does the seeing and sends each move to the board over USB (or Bluetooth): choose its port with Connect and click the green flag; the first time, the Stage offers to install the live firmware.",
+    "description": "OpenCV finds a red ball and the servo on pin 2 turns to keep it in the middle of the picture, like a camera that follows a player or a turret. The LED on pin 13 lights while the ball is locked on. The computer does the seeing and sends each move to the board over USB (or Bluetooth): choose its port with Connect and click the green flag; the first time, the Stage offers to install the live firmware.",
     "kit": "Robotics",
     "boards": [
       "tariro",
@@ -428,7 +438,7 @@
   {
     "name": "cv-marker-door",
     "title": "OpenCV marker key: open the door",
-    "description": "Print ArUco marker 7 (Tariro Vision → Markers) as the key. Shown to the camera, the servo on pin 9 opens the door and the green LED (pin 12) lights; any other marker is the wrong key: red LED (pin 13) and the buzzer (pin 8). The computer does the seeing and sends each move to the board over USB (or Bluetooth): choose its port with Connect and click the green flag; the first time, the Stage offers to install the live firmware.",
+    "description": "Print ArUco marker 7 (Tariro Vision → Markers) as the key. Shown to the camera, the servo on pin 2 opens the door and the green LED (pin 10) lights; any other marker is the wrong key: red LED (pin 13) and the buzzer (pin 12). The computer does the seeing and sends each move to the board over USB (or Bluetooth): choose its port with Connect and click the green flag; the first time, the Stage offers to install the live firmware.",
     "kit": "IoT",
     "boards": [
       "tariro",
@@ -438,7 +448,7 @@
   {
     "name": "ai-recycling-sorter",
     "title": "AI recycling sorter (TensorFlow)",
-    "description": "Teach the image model \"Plastic\", \"Paper\", \"Metal\" and \"Empty\" with pictures of real rubbish on your tray (Teach AI). The servo on pin 9 tips each piece towards its bin and the RGB LED shows the kind. The computer does the seeing and sends each move to the board over USB (or Bluetooth): choose its port with Connect and click the green flag; the first time, the Stage offers to install the live firmware.",
+    "description": "Teach the image model \"Plastic\", \"Paper\", \"Metal\" and \"Empty\" with pictures of real rubbish on your tray (Teach AI). The servo on pin 2 tips each piece towards its bin and the RGB LED shows the kind. The computer does the seeing and sends each move to the board over USB (or Bluetooth): choose its port with Connect and click the green flag; the first time, the Stage offers to install the live firmware.",
     "kit": "Robotics",
     "boards": [
       "tariro",
@@ -458,7 +468,7 @@
   {
     "name": "ai-noise-meter",
     "title": "AI noise meter for the classroom",
-    "description": "The computer's microphone measures how loud the room is. The RGB LED (pins 3, 10, 11) is green when it is quiet, orange when it gets loud, and red with a beep from the buzzer (pin 8) when it is too loud. The computer does the seeing and sends each move to the board over USB (or Bluetooth): choose its port with Connect and click the green flag; the first time, the Stage offers to install the live firmware.",
+    "description": "The computer's microphone measures how loud the room is. The RGB LED (pins 3, 10, 11) is green when it is quiet, orange when it gets loud, and red with a beep from the buzzer (pin 12) when it is too loud. The computer does the seeing and sends each move to the board over USB (or Bluetooth): choose its port with Connect and click the green flag; the first time, the Stage offers to install the live firmware.",
     "kit": "IoT",
     "boards": [
       "tariro",
@@ -478,7 +488,7 @@
   {
     "name": "ml-weather-alarm",
     "title": "Machine learning weather alarm",
-    "description": "A rain sensor on A0 and a light sensor on A1. In Machine learning, record what \"sunny\", \"cloudy\" and \"raining\" read like outside and train; the board shows the weather on the RGB LED (pins 3, 10, 11) and beeps (pin 8) when it rains.",
+    "description": "A rain sensor on A0 and a light sensor on A1. In Machine learning, record what \"sunny\", \"cloudy\" and \"raining\" read like outside and train; the board shows the weather on the RGB LED (pins 3, 10, 11) and beeps (pin 12) when it rains.",
     "kit": "IoT",
     "boards": [
       "tariro",
@@ -500,6 +510,390 @@
     "title": "Find the fault",
     "description": "This LED circuit is wired right and the program is right, but the LED stays dark. Something is faulty. Use the multimeter (Instruments) to find what, then fix it.",
     "kit": "Starter",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-slide-switch",
+    "title": "Slide switch lamp",
+    "description": "A slide switch on pin 2 turns the LED on pin 13 on and off. Slide it on the bench to try.",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-potentiometer",
+    "title": "Potentiometer dimmer",
+    "description": "Turn the potentiometer on A0 and the LED on pin 9 gets brighter or dimmer.",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-rgb-led",
+    "title": "RGB colour mixer",
+    "description": "An RGB LED on pins 9, 10 and 11 shows red, green, blue, then mixes them into yellow, purple and white.",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-servo",
+    "title": "Servo sweep",
+    "description": "A servo on pin 9 turns to 0°, 90° and 180° and back, a step every half second.",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-light-sensor",
+    "title": "Dark-room lamp",
+    "description": "A light sensor (LDR) on A0: when the room gets dark, the LED on pin 13 comes on. Turn the room light down on the bench to try.",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-ultrasonic",
+    "title": "Distance meter",
+    "description": "The ultrasonic sensor (TRIG 12, ECHO 11) measures how far away something is. Closer than 20 cm, the LED lights.",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-slot-sensor",
+    "title": "Slot counter",
+    "description": "The slot speed sensor on pin 2 counts each time something passes through its slot (an encoder disc turning, a finger). The LED shows the slot is blocked.",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-colour-sensor",
+    "title": "Colour detector",
+    "description": "The TCS3200 colour sensor reads red, green and blue, and the LED of the strongest colour lights. Choose what is in front of it on the bench.",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-4wd-car",
+    "title": "4WD robot car: drive a square",
+    "description": "The 4WD robot car on the Tariro board: all four wheels drive. It goes forward, turns right, and does it four times.",
+    "kit": "Parts",
+    "boards": [
+      "tariro"
+    ]
+  },
+  {
+    "name": "part-flame-sensor",
+    "title": "Flame alarm",
+    "description": "The flame sensor (DO to pin 7) sees the infrared light of a flame: the LED lights and the buzzer sounds. Hold a flame near it on the bench.",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-pir-sensor",
+    "title": "Motion alarm",
+    "description": "The PIR sensor (OUT to pin 7) notices a warm body moving: the LED lights and the buzzer sounds.",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-touch-sensor",
+    "title": "Touch bell",
+    "description": "Touch the TTP223 pad (IO to pin 7): the LED lights and the buzzer rings while it is touched.",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-sound-sensor",
+    "title": "Clap light",
+    "description": "The sound sensor (OUT to pin 7) hears a clap: the LED lights for a moment.",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-water-level",
+    "title": "Water level gauge",
+    "description": "The water level sensor (S to A0) reads how deep it is in water, 0 to 100 %. Above half, the LED lights.",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-light-module",
+    "title": "Light meter",
+    "description": "The light sensor module (AO to A0) reads the room light, 0 to 100 %. In the dark the LED lights.",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-rain-sensor",
+    "title": "Rain detector",
+    "description": "The rain plate (YL-83) is wired to its board (YL-38), whose AO goes to A0. Wetter plate, higher reading: above half, the LED lights.",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-photoresistor",
+    "title": "Photoresistor reading",
+    "description": "A bare GL5528 photoresistor and a 10 kΩ resistor make a voltage divider on A0. The Serial Monitor shows the reading as the light changes.",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-dht11",
+    "title": "Thermometer (DHT11)",
+    "description": "A DHT11 on pin 2 measures the temperature and the humidity; the Serial Monitor shows them every 2 seconds.",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-weather-oled",
+    "title": "Weather station (DHT11 module and OLED)",
+    "description": "The DHT11 module on pin 2 measures the temperature and humidity; the 0.96\" OLED on SDA/SCL shows them.",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-relay-1",
+    "title": "Relay lamp",
+    "description": "Pin 7 switches the 1-channel relay; its contacts switch a COB lamp on the bench power supply (5 V, through a 100 Ω resistor): 2 seconds on, 2 seconds off.",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-relay-2",
+    "title": "Two relays take turns",
+    "description": "Each of the 2 relays switches an LED through its COM and NO contacts. Pins 4, 5 switch them in turn (these opto-isolated boards switch on LOW).",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-relay-4",
+    "title": "Four-relay light chaser",
+    "description": "Each of the 4 relays switches an LED through its COM and NO contacts. Pins 4, 5, 6, 7 switch them in turn (these opto-isolated boards switch on LOW).",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-l298n",
+    "title": "Two motors on an L298N",
+    "description": "An L298N driver, powered by 4 × AA batteries, runs two TT gear motors: forward, backward, then stop. M1 uses IN1 7, IN2 8, ENA 9; M2 uses IN3 4, IN4 2, ENB 10.",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-uln2003-stepper",
+    "title": "Stepper motor on a ULN2003",
+    "description": "The 28BYJ-48 stepper plugs into the ULN2003 board (its JST plug). Pins 8–11 switch its coils in order, a half-step at a time: 4096 half-steps make one turn of its shaft.",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-a4988-nema17",
+    "title": "NEMA 17 stepper on an A4988",
+    "description": "The A4988 driver turns the NEMA 17 one step for each pulse on STEP (pin 3); DIR (pin 4) sets the way. 200 steps is one turn: a turn one way, then back. (The bench supply is set to 12 V with a 1.5 A limit, as a real NEMA 17 needs.)",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-tactile-buttons",
+    "title": "Six coloured buttons",
+    "description": "Six 12 mm tactile buttons on pins 2 to 7. Press one on the bench and the Serial Monitor says which colour it is; the board LED on pin 13 lights while any is pressed.",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-led-parade",
+    "title": "LED parade",
+    "description": "Ten kinds of LED (red, yellow, green, blue, white, warm white, red/green, UV, infrared and an SMD 2835), each on its own pin from 2 to 11 with a 220 Ω resistor, light one after another. The infrared one does not glow to the eye: a phone camera sees it.",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-rgb-module",
+    "title": "RGB LED module rainbow",
+    "description": "The 5 mm RGB LED module has its own resistors, so its R, G and B pins go straight to pins 9, 10 and 11. It fades through the rainbow.",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-rgb-resistors",
+    "title": "RGB LEDs with their resistors",
+    "description": "A 4-leg RGB LED and an SMD 5050 RGB module have no resistors of their own: each colour pin (9, 10, 11) goes through a 220 Ω resistor. Both show cyan, magenta and yellow.",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-multimeter",
+    "title": "Measure an LED with the multimeter",
+    "description": "The LED on pin 13 turns on and off every 2 seconds. The multimeter is on DC volts with its leads on the LED’s long leg and GND: its screen reads about 2 V while the LED is lit, 0 V while it is off. Turn its dial to try the other ranges.",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-esp-boards",
+    "title": "The ESP boards side by side",
+    "description": "The ESP32 DevKit V1, NodeMCU, ESP32-S3 Super Mini, XIAO ESP32-C3 and ESP32-CAM on the table, their GNDs joined to the Malkon One, which blinks its LED. To program one of them, choose it as the board (Board, in the parts list).",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "board-esp32-devkit-v1",
+    "title": "Blink on the ESP32 DevKit V1",
+    "description": "An LED with a 220 Ω resistor on D23 (GPIO23) blinks every half second.",
+    "kit": "Parts",
+    "boards": [
+      "esp32-devkit-v1"
+    ]
+  },
+  {
+    "name": "board-esp8266-nodemcu",
+    "title": "Blink on the NodeMCU (ESP8266)",
+    "description": "An LED with a 220 Ω resistor on D5 (GPIO14) blinks every half second.",
+    "kit": "Parts",
+    "boards": [
+      "esp8266-nodemcu"
+    ]
+  },
+  {
+    "name": "board-esp32-s3-supermini",
+    "title": "Blink on the ESP32-S3 Super Mini",
+    "description": "An LED with a 220 Ω resistor on GPIO4 blinks every half second.",
+    "kit": "Parts",
+    "boards": [
+      "esp32-s3-supermini"
+    ]
+  },
+  {
+    "name": "board-xiao-esp32c3",
+    "title": "Blink on the XIAO ESP32-C3",
+    "description": "The XIAO has no LED of its own: an LED with a 220 Ω resistor on D2 (GPIO4) blinks every half second.",
+    "kit": "Parts",
+    "boards": [
+      "xiao-esp32c3"
+    ]
+  },
+  {
+    "name": "board-esp32-cam",
+    "title": "Blink on the ESP32-CAM",
+    "description": "An LED with a 220 Ω resistor on IO13 blinks. To upload, the ESP32-CAM sits on its ESP32-CAM-MB board (beside it on the bench), which plugs into the computer.",
+    "kit": "Parts",
+    "boards": [
+      "esp32-cam"
+    ]
+  },
+  {
+    "name": "part-beepers",
+    "title": "Three beepers",
+    "description": "The buzzer module in the breadboard (S to pin 8), the 30 mm alarm (pin 9) and the 23 mm alarm (pin 10) beep in turn.",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-knobs",
+    "title": "Three knobs",
+    "description": "Three potentiometers: the 12 mm one in the breadboard (A0), the 16 mm B10K (A1) and the 24 mm panel pot (A2). Turn them and watch the Serial Monitor.",
+    "kit": "Parts",
+    "boards": [
+      "malkon-one",
+      "arduino-uno"
+    ]
+  },
+  {
+    "name": "part-sonar-pan",
+    "title": "Ultrasonic sensor sweep",
+    "description": "The 9 g servo under the holder (signal to pin 9) sweeps the HC-SR04 from side to side, as a radar scans.",
+    "kit": "Parts",
     "boards": [
       "malkon-one",
       "arduino-uno"

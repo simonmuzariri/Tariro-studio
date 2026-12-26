@@ -58,6 +58,51 @@
     "fqbn": "esp32:esp32:esp32s3"
   },
   {
+    "id": "esp32-devkit-v1",
+    "name": "ESP32 DevKit V1",
+    "languages": [
+      "arduino",
+      "micropython"
+    ],
+    "fqbn": "esp32:esp32:esp32doit-devkit-v1"
+  },
+  {
+    "id": "esp8266-nodemcu",
+    "name": "NodeMCU ESP8266",
+    "languages": [
+      "arduino",
+      "micropython"
+    ],
+    "fqbn": "esp8266:esp8266:nodemcuv2"
+  },
+  {
+    "id": "esp32-s3-supermini",
+    "name": "ESP32-S3 Super Mini",
+    "languages": [
+      "arduino",
+      "micropython"
+    ],
+    "fqbn": "esp32:esp32:esp32s3:CDCOnBoot=cdc"
+  },
+  {
+    "id": "xiao-esp32c3",
+    "name": "XIAO ESP32-C3",
+    "languages": [
+      "arduino",
+      "micropython"
+    ],
+    "fqbn": "esp32:esp32:XIAO_ESP32C3"
+  },
+  {
+    "id": "esp32-cam",
+    "name": "ESP32-CAM (with ESP32-CAM-MB)",
+    "languages": [
+      "arduino",
+      "micropython"
+    ],
+    "fqbn": "esp32:esp32:esp32cam"
+  },
+  {
     "id": "pico",
     "name": "Raspberry Pi Pico (RP2040)",
     "languages": [

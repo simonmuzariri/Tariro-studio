@@ -56,6 +56,27 @@ export const linkClassCode = (() => {
   }
 })();
 
+/**
+ * Someone signed in or up just now, or came from the site's "Open your dashboard" (/app/?dashboard=1):
+ * the app opens on their home page in Tariro Online, once.
+ */
+let arrived = ((): boolean => {
+  try {
+    const q = new URLSearchParams(location.search);
+    if (!q.has('dashboard')) return false;
+    q.delete('dashboard');
+    history.replaceState(null, '', `${location.pathname}${q.size ? `?${q}` : ''}${location.hash}`);
+    return true;
+  } catch {
+    return false;
+  }
+})();
+export const takeArrived = (): boolean => {
+  const was = arrived;
+  arrived = false;
+  return was;
+};
+
 interface State {
   /** undefined: not checked yet; false: Tariro Online is not offered here. */
   available: boolean | undefined;
@@ -209,7 +230,7 @@ export const online = {
       q.delete('signin');
       history.replaceState(null, '', `${location.pathname}${q.size ? `?${q}` : ''}${location.hash}`);
       await api<{ token: string }>('POST', '/api/auth/exchange', { code }).then(
-        (r) => (localStorage.setItem(TOKEN_KEY, r.token), set({ token: r.token })),
+        (r) => (localStorage.setItem(TOKEN_KEY, r.token), set({ token: r.token }), (arrived = true)),
         () => undefined,
       );
     }
@@ -313,6 +334,7 @@ export const online = {
     localStorage.setItem(TOKEN_KEY, s.token);
     set({ token: s.token });
     await keepApp();
+    arrived = true;
     return (await online.refresh())!;
   },
   async signUp(body: Record<string, unknown>): Promise<Me> {
@@ -320,6 +342,7 @@ export const online = {
     localStorage.setItem(TOKEN_KEY, s.token);
     set({ token: s.token });
     await keepApp();
+    arrived = true;
     set({ me: s.me });
     return s.me;
   },
@@ -359,5 +382,9 @@ export const when = (iso: string) => {
   if (mins < 1) return 'just now';
   if (mins < 60) return `${mins} min ago`;
   if (mins < 24 * 60) return `${Math.round(mins / 60)} h ago`;
-  return d.toLocaleDateString();
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 864e5);
+  if (days <= 1) return 'yesterday';
+  if (days < 7) return `${days} days ago`;
+  // "3 Dec", in the reader's own order; the year only when it is another one.
+  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) });
 };

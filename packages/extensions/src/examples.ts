@@ -3,7 +3,8 @@
  * is generated, compared with its checked-in .ino snapshot and, in `npm run test:compile`,
  * compiled with arduino-cli for every board it lists.
  */
-import type { CircuitLayout, ImageModel, Stage, WorkspaceJson, DataModel } from '@tariro-studio/core';
+import { getBoard, type CircuitLayout, type ImageModel, type Stage, type WorkspaceJson, type DataModel } from '@tariro-studio/core';
+import { buildFromProgram, type BenchHints } from './bench/index.js';
 import { block, forever, n, program, set, t, v, wait, workspace } from './build.js';
 
 export interface ExampleProject {
@@ -26,8 +27,10 @@ export interface ExampleProject {
   dataModels?: DataModel[];
   /** The coding mode the example opens in (Upload when absent). */
   opensIn?: 'stage';
-  /** A circuit already built on the workbench. */
+  /** The circuit on the workbench. An example that does not lay out its own gets the one its program needs. */
   layout?: CircuitLayout;
+  /** What the program's blocks do not say of its circuit (the colour of an LED). */
+  bench?: BenchHints;
 }
 
 const blink: ExampleProject = {
@@ -186,4 +189,11 @@ import { SMART_EXAMPLES } from './examples-smart.js';
 import { VISION_EXAMPLES } from './examples-vision.js';
 import { PARTS_EXAMPLES } from './examples-parts.js';
 
-export const EXAMPLES: ExampleProject[] = [blink, tariroMotors, nightLight, ...KIT_EXAMPLES, ...ROBOTICS_EXAMPLES, ...AUTONOMY_EXAMPLES, ...AI_EXAMPLES, ...SMART_EXAMPLES, ...VISION_EXAMPLES, ...DEBUG_EXAMPLES, ...PARTS_EXAMPLES];
+/** The circuit an example's program needs on this board: what "Build from blocks" builds. */
+const withCircuit = (ex: ExampleProject): ExampleProject => {
+  if (ex.layout) return ex;
+  const board = getBoard(ex.boards[0]!);
+  return board ? { ...ex, layout: buildFromProgram({ workspace: ex.workspace, stage: ex.stage, dataModels: ex.dataModels, hints: ex.bench }, board).layout } : ex;
+};
+
+export const EXAMPLES: ExampleProject[] = [blink, tariroMotors, nightLight, ...KIT_EXAMPLES, ...ROBOTICS_EXAMPLES, ...AUTONOMY_EXAMPLES, ...AI_EXAMPLES, ...SMART_EXAMPLES, ...VISION_EXAMPLES, ...DEBUG_EXAMPLES, ...PARTS_EXAMPLES].map(withCircuit);

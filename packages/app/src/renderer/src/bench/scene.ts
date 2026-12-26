@@ -30,7 +30,6 @@ import {
   boardPartId,
   occupiedHoles,
   plugHoles,
-  fixtureFootprint,
   CAR_MOUNTS,
   fixturePinName,
   fixturePins,
@@ -45,6 +44,8 @@ import {
   benchConnectors,
   benchModel,
   BOARD_Z,
+  boardFootprint,
+  tableThings,
   boardPlacement,
   showsBoard,
   showsBreadboard,
@@ -697,7 +698,12 @@ export class BenchScene {
           const part = buildPartObject(def, { pinRadius: 1.3 });
           group.add(part.group);
           // Its model loads after the part is drawn: an outline drawn round it before then is redrawn round the model.
-          void part.ready.then(() => (this.selected === f.id ? this.applySelection() : this.requestRender()));
+          // What it shows (a supply's screen, a dial) was set before the model came, so it is set again.
+          void part.ready.then(() => {
+            this.showCustomParts();
+            if (this.selected === f.id) this.applySelection();
+            else this.requestRender();
+          });
           custom = { key: customKey(f), part };
         } else {
           // Its definition is gone from the project: a grey box where it stood, to remove.
@@ -1246,7 +1252,47 @@ export class BenchScene {
     if (any) this.requestRender();
   }
 
-  resetView(): void {
+  /** Everything on the bench in view, between the side panels: what stands on the table too, not only the breadboard. */
+  private frameAll(obstacles: ReadonlyArray<{ x: number; z: number; r: number }>): void {
+    const l = this.layout;
+    const car = l.parts.some((p) => p.kind === 'chassis');
+    const rects = [
+      ...tableThings(l),
+      ...obstacles.map((o) => ({ x: o.x, z: o.z, w: o.r * 2, d: o.r * 2 })),
+      ...(showsBreadboard(l) ? [breadboardFootprint(this.bb)] : []),
+      ...(car ? [{ x: this.carHome().x, z: CHASSIS.z + this.carHome().z, w: 160, d: 215 }] : showsBoard(l) ? [boardFootprint(this.board, boardPlacement(l, this.board))] : []),
+      // Beside the board: motors and a battery on its screw terminals.
+      ...(!car && l.parts.some((p) => p.terminal) ? [{ x: 100, z: BOARD_Z, w: 90, d: 60 }] : []),
+      ...(l.parts.some((p) => p.inTerminal) ? [{ x: -80, z: BOARD_Z - 10, w: 60, d: 60 }] : []),
+    ];
+    const box = new THREE.Box3();
+    for (const r of rects) box.expandByPoint(new THREE.Vector3(r.x - r.w / 2, 0, r.z - r.d / 2)).expandByPoint(new THREE.Vector3(r.x + r.w / 2, car ? 80 : 40, r.z + r.d / 2));
+    const target = box.getCenter(new THREE.Vector3()).setY(10);
+    const corners = [box.min.x, box.max.x].flatMap((x) => [0, box.max.y].flatMap((y) => [box.min.z, box.max.z].map((z) => new THREE.Vector3(x, y, z))));
+    // The part of the picture between the panels, less a margin (0 to 1 from the middle, each way).
+    const w = this.host.clientWidth || 1;
+    const h = this.host.clientHeight || 1;
+    const across = Math.max(0.3, (w - this.insets.left - this.insets.right) / w) * 0.94;
+    const up = Math.max(0.4, (h - 110) / h) * 0.96;
+    const tan = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+    const back = new THREE.Vector3(0, 0.8, 0.6);
+    const forward = back.clone().negate();
+    const upward = new THREE.Vector3(0, 0.6, -0.8);
+    let dist = 260;
+    const fits = () =>
+      corners.every((c) => {
+        const v = c.clone().sub(target).addScaledVector(back, -dist);
+        const depth = v.dot(forward);
+        return depth > 10 && Math.abs(v.x) <= depth * tan * (w / h) * across && Math.abs(v.dot(upward)) <= depth * tan * up;
+      });
+    while (dist < 2300 && !fits()) dist *= 1.04;
+    this.controls.maxDistance = Math.max(this.controls.maxDistance, dist * 1.5);
+    this.camera.position.copy(target).addScaledVector(back, dist);
+    this.controls.target.copy(target);
+  }
+
+  /** Everything in view; `circuit`: the car or circuit close up, without walls and boxes standing far off. */
+  resetView(circuit = false): void {
     // Frames the breadboard and the whole board behind it; with a motor, also the motor in front.
     // A robot car drives far across the table: the view may pull back to follow it and its obstacles.
     this.controls.maxDistance = this.layout.parts.some((p) => p.kind === 'chassis') ? 2400 : 1200;
@@ -1254,20 +1300,10 @@ export class BenchScene {
     // Each thing's corners: its centre and half its size (a kit is as wide as its footprint).
     const half = (w: number, d: number) => Math.max(w, d) / 2;
     const obstacles = [
-      ...(car ? this.obstacleList().map((o) => ({ x: o.x, z: o.z, r: half(OBSTACLE_SIZE[o.kind].w, OBSTACLE_SIZE[o.kind].d) })) : []),
-      ...(this.layout.fixtures ?? []).map((f) => ({ x: f.x, z: f.z, r: half(fixtureFootprint(this.layout, f).w, fixtureFootprint(this.layout, f).d) })),
+      ...(car && !circuit ? this.obstacleList().map((o) => ({ x: o.x, z: o.z, r: half(OBSTACLE_SIZE[o.kind].w, OBSTACLE_SIZE[o.kind].d) })) : []),
     ];
-    if (obstacles.length) {
-      // The robot car (or the breadboard), the obstacles and the kits around it, all in view: the middle of them all, from far enough back.
-      const xs = [car ? 0 : -90, 90, ...obstacles.flatMap((o) => [o.x - o.r, o.x + o.r])];
-      const zs = [car ? CHASSIS.z + 120 : -60, ...obstacles.flatMap((o) => [o.z - o.r, o.z + o.r])];
-      const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
-      const cz = (Math.min(...zs) + Math.max(...zs)) / 2;
-      const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)) + (car ? 300 : 120);
-      const dist = Math.max(car ? 480 : 300, span * 1.45);
-      this.camera.position.set(cx, dist * 0.78, cz + dist * 0.62);
-      this.controls.target.set(cx, 20, cz);
-    } else if (this.layout.parts.some((p) => p.kind === 'chassis')) {
+    if (tableThings(this.layout).length || obstacles.length || (car && showsBreadboard(this.layout))) this.frameAll(obstacles);
+    else if (this.layout.parts.some((p) => p.kind === 'chassis')) {
       // The robot car behind the breadboard, with the board on its deck; the 4WD car is bigger and taller.
       const big = this.layout.parts.some((p) => p.kind === 'chassis' && p.fourWheel);
       this.camera.position.set(0, big ? 500 : 400, big ? 300 : 215);
@@ -3641,7 +3677,9 @@ export class BenchScene {
       }
     }
     // A wire's plug near the pointer (on top of a part's leg too): take that end out, to put it in another hole.
-    const plugEnd = this.mode.kind === 'select' && !this.running && !hit.handle ? this.wireEndAt(e, wireId) : undefined;
+    // Not when a part itself is pressed: an LED with a plug beside or behind it is still picked up by its dome.
+    const onPart = !!hit.partId && !wireId && this.layout.parts.find((p) => p.id === hit.partId)?.kind !== 'chassis';
+    const plugEnd = this.mode.kind === 'select' && !this.running && !hit.handle && !onPart ? this.wireEndAt(e, wireId) : undefined;
     if (this.mode.kind === 'select' && !this.running && (hit.handle || wireId || plugEnd)) {
       // Reshape a wire: drag a handle, or pull a new bend out of the wire itself.
       const id = hit.handle?.wireId ?? plugEnd?.wireId ?? wireId!;

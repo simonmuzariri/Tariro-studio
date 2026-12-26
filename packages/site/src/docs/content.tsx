@@ -147,6 +147,10 @@ export const DOCS: DocPage[] = [
           <li>
             <b>Build from blocks</b> lays the circuit out for you, as on a real bench, from the pins your blocks use.
           </li>
+          <li>
+            Writing C++ or MicroPython instead? The same button is <b>Build from code</b>: it finds the pins and parts your code uses. Write what is on a pin in a comment, such as <code>// pin 7: Motion sensor (PIR)</code>, when the code alone cannot say.
+          </li>
+          <li>Example projects open here with their circuit already built.</li>
           <li>Boards with pins underneath (the Nano, the Pico, the DevKitC) plug into the breadboard across its centre gap, as in real life.</li>
         </ul>
         <h2>Running</h2>

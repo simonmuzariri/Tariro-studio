@@ -46,7 +46,7 @@ function run(name: string, world: Parameters<typeof senses>[0], ms = 600) {
 describe('vision, AI and ML examples drive the hardware', () => {
   it('colour sorter: blue points the servo at the right bin and lights the LED blue', () => {
     const { log, say } = run('cv-colour-sorter', { seen: ['blue'] });
-    expect(log).toContain('9^150');
+    expect(log).toContain('2^150');
     expect(log).toEqual(expect.arrayContaining(['3~0', '10~0', '11~255']));
     expect(say).toBe('Blue: right bin');
   });
@@ -54,21 +54,21 @@ describe('vision, AI and ML examples drive the hardware', () => {
   it('ball tracker: the servo turns towards the ball and the LED shows it is locked on', () => {
     // A ball at x = 80 (right of the middle): 90 − 80 / 4 = 70°.
     const { log } = run('cv-ball-tracker', { seen: ['red ball'], x: 80 });
-    expect(log).toContain('9^70');
+    expect(log).toContain('2^70');
     expect(log).toContain('13=1');
   });
 
   it('marker key: marker 7 opens the door; another marker sounds the buzzer', () => {
     const open = run('cv-marker-door', { seen: ['marker 7'], marker: 7 });
-    expect(open.log).toEqual(expect.arrayContaining(['9^100', '12=1']));
+    expect(open.log).toEqual(expect.arrayContaining(['2^100', '10=1']));
     const wrong = run('cv-marker-door', { marker: 3 });
-    expect(wrong.log).toEqual(expect.arrayContaining(['13=1', '8=1']));
-    expect(wrong.log).not.toContain('9^100');
+    expect(wrong.log).toEqual(expect.arrayContaining(['13=1', '12=1']));
+    expect(wrong.log).not.toContain('2^100');
   });
 
   it('recycling sorter: the model’s class picks the bin', () => {
-    expect(run('ai-recycling-sorter', { ai: 'Paper' }).log).toContain('9^90');
-    expect(run('ai-recycling-sorter', { ai: 'Metal' }).log).toContain('9^150');
+    expect(run('ai-recycling-sorter', { ai: 'Paper' }).log).toContain('2^90');
+    expect(run('ai-recycling-sorter', { ai: 'Metal' }).log).toContain('2^150');
     expect(example('ai-recycling-sorter').ai?.classes.map((c) => c.name)).toEqual(['Plastic', 'Paper', 'Metal', 'Empty']);
   });
 
@@ -81,7 +81,7 @@ describe('vision, AI and ML examples drive the hardware', () => {
   it('noise meter: quiet is green; too loud is red with a beep', () => {
     expect(run('ai-noise-meter', { loudness: 20 }).log).toEqual(expect.arrayContaining(['3~0', '10~255']));
     const loud = run('ai-noise-meter', { loudness: 90 });
-    expect(loud.log).toEqual(expect.arrayContaining(['3~255', '8=1']));
+    expect(loud.log).toEqual(expect.arrayContaining(['3~255', '12=1']));
     expect(loud.say).toBe('Too loud! Shh…');
   });
 

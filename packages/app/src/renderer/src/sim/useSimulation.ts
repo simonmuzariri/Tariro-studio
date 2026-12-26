@@ -50,6 +50,8 @@ interface Options {
   onBlock(blockId: string | null): void;
   /** Set when something else drives the block highlight (live mode). */
   blocked: string | undefined;
+  /** Why this program cannot run in the simulator at all (typed code for a chip that is not emulated). */
+  cannotRun?: string | undefined;
   /**
    * Typed C++ (7h): compile the program and hand over the result, which then runs in the AVR
    * emulator instead of the blocks running in the interpreter.
@@ -80,7 +82,7 @@ const builtinLed = (board: BoardDefinition): Circuit => {
  * The one simulation of the open project. The Simulator tab and the 3D workbench both show it,
  * and the block program drives it through the same interpreter as live mode.
  */
-export function useSimulation({ workspace, board, layout, log, onBlock, blocked, typed, compiled }: Options): Simulation {
+export function useSimulation({ workspace, board, layout, log, onBlock, blocked, cannotRun, typed, compiled }: Options): Simulation {
   // The bench is the circuit once something is on it: parts on the breadboard, or kits (a servo arm, a PCA9685) on the table.
   const fromBench = (layout?.parts.length ?? 0) > 0 || (layout?.fixtures?.length ?? 0) > 0;
   const derived = useMemo(() => deriveCircuit(workspace, board), [workspace, board]);
@@ -129,6 +131,12 @@ export function useSimulation({ workspace, board, layout, log, onBlock, blocked,
 
   const problems = useMemo<SimProblem[]>(() => {
     const out: SimProblem[] = [];
+    // Typed code for a chip that is not emulated: the bench still builds and checks its wiring.
+    if (cannotRun) {
+      out.push({ message: cannotRun, severity: 'error' });
+      for (const p of analysis?.problems ?? []) out.push({ message: p.message, severity: p.severity, ...(p.id ? { partId: p.id } : {}) });
+      return out;
+    }
     // A typed program is checked by the compiler; the blocks are not what runs.
     if (typed) {
       for (const p of analysis?.problems ?? []) out.push({ message: p.message, severity: p.severity, ...(p.id ? { partId: p.id } : {}) });
@@ -152,7 +160,7 @@ export function useSimulation({ workspace, board, layout, log, onBlock, blocked,
       for (const p of checkWiring(pins ?? [], layout, board)) out.push({ ...p, check: true });
     }
     return out;
-  }, [workspace, board, analysis, layout, fromBench, typed, compiled]);
+  }, [workspace, board, analysis, layout, fromBench, cannotRun, typed, compiled]);
 
   useEffect(() => {
     let frame = 0;

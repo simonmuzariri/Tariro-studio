@@ -31,15 +31,15 @@ long tariroColour(uint8_t s2Level, uint8_t s3Level) {
 
 void setup() {
   Serial.begin(9600);
-  pinMode(8, OUTPUT);
-  pinMode(9, OUTPUT);
+  pinMode(13, OUTPUT);
+  pinMode(2, OUTPUT);
   pinMode(10, OUTPUT);
   pinMode(11, OUTPUT);
   pinMode(12, INPUT);
   servo_3.attach(3);
 
-  digitalWrite(8, HIGH);
-  digitalWrite(9, LOW);
+  digitalWrite(13, HIGH);
+  digitalWrite(2, LOW);
 }
 
 void loop() {

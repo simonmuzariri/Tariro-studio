@@ -7,8 +7,9 @@
  * The Stage examples drive the board over the live link (USB or Bluetooth); the machine learning
  * ones are uploaded and run on the board with no computer.
  *
- * Wiring used throughout (all changeable in the blocks): servo signal on pin 9, an RGB LED on
- * pins 3 (red), 10 (green) and 11 (blue), LEDs on pins 12 and 13, a buzzer on pin 8.
+ * Wiring used throughout (all changeable in the blocks): servo signal on pin 2, an RGB LED on
+ * pins 3 (red), 10 (green) and 11 (blue), LEDs on pins 10 and 13, a buzzer on pin 12: pins that both
+ * the Tariro board and an Arduino Uno have on their headers.
  */
 import { defaultStage, newImageModel, type BlockJson, type DataModel, type ImageModel, type Stage } from '@tariro-studio/core';
 import type { ExampleProject } from './examples.js';
@@ -27,10 +28,10 @@ function seq(...bs: S[]): S {
 const say = (text: string) => blk('cs_say', { inputs: { TEXT: txt(text) } });
 const sayValue = (value: S) => blk('cs_say', { inputs: { TEXT: { ...txt(''), block: value } } });
 const pause = (s: number) => blk('cs_wait', { inputs: { SECS: num(s) } });
-const servo = (angle: number | S) => blk('act_servo', { fields: { PIN: '9' }, inputs: { ANGLE: typeof angle === 'number' ? num(angle) : { ...num(90), block: angle } } });
+const servo = (angle: number | S) => blk('act_servo', { fields: { PIN: '2' }, inputs: { ANGLE: typeof angle === 'number' ? num(angle) : { ...num(90), block: angle } } });
 const rgb = (r: number, g: number, b: number) => blk('act_rgb_led', { fields: { R: '3', G: '10', B: '11' }, inputs: { RV: num(r), GV: num(g), BV: num(b) } });
 const led = (pin: string, on: boolean) => blk('basic_led', { fields: { PIN: pin, STATE: on ? 'ON' : 'OFF' } });
-const buzzer = (on: boolean) => blk('basic_buzzer', { fields: { PIN: '8', STATE: on ? 'ON' : 'OFF' } });
+const buzzer = (on: boolean) => blk('basic_buzzer', { fields: { PIN: '12', STATE: on ? 'ON' : 'OFF' } });
 const numBlock = (x: number) => blk('math_number', { fields: { NUM: x } });
 const compare = (op: string, a: S, b: S) => blk('logic_compare', { fields: { OP: op }, inputs: { A: { block: a }, B: { block: b } } });
 const and = (a: S, b: S) => blk('logic_operation', { fields: { OP: 'AND' }, inputs: { A: { block: a }, B: { block: b } } });
@@ -104,7 +105,7 @@ const markerDoor = stageProgram(
   [
     choose(
       [
-        [seen('marker 7'), [servo(100), led('12', true), led('13', false), say('Welcome! The door is open'), pause(3), servo(0), led('12', false), say('Door closed')]],
+        [seen('marker 7'), [servo(100), led('10', true), led('13', false), say('Welcome! The door is open'), pause(3), servo(0), led('10', false), say('Door closed')]],
         [compare('GT', blk('cv_marker_number'), numBlock(-1)), [led('13', true), buzzer(true), say('Wrong key'), pause(0.4), buzzer(false), pause(1), led('13', false)]],
       ],
       [say('Show your key: marker 7')],
@@ -131,8 +132,8 @@ const recycling = stageProgram(
   [
     choose(
       [
-        [aiSees('Plastic'), [servo(30), rgb(255, 170, 0), say('Plastic')]],
-        [aiSees('Paper'), [servo(90), rgb(0, 80, 255), say('Paper')]],
+        [aiSees('Plastic'), [servo(30), rgb(255, 255, 0), say('Plastic')]],
+        [aiSees('Paper'), [servo(90), rgb(0, 0, 255), say('Paper')]],
         [aiSees('Metal'), [servo(150), rgb(255, 255, 255), say('Metal')]],
       ],
       [rgb(0, 0, 0), say('Put something on the tray')],
@@ -176,7 +177,7 @@ const wait = (ms: number) => block('tariro_wait_ms', { inputs: { MS: n(ms) } });
 const ifElse = (cond: BlockJson, then: BlockJson[], otherwise: BlockJson[]) =>
   block('controls_if', { extraState: { hasElse: true }, inputs: { IF0: cond }, do: { DO0: then, ELSE: otherwise } });
 const boardRgb = (r: number, g: number, b: number) => block('act_rgb_led', { fields: { R: '3', G: '10', B: '11' }, inputs: { RV: n(r), GV: n(g), BV: n(b) } });
-const boardBuzzer = (on: boolean) => block('basic_buzzer', { fields: { PIN: '8', STATE: on ? 'ON' : 'OFF' } });
+const boardBuzzer = (on: boolean) => block('basic_buzzer', { fields: { PIN: '12', STATE: on ? 'ON' : 'OFF' } });
 
 /** Night light that learns: from the light sensor, the brightness the learner likes (a straight-line model). */
 const nightModel: DataModel = { id: 'model-1', name: 'Brightness', kind: 'predict', inputs: [{ name: 'room light', pin: 'A0' }], degree: 1, rows: [] };
@@ -224,28 +225,29 @@ export const VISION_EXAMPLES: ExampleProject[] = [
   stageExample({
     name: 'cv-colour-sorter',
     title: 'OpenCV colour sorter',
-    description: `OpenCV finds red, green or blue things in the camera picture. A servo on pin 9 points a chute at the bin for that colour and an RGB LED (pins 3, 10, 11) shows it. No training needed.${LIVE}`,
+    description: `OpenCV finds red, green or blue things in the camera picture. A servo on pin 2 points a chute at the bin for that colour and an RGB LED (pins 3, 10, 11) shows it. No training needed.${LIVE}`,
     kit: 'Robotics',
     stage: colourSorter,
   }),
   stageExample({
     name: 'cv-ball-tracker',
     title: 'OpenCV tracker: a servo follows the ball',
-    description: `OpenCV finds a red ball and the servo on pin 9 turns to keep it in the middle of the picture, like a camera that follows a player or a turret. The LED on pin 13 lights while the ball is locked on.${LIVE}`,
+    description: `OpenCV finds a red ball and the servo on pin 2 turns to keep it in the middle of the picture, like a camera that follows a player or a turret. The LED on pin 13 lights while the ball is locked on.${LIVE}`,
     kit: 'Robotics',
     stage: tracker,
   }),
   stageExample({
     name: 'cv-marker-door',
     title: 'OpenCV marker key: open the door',
-    description: `Print ArUco marker 7 (Tariro Vision → Markers) as the key. Shown to the camera, the servo on pin 9 opens the door and the green LED (pin 12) lights; any other marker is the wrong key: red LED (pin 13) and the buzzer (pin 8).${LIVE}`,
+    description: `Print ArUco marker 7 (Tariro Vision → Markers) as the key. Shown to the camera, the servo on pin 2 opens the door and the green LED (pin 10) lights; any other marker is the wrong key: red LED (pin 13) and the buzzer (pin 12).${LIVE}`,
     kit: 'IoT',
+    bench: { ledColours: { '10': 'green', '13': 'red' } },
     stage: markerDoor,
   }),
   stageExample({
     name: 'ai-recycling-sorter',
     title: 'AI recycling sorter (TensorFlow)',
-    description: `Teach the image model "Plastic", "Paper", "Metal" and "Empty" with pictures of real rubbish on your tray (Teach AI). The servo on pin 9 tips each piece towards its bin and the RGB LED shows the kind.${LIVE}`,
+    description: `Teach the image model "Plastic", "Paper", "Metal" and "Empty" with pictures of real rubbish on your tray (Teach AI). The servo on pin 2 tips each piece towards its bin and the RGB LED shows the kind.${LIVE}`,
     kit: 'Robotics',
     stage: recycling,
     ai: recyclingModel,
@@ -260,7 +262,7 @@ export const VISION_EXAMPLES: ExampleProject[] = [
   stageExample({
     name: 'ai-noise-meter',
     title: 'AI noise meter for the classroom',
-    description: `The computer's microphone measures how loud the room is. The RGB LED (pins 3, 10, 11) is green when it is quiet, orange when it gets loud, and red with a beep from the buzzer (pin 8) when it is too loud.${LIVE}`,
+    description: `The computer's microphone measures how loud the room is. The RGB LED (pins 3, 10, 11) is green when it is quiet, orange when it gets loud, and red with a beep from the buzzer (pin 12) when it is too loud.${LIVE}`,
     kit: 'IoT',
     stage: noiseMeter,
   }),
@@ -279,7 +281,7 @@ export const VISION_EXAMPLES: ExampleProject[] = [
     name: 'ml-weather-alarm',
     title: 'Machine learning weather alarm',
     description:
-      'A rain sensor on A0 and a light sensor on A1. In Machine learning, record what "sunny", "cloudy" and "raining" read like outside and train; the board shows the weather on the RGB LED (pins 3, 10, 11) and beeps (pin 8) when it rains.',
+      'A rain sensor on A0 and a light sensor on A1. In Machine learning, record what "sunny", "cloudy" and "raining" read like outside and train; the board shows the weather on the RGB LED (pins 3, 10, 11) and beeps (pin 12) when it rains.',
     kit: 'IoT',
     boards: ['tariro', 'arduino-uno'],
     extensions: ['ml'],

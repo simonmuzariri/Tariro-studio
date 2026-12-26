@@ -2735,7 +2735,48 @@ export const CATALOGUE: CatalogueEntry[] = [
    74.6,
    49.4
   ],
-  "pins": [],
+  "pins": [
+   {
+    "id": "BLACK",
+    "name": "BLACK",
+    "role": "signal",
+    "position": [
+     -2.4,
+     7.1,
+     -24.7
+    ]
+   },
+   {
+    "id": "GREEN",
+    "name": "GREEN",
+    "role": "signal",
+    "position": [
+     -0.8,
+     7.1,
+     -24.7
+    ]
+   },
+   {
+    "id": "RED",
+    "name": "RED",
+    "role": "signal",
+    "position": [
+     0.8,
+     7.1,
+     -24.7
+    ]
+   },
+   {
+    "id": "BLUE",
+    "name": "BLUE",
+    "role": "signal",
+    "position": [
+     2.4,
+     7.1,
+     -24.7
+    ]
+   }
+  ],
   "behaviour": {
    "model": "none"
   }
@@ -4159,7 +4200,58 @@ export const CATALOGUE: CatalogueEntry[] = [
    30,
    38.8
   ],
-  "pins": [],
+  "pins": [
+   {
+    "id": "BLUE",
+    "name": "BLUE",
+    "role": "signal",
+    "position": [
+     -3,
+     5.6,
+     19.4
+    ]
+   },
+   {
+    "id": "PINK",
+    "name": "PINK",
+    "role": "signal",
+    "position": [
+     -1.5,
+     5.6,
+     19.4
+    ]
+   },
+   {
+    "id": "YELLOW",
+    "name": "YELLOW",
+    "role": "signal",
+    "position": [
+     0,
+     5.6,
+     19.4
+    ]
+   },
+   {
+    "id": "ORANGE",
+    "name": "ORANGE",
+    "role": "signal",
+    "position": [
+     1.5,
+     5.6,
+     19.4
+    ]
+   },
+   {
+    "id": "RED",
+    "name": "RED",
+    "role": "signal",
+    "position": [
+     3,
+     5.6,
+     19.4
+    ]
+   }
+  ],
   "behaviour": {
    "model": "none"
   }

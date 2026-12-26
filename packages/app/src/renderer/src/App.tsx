@@ -19,7 +19,7 @@ import {
   parseHex,
   wiringGuide,
   runsOnAvrSim,
-  type GeneratedProgram, type CustomPart, DEFAULT_BOARD_ID, layoutFromCircuit } from '@tariro-studio/core';
+  type GeneratedProgram, type CustomPart, DEFAULT_BOARD_ID } from '@tariro-studio/core';
 import { BlockWorkspace, type BlockWorkspaceHandle } from './blockly/BlockWorkspace';
 import { CodePane } from './code/CodePane';
 import { BuildBar } from './hardware/BuildBar';
@@ -30,7 +30,7 @@ import { SerialMonitor } from './hardware/SerialMonitor';
 import { useSerial, useToolchain } from './hardware/useHardware';
 import { useLive } from './hardware/useLive';
 import { registry } from './registry';
-import { deriveCircuit, mlContext } from '@tariro-studio/extensions';
+import { buildFromProgram, mlContext, needsFromBlocks, pinNotes, type BenchSource } from '@tariro-studio/extensions';
 import logo from './assets/logo.png';
 import pcbIcon from './assets/pcb/pcb-designer.png';
 import { SimulatorPane } from './sim/SimulatorPane';
@@ -78,7 +78,7 @@ import { onMobilePlatform, usePhoneLayout } from './ui/phone';
 import { ExtensionLibrary } from './project/ExtensionLibrary';
 import { OnlineButton } from './online/OnlinePanel';
 import { lesson } from './online/lesson';
-import { linkClassCode } from './online/api';
+import { linkClassCode, online, takeArrived } from './online/api';
 
 // Tariro Online's screens load only when the web app is served by a Tariro server and they are opened.
 const OnlinePanel = lazy(() => import('./online/OnlinePanel').then((m) => ({ default: m.OnlinePanel })));
@@ -209,6 +209,13 @@ export function App() {
   /** Tariro Online: its panel (opened by a class link too), and the code agent beside the editor. */
   const liveRole = useSyncExternalStore(lesson.subscribe, () => lesson.get().role);
   const [onlineOpen, setOnlineOpen] = useState(() => !!linkClassCode);
+  // Just signed in (or sent here from the site's account page): their home page first, once.
+  useEffect(() => {
+    const look = () => void (online.get().me && takeArrived() && setOnlineOpen(true));
+    queueMicrotask(look);
+    const stop = online.subscribe(look);
+    return () => void stop();
+  }, []);
   const [agentOpen, setAgentOpen] = useState(false);
   const [reportNote, setReportNote] = useState<{ message: string; ok: boolean } | null>(null);
   /** "Why isn't it working?" (8d), when open. */
@@ -227,7 +234,7 @@ export function App() {
     });
   }, []);
   const codeMode = project.mode === 'code';
-  const centre: 'blocks' | 'bench' | 'python' | 'creative' | 'drone' = mode === 'stage' ? 'creative' : mode === 'python' ? 'python' : mode === 'drone' ? 'drone' : bench && (!codeMode || (project.language !== 'micropython' && runsOnAvrSim(getBoard(project.board).fqbn))) ? 'bench' : 'blocks';
+  const centre: 'blocks' | 'bench' | 'python' | 'creative' | 'drone' = mode === 'stage' ? 'creative' : mode === 'python' ? 'python' : mode === 'drone' ? 'drone' : bench ? 'bench' : 'blocks';
   /** Modes that fill the editor themselves (no code panel beside them). */
   const fullWidth = centre === 'python' || centre === 'creative' || centre === 'drone';
   /** The phone layout, and its bar along the bottom (Blocks, Code, Upload, Run) when this screen has it. */
@@ -252,6 +259,7 @@ export function App() {
   // Blocks on these boards can fall back to the compiled program in the simulator (7g).
   const compiledOption = useMemo(() => (!codeMode && runsOnAvrSim(board.fqbn) ? { firmware: () => firmwareRef.current() } : undefined), [codeMode, board.fqbn]);
   const simulation = useSimulation({
+    cannotRun: codeMode && !typedSim ? `Typed ${project.language === 'micropython' ? 'MicroPython' : 'code'} for ${board.name} cannot run in the simulator. Build the circuit here, then upload the program to a real board; or choose an Uno-type board and Arduino C++ to run it on the bench.` : undefined,
     typed: typedOption,
     compiled: compiledOption,
     workspace,
@@ -282,6 +290,17 @@ export function App() {
   const program: GeneratedProgram = useMemo(
     () => (language === 'micropython' ? generateMicroPython : generateArduino)(workspace, board, registry, { serialBaud: project.serial.baud, ...(dataModels ? { dataModels } : {}) }),
     [language, workspace, board, project.serial.baud, dataModels],
+  );
+
+  /** What the bench builds the circuit from: the blocks (and the Stage's), or the typed code. */
+  const benchSource = useMemo<BenchSource>(
+    () => ({
+      workspace,
+      stage: project.stage,
+      dataModels,
+      ...(codeMode ? { code: { text: project.code ?? '', language: project.language === 'micropython' ? ('micropython' as const) : ('arduino' as const) } } : {}),
+    }),
+    [workspace, project.stage, dataModels, codeMode, project.code, project.language],
   );
 
   const chooseStart = (card: StartCard) => {
@@ -542,7 +561,7 @@ export function App() {
   const errorCount = problems.filter((p) => p.severity === 'error').length;
   const isMac = info?.platform === 'darwin';
   // The workbench gets the room: the code column narrows while it is open.
-  const codeWidth = Math.max(300, Math.min(rightW, win.w - 420, centre === 'bench' ? 340 : Infinity));
+  const codeWidth = Math.max(300, Math.min(rightW, win.w - 420, centre === 'bench' ? (codeMode ? 400 : 340) : Infinity));
   const panelHeight = Math.max(120, Math.min(dockH, win.h - 320));
 
   return (
@@ -599,9 +618,12 @@ export function App() {
           onOpen={proj.actions.open}
           onOpenRecent={proj.actions.openPath}
           onExample={(ex) => {
-            proj.actions.openExample(ex);
-            setEnv('blocks'); // examples are block projects
-            if (ex.opensIn) setMode(ex.opensIn);
+            proj.actions.openExample(ex, () => {
+              setEnv('blocks'); // examples are block projects
+              // On the workbench, where its circuit is; the ones that use the Stage open there (their circuit is on the bench too).
+              setBench(!ex.opensIn);
+              setMode(ex.opensIn ?? 'upload');
+            });
           }}
           onSave={proj.actions.save}
           onSaveAs={proj.actions.saveAs}
@@ -650,7 +672,7 @@ export function App() {
             <ChevronDown className="icon sm chev" aria-hidden="true" />
           </label>
         )}
-        {mode === 'upload' && (!codeMode || typedSim) && (
+        {mode === 'upload' && (
           <button type="button" className={`btn plain bench-toggle${bench ? ' on' : ''}`} aria-pressed={bench} onClick={() => setBench((v) => !v)} data-tip="Build and test the circuit on a 3D breadboard" data-testid="bench-toggle">
             <Box className="icon" aria-hidden="true" />
             Workbench
@@ -759,7 +781,7 @@ export function App() {
           </button>
         </div>
       )}
-      <main className={`editor${codeMode ? ' code-mode' : ''}${fullWidth ? ' python-mode' : ''}`} data-pane={fullWidth ? 'main' : codeMode && centre !== 'bench' ? 'side' : phonePane} style={{ '--right-w': `${codeWidth}px` } as CSSProperties}>
+      <main className={`editor${codeMode && centre !== 'bench' ? ' code-mode' : ''}${fullWidth ? ' python-mode' : ''}`} data-pane={fullWidth ? 'main' : codeMode && centre !== 'bench' ? 'side' : phonePane} style={{ '--right-w': `${codeWidth}px` } as CSSProperties}>
         {centre === 'creative' && (
           <Suspense fallback={<div className="bench-loading">Loading Creative Studio…</div>}>
             <CreativeStudio
@@ -799,13 +821,14 @@ export function App() {
             />
           </Suspense>
         )}
-        {(!codeMode || typedSim) && centre === 'bench' && (
+        {centre === 'bench' && (
           <Suspense fallback={<div className="bench-loading">Loading the workbench…</div>}>
             <Workbench
               board={board}
               boards={BOARDS}
               onBoard={setBoardId}
-              workspace={workspace}
+              source={benchSource}
+              projectKey={proj.key}
               theme={theme}
               layout={project.circuit}
               onChange={proj.setCircuit}
@@ -834,7 +857,7 @@ export function App() {
             }}
           />
         )}
-        {!codeMode && !fullWidth && <Splitter direction="col" size={codeWidth} min={320} max={win.w - 420} onResize={setRightW} label="Resize the code panel" />}
+        {(!codeMode || centre === 'bench') && !fullWidth && <Splitter direction="col" size={codeWidth} min={320} max={win.w - 420} onResize={setRightW} label="Resize the code panel" />}
         <div className={`code-column ${dockCollapsed ? 'dock-collapsed' : ''}`} hidden={fullWidth} style={{ '--dock-h': `${panelHeight}px` } as CSSProperties}>
           <CodePane
             key={codeMode ? `code-${proj.key}` : 'blocks'}
@@ -859,11 +882,11 @@ export function App() {
               guide={guide}
               projectName={project.name}
               onOpenBench={() => {
-                // An empty bench: build the circuit the blocks need on it first, wired as they say,
+                // An empty bench: build the circuit the program needs on it first, wired as it says,
                 // so the learner starts from the real thing (and can pull any wire out).
                 const now = project.circuit;
                 if (!now || (now.parts.length === 0 && !now.fixtures?.length)) {
-                  const { layout } = layoutFromCircuit(deriveCircuit(workspace, board).circuit, board);
+                  const { layout } = buildFromProgram(benchSource, board);
                   if (layout.parts.length || layout.fixtures?.length) proj.setCircuit(layout);
                 }
                 setMode('upload');
@@ -1111,7 +1134,21 @@ export function App() {
       )}
       {(onlineOpen || agentOpen) && (
         <Suspense fallback={null}>
-          {onlineOpen && <OnlinePanel project={project} onOpen={(p) => (proj.actions.openProject(p), setOnlineOpen(false))} onClose={() => setOnlineOpen(false)} />}
+          {onlineOpen && <OnlinePanel project={project} onOpen={(p) => {
+            setShowStart(false);
+            setHomeOpen(false);
+            proj.actions.openProject(p);
+            setOnlineOpen(false);
+          }} onClose={() => setOnlineOpen(false)} onNew={() => {
+            setOnlineOpen(false);
+            chooseStart('blocks');
+            if (!codeMode) proj.actions.newProject();
+          }} onLesson={(id) => {
+            setOnlineOpen(false);
+            // Lessons are done in blocks, in the editor.
+            chooseStart('blocks');
+            learning.open(id);
+          }} />}
           {agentOpen && (
             <AgentPanel
               project={project}
@@ -1238,10 +1275,11 @@ export function App() {
             setAskConvert(false);
             setSelected(null);
             // The generated header tells learners to edit the blocks; that no longer applies.
+            // Nor would the code alone say what is on a pin it only reads: the header lists it, and "Build from code" reads it.
+            const notes = pinNotes(needsFromBlocks(workspace, board, benchSource));
+            const head = (line: string) => ['Converted from blocks. This code is now edited by hand.', ...(notes.length ? ['What is on each pin ("Build from code" on the workbench reads this too):', ...notes.map((n) => `  ${n}`)] : [])].map((l) => `${line}${l}`).join('\n');
             proj.convertToCode(
-              program.code
-                .replace(/^ \* Edit the blocks:.*$/m, ' * Converted from blocks. This code is now edited by hand.')
-                .replace(/^# Edit the blocks:.*$/m, '# Converted from blocks. This code is now edited by hand.'),
+              program.code.replace(/^ \* Edit the blocks:.*$/m, () => head(' * ')).replace(/^# Edit the blocks:.*$/m, () => head('# ')),
               program.extensions,
             );
           }}

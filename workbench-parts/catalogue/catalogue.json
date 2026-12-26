@@ -228,7 +228,8 @@
    "motor",
    "28byj"
   ],
-  "description": "28BYJ-48 5 V geared stepper (plugs into the ULN2003 board)"
+  "description": "28BYJ-48 5 V geared stepper (plugs into the ULN2003 board)",
+  "leads": true
  },
  "uln2003-driver.glb": {
   "key": "uln2003",
@@ -272,7 +273,8 @@
    "motor",
    "nema"
   ],
-  "description": "NEMA 17 stepper motor"
+  "description": "NEMA 17 stepper motor",
+  "leads": true
  },
  "a4988-stepstick.glb": {
   "key": "a4988",

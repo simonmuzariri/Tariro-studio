@@ -283,9 +283,9 @@ export function useProject(appVersion: string, thumbnailArea: () => ThumbnailAre
       }, 'starting a new project'),
     open: () => guard(() => void window.studio.project.openDialog().then(openResult), 'opening another project'),
     openPath: (path: string) => guard(() => void window.studio.project.open(path).then(openResult), 'opening another project'),
-    openExample: (ex: ExampleProject) =>
+    openExample: (ex: ExampleProject, opened?: () => void) =>
       guard(
-        () =>
+        () => {
           load(
             {
               ...newProject({
@@ -301,7 +301,9 @@ export function useProject(appVersion: string, thumbnailArea: () => ThumbnailAre
               ...(ex.layout ? { circuit: structuredClone(ex.layout) } : {}),
             },
             null,
-          ),
+          );
+          opened?.();
+        },
         'opening the example',
       ),
     /** Open a project from elsewhere (Tariro Online, a live class): asks first if there is unsaved work. */

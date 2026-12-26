@@ -66,6 +66,7 @@ import {
   carMissing,
   carMotorOn,
   carMotorSlots,
+  carMotorsFor,
   carPartNeeds,
   carSideOf,
   carSteps,
@@ -136,7 +137,6 @@ import {
   firstFreeSpot,
   formatOhms,
   freeHoleInStrip,
-  layoutFromCircuit,
   legHoles,
   PART_KINDS,
   pinLabel,
@@ -146,9 +146,8 @@ import {
   type CircuitLayout,
   type PlaceableKind,
   type PlacedPart,
-  type WorkspaceJson,
 } from '@tariro-studio/core';
-import { deriveCircuit } from '@tariro-studio/extensions';
+import { buildFromProgram, type BenchSource } from '@tariro-studio/extensions';
 import type { Simulation } from '../sim/useSimulation';
 import type { ThemeName } from '../ui/theme';
 import { BenchScene, BOARD_ID, BREADBOARD_ID, type BenchMode, type BenchQuality, type Probe, type ViewPreset, obstaclesOf } from './scene';
@@ -169,7 +168,10 @@ interface Props {
   /** Boards the learner can put on the bench (choosing one changes the project's board). */
   boards: readonly BoardDefinition[];
   onBoard(id: string): void;
-  workspace: WorkspaceJson;
+  /** The project's program (its blocks, or its typed code): what the circuit is built from. */
+  source: BenchSource;
+  /** Changes when another project is opened: the view then frames that project's circuit. */
+  projectKey: number;
   theme: ThemeName;
   layout: CircuitLayout | undefined;
   onChange(layout: CircuitLayout): void;
@@ -335,6 +337,8 @@ const VIEWS: Array<[ViewPreset, string, string]> = [
 ];
 const PALETTE_W = 272;
 const PROPS_W = 240;
+/** The column of view buttons beside it. */
+const VIEW_W = 68;
 const OHMS = [100, 220, 330, 470, 1000, 2200, 4700, 10_000, 47_000, 100_000];
 const POT_OHMS = [1000, 10_000, 100_000];
 const COLOURS = ['red', 'yellow', 'green', 'blue', 'white'] as const;
@@ -399,7 +403,7 @@ function nodeName(board: BoardDefinition, node: string | undefined, links = 0): 
  * Parts are added from the palette at the first free place and dragged to move; wires are drawn
  * by clicking two connection points, or added from the properties panel with a pin picker.
  */
-export default function Workbench({ board, boards, onBoard, workspace, theme, layout: stored, onChange, simulation: sim, blocked, insert, onInserted }: Props) {
+export default function Workbench({ board, boards, onBoard, source, projectKey, theme, layout: stored, onChange, simulation: sim, blocked, insert, onInserted }: Props) {
   const layout = useMemo(() => stored ?? emptyLayout(), [stored]);
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<BenchScene | null>(null);
@@ -713,11 +717,22 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
   // The bench centres in the room the open panels leave (the instruments take the properties panel's place; a phone's sheet sits below).
   useEffect(() => {
     const narrow = narrowBench();
-    scene.current?.setInsets(partsOpen && !narrow ? PALETTE_W + 16 : 8, instrumentsOpen || narrow ? 8 : propsOpen ? PROPS_W + 16 : 8);
+    scene.current?.setInsets(partsOpen && !narrow ? PALETTE_W + 16 : 8, narrow ? 8 : VIEW_W + (!instrumentsOpen && propsOpen ? PROPS_W + 16 : 8));
   }, [instrumentsOpen, partsOpen, propsOpen, narrowBench]);
   useEffect(() => scene.current?.setTheme(theme), [theme]);
   useEffect(() => scene.current?.setBoard(board), [board]);
   useEffect(() => scene.current?.setLayout(layout), [layout]);
+  // Another project opened while the bench is up (an example, a file): all of its circuit in view, and nothing left over from the one before.
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      setNotice(null);
+      setSelected(null);
+      setMode({ kind: 'select' });
+      scene.current?.resetCar();
+      scene.current?.resetView(true);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [projectKey]);
   useEffect(() => scene.current?.setSelection(selected), [selected, layout]);
   // Placing a probe takes over the bench until the point is chosen.
   useEffect(() => scene.current?.setMode(probeSlot ? { kind: 'probe' } : mode), [mode, probeSlot]);
@@ -800,7 +815,8 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
     if (boardShown && boardInUse(layout)) return setNotice('Take the wires and motors off the board first, then put it away.');
     const car = layout.parts.some((p) => p.kind === 'chassis');
     // Put on the robot car, the board gets the car's two motors on its terminals (left = Motor A, right = Motor B).
-    const motors = !boardShown && car ? motorTerminals(board).filter((m) => !layout.parts.some((p) => p.terminal === m)).map((terminal) => ({ id: newId('dc-motor'), kind: 'dc-motor' as const, row: 0, col: 1, rotation: 0 as const, terminal })) : [];
+    const motors = boardShown ? [] : carMotorsFor(layout, motorTerminals(board)).map((m) => ({ ...m, id: newId('dc-motor') }));
+    const wired = motors.map((m) => `the ${m.terminal === 'A' ? 'left' : 'right'} motor is wired to Motor ${m.terminal} (pins ${driverPins(m.terminal!)})`);
     // A Nano, Pico or DevKitC put on the bench goes into the breadboard (when there is one), as it would on a real bench.
     const col = !boardShown && !car && breadboardShown ? freeBoardColumn(layout, board) : undefined;
     const { boardInBreadboard: _in, ...unplugged } = layout;
@@ -811,7 +827,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
       boardShown
         ? `${boardName} put away.`
         : car && motors.length
-          ? `${boardName} on the robot car: the left motor is wired to Motor A (pins ${driverPins('A')}) and the right one to Motor B (pins ${driverPins('B')}).`
+          ? `${boardName} on the robot car: ${wired.join(' and ')}.`
           : `${boardName} on the bench${car ? ', on the robot car' : ''}. Change it with Board in the toolbar.`,
     );
   };
@@ -825,7 +841,9 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
     void _plugged;
     // A Nano, Pico or DevKitC goes into the breadboard (where there is room), as on a real bench; another board onto the table.
     const col = next && breadboardShown && !layout.parts.some((p) => p.kind === 'chassis') ? freeBoardColumn(rest, next) : undefined;
-    update({ ...rest, board: true, ...(col !== undefined ? { boardInBreadboard: { col } } : {}) }, next);
+    // A car built by hand gets its fitted motors' wires in the new board's motor terminals, when it has them.
+    const motors = next && carPart?.fitted ? carMotorsFor(rest, motorTerminals(next)).map((m) => ({ ...m, id: newId('dc-motor') })) : [];
+    update({ ...rest, board: true, parts: [...rest.parts, ...motors], ...(col !== undefined ? { boardInBreadboard: { col } } : {}) }, next);
     setSelected(BOARD_ID);
     setNotice(`${next?.name.replace(/\s*\(.*\)$/, '') ?? 'Board'} on the bench. Your program is now for this board; wires to pins it does not have are shown as problems.`);
   };
@@ -1349,17 +1367,26 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
     update({ ...layout, wires: [...layout.wires, { id: newId('wire'), from, to: pin, colour: pin === 'pin:GND' ? WIRE_COLOURS[1] : pin === 'pin:5V' ? WIRE_COLOURS[0] : wireColour }] });
     setNotice(`Wire added from ${from.slice(3)} to ${pin === 'pin:GND' || pin === 'pin:5V' ? pin.slice(4) : `pin ${pin.slice(4)}`}.`);
   };
+  /** The circuit the program needs, laid out and wired: from its blocks, or read out of the typed code. */
+  const from = source.code ? 'code' : 'blocks';
   const buildFromBlocks = () => {
-    const { layout: built, skipped } = layoutFromCircuit(deriveCircuit(workspace, board).circuit, board);
-    const kits = built.fixtures ?? [];
-    if (built.parts.length === 0 && kits.length === 0) return setNotice('Your blocks do not use any part the workbench has yet (LEDs, buttons, switches, potentiometers, buzzers, servos).');
+    const { layout: made, skipped } = buildFromProgram(source, board);
+    const kits = made.fixtures ?? [];
+    const not = skipped.length ? ` Not on the workbench: ${skipped.join('; ')}.` : '';
+    if (made.parts.length === 0 && kits.length === 0)
+      return setNotice(
+        (from === 'code'
+          ? 'No parts found in your code. It looks for pins in calls such as pinMode(13, OUTPUT), digitalRead, analogRead, tone and servo.attach.'
+          : 'Your blocks do not use a part yet. Add one that does, such as an LED, a button or a sensor block, then build again.') + not,
+      );
+    // The room, the notes and Safety mode are the learner's, not the circuit's.
+    const { notes, room, safety } = live.current.layout;
+    const built: CircuitLayout = { ...made, ...(notes ? { notes } : {}), ...(room ? { room } : {}), ...(safety !== undefined ? { safety } : {}) };
     update(built);
     setSelected(null);
-    requestAnimationFrame(() => scene.current?.resetView());
-    const kitNames = kits.map((f) => (f.kind === 'pca9685' ? 'the PCA9685' : `a ${KIT_NAMES[f.kind].charAt(0).toLowerCase()}${KIT_NAMES[f.kind].slice(1)}`));
-    setNotice(
-      `Built ${[built.parts.length ? `${built.parts.length} parts` : '', kitNames.length ? kitNames.join(', ') : ''].filter(Boolean).join(' and ')} and ${built.wires.length} wires from your blocks, wired as your blocks say.${skipped.length ? ` Not on the workbench yet: ${skipped.join(', ')}.` : ''}`,
-    );
+    requestAnimationFrame(() => scene.current?.resetView(true));
+    const n = built.parts.length + kits.length;
+    setNotice(`Built from your ${from}: ${n} ${n === 1 ? 'part' : 'parts'} and ${built.wires.length} ${built.wires.length === 1 ? 'wire' : 'wires'}, on the pins your ${from === 'code' ? 'code uses' : 'blocks use'}.${not}`);
   };
 
   // Keyboard: Delete removes, R turns, W wires, Escape cancels.
@@ -1717,7 +1744,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
             Stop
           </button>
         ) : (
-          <button type="button" className="btn small primary bench-run" onClick={() => void sim.start()} disabled={!sim.canRun} data-tip={blocked ?? sim.problems.find((p) => p.severity === 'error' && !p.check)?.message ?? 'Run the blocks on this circuit'} data-testid="bench-run">
+          <button type="button" className="btn small primary bench-run" onClick={() => void sim.start()} disabled={!sim.canRun} data-tip={blocked ?? sim.problems.find((p) => p.severity === 'error' && !p.check)?.message ?? `Run the ${from} on this circuit`} data-testid="bench-run">
             <Play className="icon sm" fill="currentColor" />
             Run
           </button>
@@ -1730,9 +1757,9 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
           <Redo2 className="icon sm" />
         </button>
         <span className="tb-sep" />
-        <button type="button" className="btn small ghost" onClick={buildFromBlocks} disabled={sim.running} data-tip="Lay out the parts your blocks use, with their wires" data-testid="bench-build">
+        <button type="button" className="btn small ghost" onClick={buildFromBlocks} disabled={sim.running} data-tip={`Lay out the parts your ${from} ${from === 'code' ? 'uses' : 'use'}, with their wires`} data-testid="bench-build">
           <Wand2 className="icon sm" />
-          <span className="bench-top-label">Build from blocks</span>
+          <span className="bench-top-label">Build from {from}</span>
         </button>
         <select
           className="bench-quality"
@@ -2469,11 +2496,11 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
         ) : (
           <>
             <h3>On the bench</h3>
-            {layout.parts.length === 0 ? (
+            {layout.parts.length === 0 && fixtures.length > 0 ? null : layout.parts.length === 0 ? (
               <p className="bench-muted" data-testid="bench-empty">
                 {boardShown || breadboardShown
-                  ? 'Add parts from the left, or press “Build from blocks”. Drag to move, and draw wires with the Wire tool.'
-                  : 'The bench is empty. Choose a board and a breadboard in the parts list, add a robot car or a kit, or press Build from blocks.'}
+                  ? `Add parts from the left, or press “Build from ${from}”. Drag to move, and draw wires with the Wire tool.`
+                  : `The bench is empty. Choose a board and a breadboard in the parts list, add a robot car or a kit, or press “Build from ${from}”.`}
               </p>
             ) : (
               <ul className="bench-list" data-testid="bench-list">
@@ -2492,7 +2519,7 @@ export default function Workbench({ board, boards, onBoard, workspace, theme, la
                 {fixtures.map((f) => (
                   <li key={f.id}>
                     <button type="button" className="link" onClick={() => setSelected(f.id)}>
-                      {KIT_NAMES[f.kind]}
+                      {f.kind === 'custom' ? (customPartOf(layout, f)?.name ?? 'Missing part') : KIT_NAMES[f.kind]}
                     </button>
                   </li>
                 ))}

@@ -61,6 +61,10 @@ try {
   await T.fill('[data-testid=ol-display]', 'Ms Moyo');
   await shot(T, '01-signup-educator');
   await T.click('[data-testid=ol-submit]');
+  // Signing up opens their own first page: no class yet, so it starts with making one.
+  await T.waitForSelector('[data-testid=ol-home][data-kind=educator] [data-testid=ol-home-class-create]');
+  await shot(T, '01b-home-educator-new');
+  await T.click('[data-testid=ol-close]');
   await T.click('[data-testid=start-blocks]');
   await T.click('[data-testid=ol-open]');
   await T.waitForSelector('[data-testid=ol-me]');
@@ -141,7 +145,7 @@ try {
   await S.click('[data-testid=agent-close]');
   // Teacher ends the class.
   await T.click('[data-testid=live-end]');
-  await S.waitForSelector('[data-testid=live-view] >> text=waiting for the teacher', { timeout: 5000 }).then(() => log('student sees the end'), () => log('end NOT seen'));
+  await S.waitForSelector('[data-testid=live-view] >> text=The teacher has not started yet', { timeout: 5000 }).then(() => log('student sees the end'), () => log('end NOT seen'));
   await S.click('[data-testid=live-leave]');
   // Save online, then the forum (a child reads only).
   await S.click('[data-testid=ol-open]');
@@ -149,7 +153,14 @@ try {
   await S.click('[data-testid=ol-save-online]');
   await S.waitForSelector('[data-testid=ol-project]');
   log('online projects', await S.$$eval('[data-testid=ol-project] b', (a) => a.map((x) => x.textContent)));
+  await S.click('[data-testid=ol-tab-home]');
+  await S.waitForSelector('[data-testid=ol-home-continue]');
+  log('student home', await S.textContent('[data-testid=ol-home-days]').then((t) => t.slice(-5)), await S.$$eval('[data-testid=ol-home-days] .on', (a) => a.length));
+  await shot(S, '06b-home-student');
   await T.click('[data-testid=ol-open]');
+  await T.waitForSelector('[data-testid=ol-home-classes]');
+  log('teacher home', (await T.textContent('[data-testid=ol-home-figures]')).replace(/\s+/g, ' '));
+  await shot(T, '06c-home-educator');
   await T.click('[data-testid=ol-tab-forum]');
   await T.click('[data-testid=ol-cat-show]');
   await T.fill('[data-testid=ol-topic-title]', 'Blink with a wait');
@@ -176,6 +187,10 @@ try {
   await P.fill('[data-testid=ol-password]', 'a-good-password');
   await shot(P, '09-phone-signin');
   await P.click('[data-testid=ol-submit]');
+  await P.waitForSelector('[data-testid=ol-home-classes]');
+  await shot(P, '09b-phone-home');
+  log('phone home fits', await fits(P));
+  await P.click('[data-testid=ol-close]');
   await P.click('[data-testid=start-blocks]');
   await P.click('[data-testid=ol-open]');
   await P.click('[data-testid=ol-tab-classes]');

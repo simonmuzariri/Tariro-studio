@@ -7,7 +7,7 @@ void setup() {
   pinMode(3, OUTPUT);
   pinMode(10, OUTPUT);
   pinMode(11, OUTPUT);
-  pinMode(8, OUTPUT);
+  pinMode(12, OUTPUT);
 }
 
 void loop() {
@@ -15,9 +15,9 @@ void loop() {
     analogWrite(3, constrain((int)(0), 0, 255));
     analogWrite(10, constrain((int)(0), 0, 255));
     analogWrite(11, constrain((int)(255), 0, 255));
-    digitalWrite(8, HIGH);
+    digitalWrite(12, HIGH);
     delay(200);
-    digitalWrite(8, LOW);
+    digitalWrite(12, LOW);
     delay(800);
   } else {
     if (false) {

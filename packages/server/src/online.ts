@@ -73,7 +73,7 @@ export class Online {
 
   constructor(
     readonly store: Store,
-    private readonly now: () => Date = () => new Date(),
+    readonly now: () => Date = () => new Date(),
     pcbLibraries?: LibraryIndex,
   ) {
     this.pcb = new PcbStore(store, pcbLibraries, now);

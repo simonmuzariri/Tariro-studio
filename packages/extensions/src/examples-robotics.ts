@@ -22,8 +22,8 @@ const encReset = (enc: string) => block('enc_reset', { fields: { ENCODER: enc } 
 const tariroMotor = (m: 'A' | 'B', speed: BlockJson, dir: 'FORWARD' | 'BACKWARD' = 'FORWARD') => block('tariro_motor_run', { fields: { MOTOR: m, DIRECTION: dir }, inputs: { SPEED: speed } });
 const tariroStop = () => block('tariro_motor_stop', { fields: { MOTOR: 'BOTH' } });
 
-/** Both wheel encoders on the Tariro: channel A on the two interrupt pins, B on free pins. */
-const wheelEncoders = () => [encSetup('LEFT', '2', '8'), encSetup('RIGHT', '3', '9'), encConfig('LEFT', 20, 1, 65), encConfig('RIGHT', 20, 1, 65)];
+/** Both wheel encoders on the Tariro car: a slotted disc and its sensor on each wheel, on the two interrupt pins. */
+const wheelEncoders = () => [encSetup('LEFT', '2', '2', 'SINGLE'), encSetup('RIGHT', '3', '3', 'SINGLE'), encConfig('LEFT', 20, 1, 65), encConfig('RIGHT', 20, 1, 65)];
 
 const encoderSpeed: ExampleProject = {
   name: 'encoder-speed',

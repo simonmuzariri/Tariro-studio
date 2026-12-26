@@ -691,8 +691,14 @@ const l298n = (() => {
 const uln2003 = (() => {
   const b = new Bench({ breadboard: false });
   const d = b.cat('uln2003', 'driver', 0, 80);
-  b.cat('stepper-28byj48', 'stepper', 90, 80);
-  b.cat('jst-xh5', 'plug', 45, 110);
+  const m = b.cat('stepper-28byj48', 'stepper', 90, 80);
+  b.cat('jst-xh5', 'plug', 20, 135); // the plug on the motor's leads, shown by itself
+  // The motor's own leads, in its plug's order: a coil on each output, the red common on the 5 V end.
+  b.wire(d('M1'), m('BLUE'), BLUE);
+  b.wire(d('M2'), m('PINK'), '#ec407a');
+  b.wire(d('M3'), m('YELLOW'), YELLOW);
+  b.wire(d('M4'), m('ORANGE'), ORANGE);
+  b.wire(d('M5'), m('RED'), RED);
   b.wire(d('VCC'), 'pin:5V', RED);
   b.wire(d('GND'), 'pin:GND', BLACK);
   ['8', '9', '10', '11'].forEach((pin, i) => b.wire(d(`IN${i + 1}`), `pin:${pin}`, [BLUE, PURPLE, YELLOW, ORANGE][i]!));
@@ -713,7 +719,12 @@ const uln2003 = (() => {
 const a4988 = (() => {
   const b = new Bench({ breadboard: false });
   const d = b.cat('a4988', 'driver', 0, 80);
-  b.cat('nema17', 'motor', 90, 80);
+  const m = b.cat('nema17', 'motor', 90, 80);
+  // Coil A (black, green) on 1A and 1B, coil B (red, blue) on 2A and 2B.
+  b.wire(d('1A'), m('BLACK'), BLACK);
+  b.wire(d('1B'), m('GREEN'), GREEN);
+  b.wire(d('2A'), m('RED'), RED);
+  b.wire(d('2B'), m('BLUE'), BLUE);
   const bat = b.cat('bench-psu', 'psu', -170, 60, 0, { plugged: true, on: true, volts: 12, amps: 1.5 });
   b.wire(d('VDD'), 'pin:5V', RED);
   b.wire(d('GND'), 'pin:GND', BLACK);

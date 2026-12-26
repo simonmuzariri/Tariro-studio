@@ -385,9 +385,12 @@ export function AccountForm({ initial = 'up', returnTo, classCode = '', onClassC
         <p className="note ok">
           Signed in as <b>{me.display}</b> ({me.name}), {me.seat ? 'a class seat' : `a${me.kind === 'educator' ? 'n' : ''} ${me.kind}`}.
         </p>
-        <p className="muted">Your projects online, your classes and the forum are under your name in Tariro Studio’s title bar.</p>
+        <p className="muted">Your projects online, your classes and the forum are together on one page. In Tariro Studio it opens from your name in the title bar.</p>
         <div className="form-actions">
-          <a className="btn primary" href="/app/" data-testid="site-open-app-signed-in">
+          <a className="btn primary" href="/app/?dashboard=1" data-testid="site-open-dashboard">
+            {me.kind === 'educator' ? 'Go to your classes' : me.kind === 'school' ? 'Go to your school' : 'Go to your work'}
+          </a>
+          <a className="btn" href="/app/" data-testid="site-open-app-signed-in">
             Open Tariro Studio
           </a>
           <button type="button" className="btn" onClick={() => void account.signOut()} data-testid="site-signout">

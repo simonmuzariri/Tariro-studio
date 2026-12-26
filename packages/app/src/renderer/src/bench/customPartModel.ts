@@ -272,6 +272,8 @@ export function buildPartObject(def: CustomPart, opts: { mounts?: boolean; pinRa
       o = mesh;
     }
     place(o, s);
+    // Named, so a part of a circuit (a display's segment) lights by its reference, as a board's LEDs do.
+    if (s.name && !o.name) o.name = s.name;
     o.userData['shapeId'] = s.id;
     shapes.set(s.id, o);
     group.add(o);
